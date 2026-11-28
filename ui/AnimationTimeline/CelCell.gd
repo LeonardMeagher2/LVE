@@ -17,6 +17,11 @@ func _ready() -> void:
 	VoxelImageRenderer.cel_rendered.connect(_on_cel_rendered)
 
 
+func fit_row_height() -> void:
+	var thumbnail := get_node("Margin/ThumbnailPanel/Thumbnail") as Control
+	custom_minimum_size.y = thumbnail.get_combined_minimum_size().y
+
+
 func setup(layer: int, frame: int, layer_name: String, group: ButtonGroup) -> void:
 	layer_index = layer
 	frame_index = frame

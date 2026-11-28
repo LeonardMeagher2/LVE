@@ -109,6 +109,7 @@ func _rebuild_strip() -> void:
 		var layer: VoxelLayer = State.document.layers[row]
 		for i in n:
 			var cel: CelCell = CEL_CELL.instantiate()
+			cel.fit_row_height()
 			%CelGrid.add_child(cel)
 			cel.setup(row, i, layer.name, cel_group)
 			if not layer.visible:
