@@ -47,16 +47,21 @@ func _ready() -> void:
 	_rebuild_strip()
 	_on_tag_changed()
 	_sync_header_pads.call_deferred()
+	_sync_layer_header()
+	resized.connect(_sync_layer_header)
 
 func _place_playback_bottom() -> void:
-	var bar: HBoxContainer = $HBoxContainer
+	var bar: HBoxContainer = get_node_or_null("%PlaybackBar") as HBoxContainer
+	var frame_panel: VBoxContainer = get_node_or_null("%FramePanel") as VBoxContainer
+	if bar == null or frame_panel == null:
+		return
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	var spacer: Control = bar.get_node("VSeparator2")
 	spacer.hide()
 	var row := HBoxContainer.new()
 	row.name = "PlaybackRow"
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	add_child(row)
+	frame_panel.add_child(row)
 	bar.get_node("Playback").reparent(row)
 	var playback: Control = row.get_node("Playback")
 	playback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -118,11 +123,29 @@ func _rebuild_strip() -> void:
 	_resize_body()
 	_restore_scroll.call_deferred(horizontal, vertical)
 	_schedule_visible_thumbnails()
+	_sync_layer_header()
 
 
 func _resize_body() -> void:
 	var rows := mini(State.document.layers.size(), 2)
-	%TimelineBody.custom_minimum_size.y = maxf(48.0, rows * 50.0 - 2.0)
+	var height := maxf(48.0, rows * 50.0 - 2.0)
+	%TimelineBody.custom_minimum_size.y = height
+	%LayerScroll.custom_minimum_size.y = height
+
+
+func _sync_layer_header() -> void:
+	var header := get_node_or_null("%LayerHeader") as Control
+	var playback := get_node_or_null("%PlaybackBar") as Control
+	var tag_row := get_node_or_null("%TagRangeRow") as Control
+	var frame_panel := get_node_or_null("%FramePanel") as Control
+	if header == null or playback == null:
+		return
+	var height := playback.get_combined_minimum_size().y
+	if tag_row != null and tag_row.visible:
+		height += tag_row.get_combined_minimum_size().y
+	if frame_panel != null:
+		height += frame_panel.get_theme_constant("separation")
+	header.custom_minimum_size.y = height
 
 
 func _clear_children(container: Node) -> void:
@@ -212,8 +235,8 @@ func _sync_from_header_scroll(value: float) -> void:
 func _sync_header_pads() -> void:
 	var bar: VScrollBar = %CelScroll.get_v_scroll_bar()
 	var width: float = bar.size.x if bar.visible else 0.0
-	for path in ["TagRangeRow/RightPad", "HeaderRow/RightPad"]:
-		var pad := get_node_or_null(path) as Control
+	for row in [%TagRangeRow, %HeaderRow]:
+		var pad := row.get_node_or_null("RightPad") as Control
 		if pad != null:
 			pad.custom_minimum_size.x = width
 	_sync_from_cel_horizontal(%CelScroll.scroll_horizontal)
