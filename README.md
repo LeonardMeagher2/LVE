@@ -42,7 +42,6 @@ LVE is a voxel editor for 3D pixel art and animation. Paint and sculpt voxels, g
 - Move selected voxels to another layer.
 - Pick visible voxels from lower layers, with a toggle in each paint tool.
 - Show per-layer cel thumbnails in the timeline.
-- Hide or show the timeline from the status bar.
 
 ### Materials and preview
 

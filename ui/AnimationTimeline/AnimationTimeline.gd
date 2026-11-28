@@ -107,11 +107,6 @@ func _rebuild_strip() -> void:
 	var cel_group := ButtonGroup.new()
 	for row in range(State.document.layers.size() - 1, -1, -1):
 		var layer: VoxelLayer = State.document.layers[row]
-		var header: LayerHeaderCell = LAYER_HEADER.instantiate()
-		header.rename_requested.connect(_open_layer_rename)
-		%LayerColumn.add_child(header)
-		header.setup(row, layer, layer_group)
-		_layer_headers[row] = header
 		for i in n:
 			var cel: CelCell = CEL_CELL.instantiate()
 			%CelGrid.add_child(cel)
@@ -119,6 +114,12 @@ func _rebuild_strip() -> void:
 			if not layer.visible:
 				cel.modulate = Color(1, 1, 1, 0.55)
 			_cel_cells[Vector2i(row, i)] = cel
+		var header: LayerHeaderCell = LAYER_HEADER.instantiate()
+		header.rename_requested.connect(_open_layer_rename)
+		header.custom_minimum_size.y = _cel_row_height()
+		%LayerColumn.add_child(header)
+		header.setup(row, layer, layer_group)
+		_layer_headers[row] = header
 	_sync_active_cel()
 	_resize_body()
 	_restore_scroll.call_deferred(horizontal, vertical)
@@ -128,9 +129,19 @@ func _rebuild_strip() -> void:
 
 func _resize_body() -> void:
 	var rows := mini(State.document.layers.size(), 2)
-	var height := maxf(48.0, rows * 50.0 - 2.0)
+	var row_height := _cel_row_height()
+	var separation: int = %CelGrid.get_theme_constant("v_separation")
+	var height := maxf(row_height, rows * (row_height + separation) - separation)
 	%TimelineBody.custom_minimum_size.y = height
 	%LayerScroll.custom_minimum_size.y = height
+
+
+func _cel_row_height() -> float:
+	for cell: CelCell in _cel_cells.values():
+		var height := cell.get_combined_minimum_size().y
+		if height > 0.0:
+			return height
+	return 0.0
 
 
 func _sync_layer_tag_spacer() -> void:

@@ -31,6 +31,7 @@ stretch_mode = 1
 
 [node name="Thumbnail" type="TextureRect" parent="Margin/ThumbnailPanel"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 48)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1

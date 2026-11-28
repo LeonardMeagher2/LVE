@@ -2,7 +2,6 @@ extends Control
 
 
 signal mcp_changed(enabled: bool, port: int)
-signal timeline_visibility_changed(visible: bool)
 
 const SPLASH_DOCUMENT := "res://splash.lve"
 const VERSION_SECTION := "application"
@@ -19,13 +18,11 @@ var mcp_port := MCP_PORT
 @export var restore_saved_agent := true
 @export var quit_on_confirmed := true
 @export var autosave_enabled := true
-@export var restore_timeline_visible := true
 var _ui_scale := 0.0
 var _scale_check_elapsed := 0.0
 var _title_document: VoxelDocument
 var _mcp: Node = null
 var _mcp_http_mode := true
-var _timeline_visible := true
 var autosave = null
 
 
@@ -121,11 +118,6 @@ func _ready() -> void:
 	_ui_scale = 0.0 if saved_scale == 0.0 else clampf(saved_scale, 1.0, 3.0)
 	get_window().dpi_changed.connect(_apply_ui_scale)
 	_apply_ui_scale()
-	var timeline_panel := get_node_or_null("%TimelinePanel")
-	if timeline_panel != null:
-		_timeline_visible = timeline_panel.visible
-		if restore_timeline_visible:
-			_set_timeline_visible(bool(settings.get_value("interface", "timeline_visible", true)), false)
 	if DisplayServer.get_name() != "headless" and not OS.has_feature("mobile"):
 		var window := get_window()
 		var available := DisplayServer.screen_get_usable_rect(window.current_screen).size
@@ -234,25 +226,6 @@ func set_ui_scale(value: float, save: bool = true) -> void:
 	_apply_ui_scale()
 	if save:
 		_write_setting("interface", "scale", _ui_scale)
-
-
-func toggle_timeline() -> void:
-	_set_timeline_visible(not _timeline_visible, true)
-
-
-func timeline_visible() -> bool:
-	return _timeline_visible
-
-
-func _set_timeline_visible(value: bool, save: bool) -> void:
-	var panel: Control = get_node_or_null("%TimelinePanel")
-	if panel == null:
-		return
-	_timeline_visible = value
-	panel.visible = value
-	timeline_visibility_changed.emit(value)
-	if save and restore_timeline_visible:
-		_write_setting("interface", "timeline_visible", value)
 
 
 func _read_interface_settings() -> ConfigFile:

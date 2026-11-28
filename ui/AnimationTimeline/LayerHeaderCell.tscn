@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://ui/AnimationTimeline/LayerHeaderCell.gd" id="1"]
 
 [node name="LayerHeaderCell" type="HBoxContainer"]
-custom_minimum_size = Vector2(180, 48)
+custom_minimum_size = Vector2(180, 0)
 theme_override_constants/separation = 4
 script = ExtResource("1")
 

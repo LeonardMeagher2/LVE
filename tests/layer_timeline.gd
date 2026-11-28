@@ -17,7 +17,6 @@ func _ready() -> void:
 	test("dragging a header reorders the layers", _drag_reorder, "layer_grid_reorder")
 	test("the layer menu follows lock, order, and visibility", _more_menu, "layer_grid_menu")
 	test("the timeline keeps its height and scrolls its rows", _scrolls_rows, "layer_grid_scroll")
-	test("the timeline button hides and shows the dock", _toggle_timeline, "timeline_toggle")
 	test("the layer toolbar sits above the cels", _toolbar_layout, "timeline_toolbar_layout")
 	test("the cel thumbnails follow the layer content", _cel_thumbnails, "cel_thumbnails")
 
@@ -82,7 +81,11 @@ func _default_grid() -> void:
 		expect(_frame_headers().size() == 1, "the grid holds one frame header")
 		expect(_headers()[0].get_node("%Name").text == "Layer 1", "the header names the layer")
 		expect(_headers()[0] is HBoxContainer, "the layer row is a plain box")
-		expect(_cells()[0].has_node("%Thumbnail"), "the cel holds a thumbnail")
+		var cell := _cells()[0]
+		expect(cell.has_node("%Thumbnail"), "the cel holds a thumbnail")
+		var thumbnail_height: float = cell.get_node("%Thumbnail").custom_minimum_size.y
+		expect(is_equal_approx(cell.size.y, thumbnail_height), "the cel row follows the thumbnail height (%f vs %f, cell min %f, combined %f)" % [cell.size.y, thumbnail_height, cell.custom_minimum_size.y, cell.get_combined_minimum_size().y])
+		expect(is_equal_approx(_headers()[0].size.y, cell.size.y), "the layer row matches the cel row height (%f vs %f, header min %f)" % [_headers()[0].size.y, cell.size.y, _headers()[0].custom_minimum_size.y])
 	)
 
 
@@ -426,37 +429,6 @@ func _scrolls_rows() -> void:
 		expect(is_equal_approx(_header_scroll().get_h_scroll_bar().max_value, _cel_scroll().get_h_scroll_bar().max_value), "the header scroll range matches the cels")
 		expect(is_equal_approx(_tag_scroll().get_h_scroll_bar().max_value, _cel_scroll().get_h_scroll_bar().max_value), "the tag scroll range matches the cels")
 		expect(is_equal_approx(_headers()[0].get_global_rect().position.x, _layer_column().get_global_rect().position.x), "the layer names stay on the left")
-	)
-
-
-func _toggle_timeline() -> void:
-	var panel := main.find_child("TimelinePanel", true, false) as Control
-	var button := main.find_child("Timeline", true, false) as Button
-	var view := main.get_node("%Editor").get_node("Body") as Control
-	step("Given an open timeline", func():
-		expect(panel != null and panel.visible, "the timeline is open")
-		expect(button != null, "the timeline button exists")
-	)
-	if panel == null or button == null or view == null:
-		return
-	var open_view := view.size.y
-	step("When the user presses the timeline button", func():
-		button.pressed.emit()
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the timeline hides and the view grows", func():
-		expect(not panel.visible, "the timeline is hidden")
-		expect(view.size.y > open_view, "the main view grows")
-	)
-	step("When the user presses the button again", func():
-		button.pressed.emit()
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the timeline returns", func():
-		expect(panel.visible, "the timeline is visible")
-		expect(panel.size.y > 0.0, "the timeline keeps a height")
 	)
 
 

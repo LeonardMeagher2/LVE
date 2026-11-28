@@ -28,8 +28,6 @@ A locked layer refuses edits, deletes, merges, and target moves. You can still s
 - The timeline shows two layer rows. More layers scroll.
 - Each cel shows a thumbnail of that layer and frame. An empty cel shows a checker pattern.
 - The frame delays sit below the cells.
-- Use the timeline button in the status bar to hide or show the timeline.
-- The app remembers the timeline visibility.
 
 ## Layer commands
 
