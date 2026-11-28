@@ -203,23 +203,18 @@ func commit_document_properties(before_smooth: bool, before_size: Vector3i) -> v
 	_commit_history(false)
 
 
-func commit_document_settings(before_smooth: bool, before_size: Vector3i, before_ao: float, before_style := 0) -> void:
+func commit_document_settings(before_smooth: bool, before_size: Vector3i, before_style := 0) -> void:
 	var after_smooth := document.smooth_normals
 	var after_size := document.size
-	var after_ao := document.ao_strength
 	var after_style := document.mesh_style
 	var properties_changed := before_smooth != after_smooth or before_size != after_size
-	var ao_changed := not is_equal_approx(before_ao, after_ao)
 	var style_changed := before_style != after_style
-	if not properties_changed and not ao_changed and not style_changed:
+	if not properties_changed and not style_changed:
 		return
 	undo_redo.create_action("Set Document Settings")
 	if properties_changed:
 		undo_redo.add_undo_method(_apply_document_properties.bind(before_smooth, before_size))
 		undo_redo.add_do_method(_apply_document_properties.bind(after_smooth, after_size))
-	if ao_changed:
-		undo_redo.add_undo_method(_apply_ao_strength.bind(before_ao))
-		undo_redo.add_do_method(_apply_ao_strength.bind(after_ao))
 	if style_changed:
 		undo_redo.add_undo_method(_apply_mesh_style.bind(before_style))
 		undo_redo.add_do_method(_apply_mesh_style.bind(after_style))
@@ -894,33 +889,6 @@ func set_mesh_style(value: int, record_history := true) -> void:
 
 func _apply_mesh_style(value: int) -> void:
 	document.mesh_style = value
-	model_settings_changed.emit()
-
-
-func set_ao_strength(value: float, record_history := true) -> void:
-	value = clampf(value, 0.0, 1.0)
-	if edit_busy() or is_equal_approx(value, document.ao_strength):
-		return
-	if record_history:
-		undo_redo.create_action("Set Ambient Occlusion")
-		undo_redo.add_undo_method(_apply_ao_strength.bind(document.ao_strength))
-		undo_redo.add_do_method(_apply_ao_strength.bind(value))
-		_commit_history(false)
-	_apply_ao_strength(value)
-
-
-func commit_ao_strength(before: float) -> void:
-	var after := document.ao_strength
-	if is_equal_approx(before, after):
-		return
-	undo_redo.create_action("Set Ambient Occlusion")
-	undo_redo.add_undo_method(_apply_ao_strength.bind(before))
-	undo_redo.add_do_method(_apply_ao_strength.bind(after))
-	_commit_history(false)
-
-
-func _apply_ao_strength(value: float) -> void:
-	document.ao_strength = value
 	model_settings_changed.emit()
 
 

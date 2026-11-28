@@ -1,5 +1,7 @@
 extends "res://tests/test.gd"
 
+const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
+
 var menu_bar: Node
 var exporter: Node
 var imported_scene: Node
@@ -118,7 +120,7 @@ func _run() -> void:
 		var triangle_indices := 0
 		for surface_index in second_mesh.mesh.get_surface_count():
 			triangle_indices += second_mesh.mesh.surface_get_arrays(surface_index)[Mesh.ARRAY_INDEX].size()
-		expect(triangle_indices == 60, "the adjacent voxels retain ten seam-bounded faces across the chunk boundary")
+		expect(triangle_indices == 36, "the adjacent voxels merge their coplanar faces across the chunk boundary")
 		_check_samples()
 		var default_clip := player.get_animation("Default_loop")
 		expect(is_equal_approx(default_clip.length, 0.5), "the default tag retains every frame delay")
@@ -181,7 +183,11 @@ func _run() -> void:
 	export_error = await exporter.export_gltf(BINARY_PATH)
 	step("Then the binary glTF file imports with the same clips", func():
 		expect(export_error == OK, "the GLB file exports successfully")
-		_check_json(_read_glb_json(), true)
+		var glb_json := _read_glb_json()
+		_check_json(glb_json, true)
+		var raw_glb := _read_glb_json_text()
+		var fractional_integer := RegEx.create_from_string("\":\\s*-?[0-9]+\\.0(?![0-9])").search(raw_glb)
+		expect(fractional_integer == null, "the patched GLB keeps every integer field as an integer")
 		_import(BINARY_PATH)
 		_check_samples()
 		if player:
@@ -225,6 +231,7 @@ func _import(path: String) -> void:
 	var albedo_valid := true
 	var finish_valid := true
 	var emission_valid := true
+	var normal_valid := true
 	var frame_atlases_unique := true
 	for frame_index in 3:
 		var frame_node := imported_scene.find_child("Frame_%d" % frame_index, true, false)
@@ -234,7 +241,7 @@ func _import(path: String) -> void:
 		surfaces_valid = mesh_instance.mesh.get_surface_count() == 1 and surfaces_valid
 		for surface_index in mesh_instance.mesh.get_surface_count():
 			var material := mesh_instance.get_active_material(surface_index) as StandardMaterial3D
-			materials_valid = material != null and materials_valid
+			materials_valid = material != null and material.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and materials_valid
 			if material == null:
 				continue
 			albedo_valid = not material.vertex_color_use_as_albedo and material.albedo_texture != null and albedo_valid
@@ -243,16 +250,19 @@ func _import(path: String) -> void:
 			finish_valid = is_equal_approx(material.roughness, 1.0) and is_equal_approx(material.metallic, 1.0) and finish_valid
 			emission_valid = material.emission_enabled and material.emission_texture != null and emission_valid
 			emission_valid = material.emission.is_equal_approx(Color.WHITE) and material.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY and emission_valid
-			emission_valid = is_equal_approx(material.emission_energy_multiplier, EMISSION_ENERGY if frame_index == 0 else 1.0) and emission_valid
+			emission_valid = is_equal_approx(material.emission_energy_multiplier, EMISSION_ENERGY) and emission_valid
+			normal_valid = material.normal_enabled and material.normal_texture != null and is_equal_approx(material.normal_scale, 1.0) and normal_valid
 			if previous_material:
-				frame_atlases_unique = material != previous_material and material.albedo_texture != previous_material.albedo_texture and frame_atlases_unique
-				frame_atlases_unique = material.roughness_texture != previous_material.roughness_texture and material.emission_texture != previous_material.emission_texture and frame_atlases_unique
+				frame_atlases_unique = material == previous_material and material.albedo_texture == previous_material.albedo_texture and frame_atlases_unique
+				frame_atlases_unique = material.roughness_texture == previous_material.roughness_texture and material.emission_texture == previous_material.emission_texture and frame_atlases_unique
+				frame_atlases_unique = material.normal_texture == previous_material.normal_texture and frame_atlases_unique
 			previous_material = material
 	expect(surfaces_valid and materials_valid, "each nonempty frame has one surface with a standard material")
-	expect(albedo_valid, "all imported materials use albedo atlases instead of vertex colors")
-	expect(finish_valid, "all finish atlases share green roughness and blue metallic with unit multipliers")
-	expect(emission_valid, "all emission atlases multiply white emission with each frame's restored energy")
-	expect(frame_atlases_unique, "each nonempty frame owns its material and all three atlases")
+	expect(albedo_valid, "all imported materials use the shared albedo atlas instead of vertex colors")
+	expect(finish_valid, "the shared finish atlas uses green roughness and blue metallic with unit multipliers")
+	expect(emission_valid, "the shared emission atlas multiplies white emission with the export energy")
+	expect(normal_valid, "the shared normal atlas stays enabled with unit scale")
+	expect(frame_atlases_unique, "all nonempty frames share one material and all four atlases")
 	player = imported_scene.find_child("AnimationPlayer", true, false)
 	expect(player != null, "the imported scene has a standard animation player")
 
@@ -260,7 +270,7 @@ func _import(path: String) -> void:
 func _check_json(data: Dictionary, embedded: bool) -> void:
 	var materials: Array = data.get("materials", [])
 	var meshes: Array = data.get("meshes", [])
-	expect(materials.size() == 2 and meshes.size() == 2, "only the two nonempty frames have glTF meshes and materials")
+	expect(materials.size() == 1 and meshes.size() == 2, "the two nonempty frames share one glTF material")
 	var used_materials := {}
 	var primitives_valid := true
 	var attributes_valid := true
@@ -270,26 +280,30 @@ func _check_json(data: Dictionary, embedded: bool) -> void:
 		primitives_valid = primitives.size() == 1 and primitives_valid
 		for primitive in primitives:
 			var attributes: Dictionary = primitive.get("attributes", {})
-			attributes_valid = attributes.has("COLOR_0") and attributes.has("TEXCOORD_0") and attributes_valid
+			attributes_valid = not attributes.has("COLOR_0") and attributes.has("TEXCOORD_0") and attributes.has("NORMAL") and attributes.has("TANGENT") and attributes_valid
 			var material_index := int(primitive.get("material", -1))
 			material_bindings_valid = material_index >= 0 and material_index < materials.size() and material_bindings_valid
 			used_materials[material_index] = true
 	expect(primitives_valid, "each nonempty frame has one glTF primitive")
-	expect(attributes_valid, "all primitives carry ambient occlusion colors and atlas UVs")
-	expect(material_bindings_valid and used_materials.size() == 2, "all primitives bind distinct valid frame materials")
+	expect(attributes_valid, "all primitives carry atlas UVs, normals, and tangents without vertex colors")
+	expect(material_bindings_valid and used_materials.size() == 1, "all primitives bind the shared export material")
 	var texture_owners := {}
 	var strengths: Array[float] = []
 	var texture_bindings_valid := true
 	var image_bindings_valid := true
 	var samplers_valid := true
+	var normal_binding_valid := true
 	var emission_factors_valid := true
+	var alpha_valid := true
 	for material_index in materials.size():
 		var material: Dictionary = materials[material_index]
+		alpha_valid = not material.has("alphaMode") and alpha_valid
 		var pbr: Dictionary = material.get("pbrMetallicRoughness", {})
 		var textures: Array = data.get("textures", [])
 		var images: Array = data.get("images", [])
 		var samplers: Array = data.get("samplers", [])
-		for binding in [pbr.get("baseColorTexture", {}), pbr.get("metallicRoughnessTexture", {}), material.get("emissiveTexture", {})]:
+		normal_binding_valid = material.has("normalTexture") and normal_binding_valid
+		for binding in [pbr.get("baseColorTexture", {}), pbr.get("metallicRoughnessTexture", {}), material.get("emissiveTexture", {}), material.get("normalTexture", {})]:
 			var texture_index := int(binding.get("index", -1))
 			texture_bindings_valid = texture_index >= 0 and texture_index < textures.size() and texture_bindings_valid
 			if texture_index < 0 or texture_index >= textures.size():
@@ -312,7 +326,9 @@ func _check_json(data: Dictionary, embedded: bool) -> void:
 	expect(texture_bindings_valid, "all PBR channels bind valid textures owned by one frame")
 	expect(image_bindings_valid, "all atlas textures bind valid images")
 	expect(samplers_valid, "all atlas textures bind valid nearest-filter samplers")
-	expect(emission_factors_valid and strengths == [1.0, EMISSION_ENERGY] and data.get("extensionsUsed", []).has("KHR_materials_emissive_strength"), "all emission factors and declared strengths preserve each frame's normalized energy")
+	expect(normal_binding_valid, "the shared material binds its tangent-space normal map")
+	expect(alpha_valid, "the shared material exports opaque without alpha")
+	expect(emission_factors_valid and strengths == [EMISSION_ENERGY] and data.get("extensionsUsed", []).has("KHR_materials_emissive_strength"), "the shared material preserves the export's emission energy")
 	if embedded:
 		var images: Array = data.get("images", [])
 		var images_embedded := not images.is_empty()
@@ -323,10 +339,17 @@ func _check_json(data: Dictionary, embedded: bool) -> void:
 
 
 func _read_glb_json() -> Dictionary:
+	var text := _read_glb_json_text()
+	var parsed: Variant = JSON.parse_string(text)
+	expect(parsed is Dictionary, "the GLB JSON chunk is readable")
+	return parsed if parsed is Dictionary else {}
+
+
+func _read_glb_json_text() -> String:
 	var file := FileAccess.open(BINARY_PATH, FileAccess.READ)
 	expect(file != null, "the GLB header is readable")
 	if file == null or file.get_length() < 20:
-		return {}
+		return ""
 	var magic := file.get_32()
 	var version := file.get_32()
 	var length := file.get_32()
@@ -335,10 +358,8 @@ func _read_glb_json() -> Dictionary:
 	var chunk_type := file.get_32()
 	expect(chunk_type == 0x4e4f534a and json_length <= file.get_length() - 20, "the GLB starts with a complete JSON chunk")
 	if chunk_type != 0x4e4f534a or json_length > file.get_length() - 20:
-		return {}
-	var parsed: Variant = JSON.parse_string(file.get_buffer(json_length).get_string_from_utf8())
-	expect(parsed is Dictionary, "the GLB JSON chunk is readable")
-	return parsed if parsed is Dictionary else {}
+		return ""
+	return file.get_buffer(json_length).get_string_from_utf8()
 
 
 func _check_samples() -> void:
@@ -353,24 +374,28 @@ func _check_samples() -> void:
 	var albedo_valid := true
 	var finish_valid := true
 	var emission_valid := true
+	var tangents_valid := true
+	var normal_samples_valid := true
 	for frame_index in 2:
 		var mesh := raw_meshes[frame_index]
 		surfaces_valid = mesh.get_surface_count() == 1 and surfaces_valid
 		if mesh.get_surface_count() != 1:
 			continue
 		var arrays := mesh.get_surface_arrays(0)
-		arrays_valid = arrays[Mesh.ARRAY_COLOR] is PackedColorArray and arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array and arrays_valid
+		arrays_valid = arrays[Mesh.ARRAY_COLOR] == null and arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array and arrays_valid
+		tangents_valid = arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array and arrays[Mesh.ARRAY_TANGENT].size() == arrays[Mesh.ARRAY_VERTEX].size() * 4 and tangents_valid
 		var material := mesh.get_surface_material(0) as StandardMaterial3D
 		materials_valid = material != null and materials_valid
-		if material == null or material.albedo_texture == null or material.roughness_texture == null or material.emission_texture == null:
+		if material == null or material.albedo_texture == null or material.roughness_texture == null or material.emission_texture == null or material.normal_texture == null:
 			continue
 		var albedo := material.albedo_texture.get_image()
 		var finish := material.roughness_texture.get_image()
 		var emission := material.emission_texture.get_image()
-		images_valid = albedo != null and finish != null and emission != null and images_valid
-		if albedo == null or finish == null or emission == null:
+		var normal_image := material.normal_texture.get_image()
+		images_valid = albedo != null and finish != null and emission != null and normal_image != null and images_valid
+		if albedo == null or finish == null or emission == null or normal_image == null:
 			continue
-		images_valid = albedo.get_format() == Image.FORMAT_RGBA8 and images_valid
+		images_valid = albedo.get_format() == Image.FORMAT_RGB8 and normal_image.get_format() == Image.FORMAT_RGB8 and images_valid
 		var frame_node := imported_scene.find_child("Frame_%d" % frame_index, true, false) as MeshInstance3D
 		if frame_node == null:
 			continue
@@ -387,20 +412,23 @@ func _check_samples() -> void:
 			var glow := SOURCE_EMISSION if frame_index == 0 else (SECOND_EMISSION if cell == 0 else Color.BLACK)
 			var metallic := 0.8 if frame_index == 0 else (0.2 if cell == 0 else 0.6)
 			var roughness := 0.25 if frame_index == 0 else (0.7 if cell == 0 else 0.4)
-			albedo_valid = _color_close(_texel(albedo, uv), color) and albedo_valid
+			albedo_valid = _color_close(_texel(albedo, uv), color, false) and albedo_valid
 			var packed := _texel(finish, uv)
 			finish_valid = absf(packed.g - roughness) < 0.005 and absf(packed.b - metallic) < 0.005 and finish_valid
-			var energy := EMISSION_ENERGY if frame_index == 0 else 1.0
-			var normalized := Color(glow.r / energy, glow.g / energy, glow.b / energy).linear_to_srgb()
+			var normalized := Color(glow.r / EMISSION_ENERGY, glow.g / EMISSION_ENERGY, glow.b / EMISSION_ENERGY).linear_to_srgb()
 			emission_valid = _color_close(_texel(emission, uv), normalized, false) and emission_valid
+			var decoded: Variant = MESH_SAMPLES.normal_at(arrays, normal_image, point, Vector3.UP)
+			normal_samples_valid = decoded is Vector3 and decoded.dot(Vector3.UP) > 0.98 and normal_samples_valid
 	expect(surfaces_valid, "both raw frames have one surface")
-	expect(arrays_valid, "both raw meshes keep ambient occlusion colors and atlas UV arrays")
+	expect(arrays_valid, "both raw meshes keep atlas UV arrays without vertex colors")
 	expect(materials_valid, "both raw meshes have standard materials")
-	expect(images_valid, "all atlas images are readable and albedo uses RGBA8")
+	expect(images_valid, "all atlas images are readable and albedo uses RGB8")
+	expect(tangents_valid, "both raw meshes keep one tangent frame per vertex")
 	expect(uvs_valid, "all sampled face interiors have interpolated atlas UVs")
-	expect(albedo_valid, "all sampled faces preserve sRGB albedo and original alpha")
+	expect(albedo_valid, "all sampled faces preserve sRGB albedo without alpha")
 	expect(finish_valid, "all sampled faces preserve roughness and metallic values")
 	expect(emission_valid, "all sampled faces preserve normalized sRGB emission across frames")
+	expect(normal_samples_valid, "all sampled face interiors reconstruct their flat normal")
 
 
 func _uv_at(arrays: Array, point: Vector3) -> Variant:

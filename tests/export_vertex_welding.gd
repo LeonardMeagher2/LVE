@@ -33,9 +33,9 @@ func _run() -> void:
 	step("When adjacent quads have different colors", func():
 		welded = export_job._weld_frame(_quads(Color.BLUE, Vector3.UP), 0)
 	)
-	step("Then welding preserves the color boundary", func():
-		expect(welded[Mesh.ARRAY_VERTEX].size() == 8, "different vertex colors keep separate seam vertices")
-		expect(welded[Mesh.ARRAY_COLOR][0] == Color.RED and welded[Mesh.ARRAY_COLOR][4] == Color.BLUE, "both surface colors are retained")
+	step("Then the color stays in the texture instead of splitting the seam", func():
+		expect(welded[Mesh.ARRAY_VERTEX].size() == 6, "different vertex colors share the seam vertices")
+		expect(welded[Mesh.ARRAY_INDEX].size() == 12, "welding preserves all four triangles")
 	)
 	step("When adjacent quads have different normals", func():
 		welded = export_job._weld_frame(_quads(Color.RED, Vector3.RIGHT), 0)

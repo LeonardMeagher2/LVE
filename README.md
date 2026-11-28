@@ -49,6 +49,7 @@ LVE is a voxel editor for 3D pixel art and animation. Paint and sculpt voxels, g
 ### Export
 
 - Export glTF, GLB, sprite sheets with optional normal and specular maps, and animated GIFs.
+- Export models with one shared atlas and a tangent-space normal map. The texture carries the material boundaries and the face normals, so they do not split the geometry.
 
 ### Documents
 
@@ -56,7 +57,7 @@ LVE is a voxel editor for 3D pixel art and animation. Paint and sculpt voxels, g
 - Drop a `.lve` document or an image file on the window to open it.
 - Open either format to restore the animation and the saved settings.
 - Share the original PNG file to preserve its document data.
-- Set the document size, smooth normals, and ambient occlusion.
+- Set the document size, smooth normals, and surface style.
 - Recover unsaved work after a crash.
 
 See [docs/DOCUMENT_FORMAT.md](docs/DOCUMENT_FORMAT.md) for the format.

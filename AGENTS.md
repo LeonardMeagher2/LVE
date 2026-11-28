@@ -2,6 +2,13 @@
 
 Leonard's Voxel Editor is a Godot voxel-animation editor. Godot is the only toolchain.
 
+## Windows
+
+Never move the user's windows.
+Do not move, resize, maximize, minimize, raise, lower, or reposition a window.
+Do not bring a window to the foreground.
+When asked to open an app, start it and leave window placement alone.
+
 ## Workflow
 
 - Use [TASKS.md](TASKS.md) for the roadmap.

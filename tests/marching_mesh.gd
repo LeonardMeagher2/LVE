@@ -32,6 +32,7 @@ func _ready() -> void:
 	test("an edge seam outside the shared edge keeps its vertex", _edge_seam_span, "march_edge_seam_span")
 	test("an edge seam beyond half a cell keeps its vertex", _edge_seam_travel, "march_edge_seam_travel")
 	test("a four-material face colours each triangle from its own cell", _four_material_face, "march_four_material_face")
+	test("the chunk atlas samples each material after the atlas flip", _chunk_atlas, "march_chunk_atlas")
 	test("the low-poly style renders in the editor viewport", _viewport_style, "march_viewport_style")
 	test("a boundary cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk, "march_style_crosstalk")
 	test("a near-face cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk_near_face, "march_style_crosstalk_near_face")
@@ -380,6 +381,31 @@ func _four_material_face() -> void:
 	)
 
 
+func _chunk_atlas() -> void:
+	step("Given three materials in one chunk", func():
+		var frame := VoxelFrame.new()
+		frame.set_cell(Vector3i.ZERO, VoxelFrame.material(Color.RED))
+		frame.set_cell(Vector3i.RIGHT, VoxelFrame.material(Color.BLUE))
+		frame.set_cell(Vector3i.RIGHT * 2, VoxelFrame.material(Color.GREEN))
+		var builder := VoxelMarchingMeshBuilder.new()
+		builder.source_frame = frame
+		builder.chunk_location = Vector3i.ZERO
+		builder.smooth_normals = true
+		builder.run()
+		var uvs: PackedVector2Array = builder.surface_arrays[Mesh.ARRAY_TEX_UV]
+		var albedo := Image.create_from_data(builder.atlas_size.x, builder.atlas_size.y, false, Image.FORMAT_RGBA8, builder.atlas_albedo)
+		var wrong := 0
+		for index in uvs.size():
+			var material := builder.vertex_materials[index]
+			var base := material * VoxelFrame.MATERIAL_STRIDE
+			var expected := Color(builder.material_table[base], builder.material_table[base + 1], builder.material_table[base + 2], builder.material_table[base + 3])
+			var texel := Vector2i(uvs[index] * Vector2(builder.atlas_size))
+			if not albedo.get_pixelv(texel).is_equal_approx(expected):
+				wrong += 1
+		expect(wrong == 0, "every chunk vertex samples its own material")
+	)
+
+
 func _viewport_style() -> void:
 	step("Given one painted voxel and the block style", func():
 		State.get_current_voxel_frame().set_cell(Vector3i.ZERO, VoxelFrame.material(Color.RED))
@@ -496,8 +522,8 @@ func _stale_inflight() -> void:
 		var frame := State.get_current_voxel_frame()
 		frame.set_cell(Vector3i(15, 8, 8), VoxelFrame.material(Color.RED))
 		frame.set_cell(Vector3i(16, 8, 8), VoxelFrame.material(Color.BLUE))
-		var new_center := VoxelRenderer._signature(frame, center, State.document.smooth_normals, -1, 0, 1, State.document.ao_strength, 1)
-		var new_neighbor := VoxelRenderer._signature(frame, neighbor, State.document.smooth_normals, -1, 0, 1, State.document.ao_strength, 1)
+		var new_center := VoxelRenderer._signature(frame, center, State.document.smooth_normals, -1, 0, 1, 1)
+		var new_neighbor := VoxelRenderer._signature(frame, neighbor, State.document.smooth_normals, -1, 0, 1, 1)
 		expect(new_center != old_center and new_neighbor != old_neighbor, "the edit changes both surface keys")
 		expect(VoxelRenderer._surface_cache.has(old_center) and VoxelRenderer._surface_cache.has(old_neighbor), "both old surfaces stay cached")
 		_renderer._pending_surface_keys[center] = new_center

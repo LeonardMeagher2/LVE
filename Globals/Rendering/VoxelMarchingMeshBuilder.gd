@@ -99,7 +99,6 @@ var merge_us := 0
 var dissolve_us := 0
 var atlas_us := 0
 var smooth_normals := false
-var ao_strength := 0.0
 var merge_coplanar := true
 var dissolve_limited := true
 var dissolve_link_limit := DISSOLVE_LINK_LIMIT
@@ -111,6 +110,7 @@ var slice_index := 0
 var slice_count := 1
 var per_material := false
 var hard_boundaries := false
+var ignore_materials := false
 var _pinned_seams: Dictionary = {}
 var _edge_site := Vector3.ZERO
 var _edge_label := 0
@@ -210,6 +210,9 @@ func run() -> void:
 		materials = sampled[2]
 		present = sampled[3]
 		occupied = sampled[4]
+		if ignore_materials:
+			material_ids.fill(0)
+			materials = VoxelFrame.material(Color.WHITE)
 	_build(occupancy, material_ids, materials, present, occupied)
 
 
@@ -321,8 +324,6 @@ func _build(occupancy: PackedByteArray, material_ids: PackedInt32Array, material
 	welded = _rebuild_flat_normals(welded[0], welded[1], welded[2], welded[4], welded[3], occupancy, smooth_normals)
 	if profile:
 		normals_us = Time.get_ticks_usec() - normals_started
-	if ao_strength > 0.0:
-		_apply_edge_ambient_occlusion(welded[0], welded[2], welded[3], ao_strength)
 	var merge_started := Time.get_ticks_usec() if profile else 0
 	if merge_coplanar:
 		welded = _merge_coplanar_fans(welded[0], welded[1], welded[2], welded[4], welded[3])
@@ -367,70 +368,6 @@ func _set_empty() -> void:
 	dissolve_us = 0
 
 
-func _apply_edge_ambient_occlusion(positions: PackedVector3Array, colors: PackedColorArray, indices: PackedInt32Array, strength: float) -> void:
-	var canonical_of := PackedInt32Array()
-	canonical_of.resize(positions.size())
-	var canonical := {}
-	var points := PackedVector3Array()
-	for vertex in positions.size():
-		var key := Vector3i(roundi(positions[vertex].x * 1024.0), roundi(positions[vertex].y * 1024.0), roundi(positions[vertex].z * 1024.0))
-		var position_index: int = canonical.get(key, -1)
-		if position_index < 0:
-			position_index = points.size()
-			canonical[key] = position_index
-			points.append(positions[vertex])
-		canonical_of[vertex] = position_index
-	var triangle_normals := PackedVector3Array()
-	var triangle_count := indices.size() / 3
-	triangle_normals.resize(triangle_count)
-	var edges := {}
-	for triangle in triangle_count:
-		var first := positions[indices[triangle * 3]]
-		var normal := (positions[indices[triangle * 3 + 1]] - first).cross(positions[indices[triangle * 3 + 2]] - first)
-		if normal.length_squared() < 0.0000000001:
-			continue
-		triangle_normals[triangle] = -normal.normalized()
-		for corner in 3:
-			var from := canonical_of[indices[triangle * 3 + corner]]
-			var to := canonical_of[indices[triangle * 3 + (corner + 1) % 3]]
-			var key := Vector2i(mini(from, to), maxi(from, to))
-			var edge_triangles: Array = edges.get(key, [])
-			if edge_triangles.size() < 3:
-				edge_triangles.append(triangle)
-				edges[key] = edge_triangles
-	var occlusion := {}
-	for key: Vector2i in edges:
-		var edge_triangles: Array = edges[key]
-		if edge_triangles.size() != 2:
-			continue
-		var first_triangle: int = edge_triangles[0]
-		var second_triangle: int = edge_triangles[1]
-		var first_normal := triangle_normals[first_triangle]
-		var second_normal := triangle_normals[second_triangle]
-		var midpoint := (points[key.x] + points[key.y]) * 0.5
-		var first_third := _edge_third(first_triangle, key, positions, indices, canonical_of)
-		var second_third := _edge_third(second_triangle, key, positions, indices, canonical_of)
-		if first_normal.dot(second_third - midpoint) <= 0.0 or second_normal.dot(first_third - midpoint) <= 0.0:
-			continue
-		var normal_angle := acos(clampf(first_normal.dot(second_normal), -1.0, 1.0))
-		var value := clampf(normal_angle / PI, 0.0, 1.0)
-		occlusion[key.x] = maxf(occlusion.get(key.x, 0.0), value)
-		occlusion[key.y] = maxf(occlusion.get(key.y, 0.0), value)
-	for vertex in positions.size():
-		var value: float = occlusion.get(canonical_of[vertex], 0.0)
-		var ao := 1.0 - strength * value
-		colors[vertex] = Color(ao, ao, ao, 1.0)
-
-
-func _edge_third(triangle: int, key: Vector2i, positions: PackedVector3Array, indices: PackedInt32Array, canonical_of: PackedInt32Array) -> Vector3:
-	for corner in 3:
-		var vertex := indices[triangle * 3 + corner]
-		var position_index := canonical_of[vertex]
-		if position_index != key.x and position_index != key.y:
-			return positions[vertex]
-	return Vector3.ZERO
-
-
 func _build_atlas_uvs(vertex_materials: PackedInt32Array, materials: PackedFloat32Array) -> PackedVector2Array:
 	atlas = null
 	atlas_size = Vector2i.ZERO
@@ -458,7 +395,8 @@ func _build_atlas_uvs(vertex_materials: PackedInt32Array, materials: PackedFloat
 	var centre_of := {}
 	for id: int in ids:
 		var corners: PackedVector2Array = bake.patch_uvs(patch_of[id])
-		centre_of[id] = (corners[0] + corners[2]) * 0.5
+		var centre := (corners[0] + corners[2]) * 0.5
+		centre_of[id] = Vector2(centre.x, 1.0 - centre.y)
 	var uvs := PackedVector2Array()
 	uvs.resize(vertex_materials.size())
 	for index in vertex_materials.size():

@@ -285,7 +285,7 @@ func _request(active_frame: VoxelFrame, chunk_location: Vector3i, install_cached
 			_inflight_surface_keys.erase(chunk_location)
 			_retire(chunk_location)
 			return
-	var surface_key := _signature(active_frame, chunk_location, State.document.smooth_normals, slice_axis, slice_index, slice_count, State.document.ao_strength, State.document.mesh_style)
+	var surface_key := _signature(active_frame, chunk_location, State.document.smooth_normals, slice_axis, slice_index, slice_count, State.document.mesh_style)
 	if _displayed_surface_keys.get(chunk_location) == surface_key:
 		_pending_surface_keys.erase(chunk_location)
 		_inflight_surface_keys.erase(chunk_location)
@@ -312,14 +312,12 @@ func _update_chunks(updated_frame: int, chunk_positions: Array[Vector3i]) -> voi
 	_schedule_update()
 
 
-static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool, slice_axis := -1, slice_index := 0, slice_count := 1, ao_strength := 0.0, mesh_style := 0) -> PackedInt64Array:
-	var ao_enabled := ao_strength > 0.0
-	var offsets := VoxelMeshBuilder.neighbor_offsets(smooth_normals or ao_enabled or mesh_style != 0)
+static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool, slice_axis := -1, slice_index := 0, slice_count := 1, mesh_style := 0) -> PackedInt64Array:
+	var offsets := VoxelMeshBuilder.neighbor_offsets(smooth_normals or mesh_style != 0)
 	var surface_key := PackedInt64Array()
 	var tail := 4 if slice_axis >= 0 else 0
-	var extra := 1 if ao_enabled else 0
-	surface_key.resize(1 + offsets.size() * 2 + tail + extra)
-	surface_key[0] = (1 if smooth_normals else 0) | (2 if ao_enabled else 0) | (mesh_style << 2)
+	surface_key.resize(1 + offsets.size() * 2 + tail)
+	surface_key[0] = (1 if smooth_normals else 0) | (mesh_style << 2)
 	var index := 1
 	for offset: Vector3i in offsets:
 		var chunk: VoxelFrame.Chunk = active_frame.chunks.get(chunk_location + offset)
@@ -334,8 +332,6 @@ static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smoot
 		surface_key[index + 2] = slice_index
 		surface_key[index + 3] = slice_count
 		index += 4
-	if ao_enabled:
-		surface_key[index] = roundi(ao_strength * 1000.0)
 	return surface_key
 
 
@@ -486,7 +482,6 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 	if State.document.mesh_style == 0:
 		var greedy := VoxelMeshBuilder.new()
 		greedy.smooth_normals = State.document.smooth_normals
-		greedy.ao_strength = State.document.ao_strength
 		greedy.slice_axis = slice_axis
 		greedy.slice_index = slice_index
 		greedy.slice_count = slice_count
@@ -494,7 +489,6 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 	else:
 		var marching := VoxelMarchingMeshBuilder.new()
 		marching.smooth_normals = State.document.smooth_normals
-		marching.ao_strength = State.document.ao_strength
 		marching.slice_axis = slice_axis
 		marching.slice_index = slice_index
 		marching.slice_count = slice_count
@@ -580,9 +574,6 @@ func _build_material(surface_job) -> StandardMaterial3D:
 		material.roughness = 1.0
 		material.vertex_color_use_as_albedo = false
 		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	if surface_job.ao_strength > 0.0:
-		material.vertex_color_use_as_albedo = true
-		material.vertex_color_is_srgb = false
 	return material
 
 

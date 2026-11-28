@@ -1299,17 +1299,15 @@ func _frames() -> void:
 
 
 func _document_settings() -> void:
-	step("Given a document with flat normals and full ambient occlusion", func():
+	step("Given a document with flat normals", func():
 		State.document.smooth_normals = false
-		State.document.ao_strength = 1.0
 		State.document.size = Vector3i.ZERO
 		State.undo_redo.clear_history()
 	)
-	var response: Dictionary = await _call("set_document_settings", {"smooth_normals": true, "ao": 0.3, "size": [8, 6, 4]})
+	var response: Dictionary = await _call("set_document_settings", {"smooth_normals": true, "size": [8, 6, 4]})
 	step("Then one call sets every document setting", func():
 		expect(not _is_error(response), "set_document_settings succeeds")
 		expect(State.document.smooth_normals, "smooth normals are on")
-		expect(is_equal_approx(State.document.ao_strength, 0.3), "ambient occlusion is 0.3")
 		expect(State.document.size == Vector3i(8, 6, 4), "the document size is 8 by 6 by 4")
 		expect(State.undo_redo.get_history_count() == 1, "the settings are one undo action")
 	)
@@ -1318,13 +1316,7 @@ func _document_settings() -> void:
 	)
 	step("Then the previous settings return", func():
 		expect(not State.document.smooth_normals, "flat normals return")
-		expect(is_equal_approx(State.document.ao_strength, 1.0), "ambient occlusion returns")
 		expect(State.document.size == Vector3i.ZERO, "the infinite size returns")
-	)
-	var clamped: Dictionary = await _call("set_document_settings", {"ao": 2.0})
-	step("Then an out-of-range AO is clamped", func():
-		expect(not _is_error(clamped), "an AO above one is accepted")
-		expect(is_equal_approx(State.document.ao_strength, 1.0), "AO clamps to one")
 	)
 	var empty: Dictionary = await _call("set_document_settings", {})
 	step("Then an empty request is refused", func():
@@ -2157,7 +2149,7 @@ func _export_model() -> void:
 		State.document.smooth_normals = false
 		DirAccess.remove_absolute(path)
 	)
-	var response := await _call("export_model", {"path": path, "center": false, "smooth_normals": true, "ao": 0.5, "unlit": true})
+	var response := await _call("export_model", {"path": path, "center": false, "smooth_normals": true, "unlit": true})
 	var data := _result_data(response)
 	step("Then the model uses the requested settings", func():
 		expect(not _is_error(response), "export_model succeeds: %s" % _result_text(response))

@@ -1,6 +1,7 @@
 extends "res://tests/test.gd"
 
 const EXPORT := preload("res://plugins/Export/GLTFExport.gd")
+const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
 var renderer: VoxelRenderer
 var job: RefCounted
 var preview: MeshInstance3D
@@ -24,21 +25,23 @@ func _run() -> void:
 		main.add_child(renderer)
 	)
 	await _settle()
-	step("Then flat viewport and export meshes both use twelve triangles and twenty-four vertices", func():
+	step("Then flat viewport and export meshes both use twelve triangles", func():
 		_build_export()
-		_expect_same_mesh(12, 24)
+		_expect_same_mesh(12, 24, 14)
 		var material: StandardMaterial3D = renderer._chunk_instances[Vector3i.ZERO].material_override
 		expect(material.albedo_texture != null and material.metallic_texture != null and material.emission_texture != null, "the viewport keeps every material channel in textures")
-		expect(material.vertex_color_use_as_albedo and not material.vertex_color_is_srgb, "the viewport multiplies the baked ambient occlusion")
+		expect(not material.vertex_color_use_as_albedo, "the viewport samples the atlas without vertex colors")
+		_expect_face_normals()
 	)
 	step("When the user enables smooth normals", func():
 		State.document.smooth_normals = true
 		State.model_settings_changed.emit()
 	)
 	await _settle()
-	step("Then both smooth meshes use twelve triangles and eight welded vertices", func():
+	step("Then both smooth meshes use twelve triangles and eight viewport corners", func():
 		_build_export()
-		_expect_same_mesh(12, 8)
+		_expect_same_mesh(12, 8, 14)
+		_expect_face_normals()
 	)
 	step("Given a material preview with a fully enclosed central chunk", func():
 		var cells := {}
@@ -75,17 +78,51 @@ func _build_export() -> void:
 	job.run()
 
 
-func _expect_same_mesh(triangles: int, vertices: int) -> void:
+func _expect_same_mesh(triangles: int, viewport_vertices: int, export_vertices: int) -> void:
 	var mesh: ArrayMesh = renderer._chunk_instances[Vector3i.ZERO].mesh
 	var arrays := mesh.surface_get_arrays(0)
 	var exported: Array = job.frame_surfaces[0]
 	expect(arrays[Mesh.ARRAY_INDEX].size() == triangles * 3, "the viewport uses %d triangles" % triangles)
 	expect(exported[Mesh.ARRAY_INDEX].size() == triangles * 3, "the exporter uses the same triangle count")
-	expect(arrays[Mesh.ARRAY_VERTEX].size() == vertices, "the viewport uses %d welded vertices" % vertices)
-	expect(exported[Mesh.ARRAY_VERTEX].size() == vertices, "the exporter uses the same welded vertex count")
-	var matches: bool = arrays[Mesh.ARRAY_VERTEX].size() == exported[Mesh.ARRAY_VERTEX].size()
-	if matches:
-		for index in arrays[Mesh.ARRAY_VERTEX].size():
-			matches = matches and arrays[Mesh.ARRAY_VERTEX][index].distance_to(exported[Mesh.ARRAY_VERTEX][index]) < 0.001
-			matches = matches and arrays[Mesh.ARRAY_NORMAL][index].distance_to(exported[Mesh.ARRAY_NORMAL][index]) < 0.001
-	expect(matches, "the viewport and exporter use the same vertex positions and normals")
+	expect(arrays[Mesh.ARRAY_VERTEX].size() == viewport_vertices, "the viewport uses %d welded vertices" % viewport_vertices)
+	expect(exported[Mesh.ARRAY_VERTEX].size() == export_vertices, "the exporter uses %d chart vertices" % export_vertices)
+	expect(_triangles(arrays) == _triangles(exported), "the viewport and exporter keep the same position triangles")
+
+
+func _triangles(arrays: Array) -> Array[String]:
+	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var triangles: Array[String] = []
+	for offset in range(0, indices.size(), 3):
+		var corners: Array[String] = []
+		for corner in 3:
+			corners.append(str(positions[indices[offset + corner]]))
+		corners.sort()
+		triangles.append(str(corners))
+	triangles.sort()
+	return triangles
+
+
+func _expect_face_normals() -> void:
+	var exported: Array = job.frame_surfaces[0]
+	var normal_image: Image = job.shared_atlas.normal
+	var positions: PackedVector3Array = exported[Mesh.ARRAY_VERTEX]
+	var bounds := AABB(positions[0], Vector3.ZERO)
+	for position: Vector3 in positions:
+		bounds = bounds.expand(position)
+	var matches := true
+	for axis in 3:
+		for side in 2:
+			var direction := Vector3.ZERO
+			direction[axis] = 1.0 if side == 1 else -1.0
+			var point := bounds.get_center()
+			var limit := bounds.position[axis] if side == 0 else bounds.end[axis]
+			if axis == 0:
+				point.x = limit
+			elif axis == 1:
+				point.y = limit
+			else:
+				point.z = limit
+			var decoded: Variant = MESH_SAMPLES.normal_at(exported, normal_image, point, direction)
+			matches = matches and decoded is Vector3 and decoded.dot(direction) > 0.95
+	expect(matches, "the exported normal map restores every viewport face normal")

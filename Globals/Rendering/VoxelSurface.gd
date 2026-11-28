@@ -5,18 +5,17 @@ const ATLAS := preload("./VoxelAtlas.gd")
 const REGION := preload("./VoxelPlanarRegion.gd")
 const PADDED_CHUNK_SIZE := VoxelFrame.CHUNK_SIZE + 2
 const CORNER_RANGE := VoxelFrame.CHUNK_SIZE + 1
-const AO_LEVELS: Array[float] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
 var arrays: Array = []
 var atlas: RefCounted
 var error: Error = OK
 
 
-func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false, ao_strength := 0.0) -> void:
+func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false) -> void:
 	atlas = ATLAS.new()
 	error = OK
 	var raw := checkpoint
 	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _build(source_arrays, frame, origin, atlas, checkpoint, raw, smooth_normals, ao_strength)
+	arrays = _build(source_arrays, frame, origin, atlas, checkpoint, raw, smooth_normals)
 	if arrays.is_empty():
 		error = ERR_UNAVAILABLE
 		return
@@ -26,12 +25,12 @@ func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkp
 		error = ERR_UNAVAILABLE
 
 
-func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false, corner_occupancy: Variant = null, ao_strength := 0.0) -> void:
+func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false, corner_occupancy: Variant = null) -> void:
 	atlas = ATLAS.new()
 	error = OK
 	var raw := checkpoint
 	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _finish(groups, frame, origin, atlas, checkpoint, raw, smooth_normals, corner_occupancy, ao_strength)
+	arrays = _finish(groups, frame, origin, atlas, checkpoint, raw, smooth_normals, corner_occupancy)
 	if arrays.is_empty():
 		error = ERR_UNAVAILABLE
 		return
@@ -39,13 +38,27 @@ func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, c
 	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
 		arrays = []
 		error = ERR_UNAVAILABLE
+
+
+func build_projected(source_arrays: Array, frame: VoxelFrame, shared_atlas: RefCounted, checkpoint := Callable(), smooth_normals := false) -> void:
+	atlas = shared_atlas
+	error = OK
+	var raw := checkpoint
+	checkpoint = _latched_checkpoint(checkpoint)
+	arrays = _build(source_arrays, frame, Vector3.ZERO, atlas, checkpoint, raw, smooth_normals, true)
+	if arrays.is_empty():
+		error = ERR_UNAVAILABLE
+
+
+static func finish_shared_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -> bool:
+	return _finish_uvs(target, bake, checkpoint)
 
 
 static func merge(source_arrays: Array, checkpoint := Callable()) -> Array:
 	var raw := checkpoint
 	checkpoint = _latched_checkpoint(checkpoint)
 	var bake := ATLAS.new()
-	var result := _build(source_arrays, null, Vector3.ZERO, bake, checkpoint, raw, false, 0.0)
+	var result := _build(source_arrays, null, Vector3.ZERO, bake, checkpoint, raw, false)
 	if result.is_empty() or bake.bake(checkpoint) != OK:
 		return []
 	if not _finish_uvs(result, bake, checkpoint):
@@ -61,18 +74,17 @@ static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 		return not state.cancelled
 
 
-static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, ao_strength := 0.0) -> Array:
+static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false) -> Array:
 	if not checkpoint.call(0):
 		return []
-	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, ao_strength)
+	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected)
 	if groups == null:
 		return []
-	return _finish(groups, frame, world_origin, bake, checkpoint, raw, smooth_normals, null, ao_strength)
+	return _finish(groups, frame, world_origin, bake, checkpoint, raw, smooth_normals, null, projected)
 
 
-static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, checkpoint: Callable, smooth_normals: bool, ao_strength := 0.0) -> Variant:
+static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, checkpoint: Callable, smooth_normals: bool, projected := false) -> Variant:
 	var use_corner_normals := smooth_normals and frame != null
-	var use_ao := ao_strength > 0.0 and frame != null
 	var groups := {}
 	if not source_arrays.is_empty():
 		var source_positions: PackedVector3Array = source_arrays[Mesh.ARRAY_VERTEX]
@@ -114,14 +126,23 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 						material = chunk.get_material(cell)
 					else:
 						material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
-					var ao_code := _face_ao_code(frame, plane, cell) if use_ao else -1
-					var key := [plane, material, ao_code] if use_ao else [plane, material]
+					if projected:
+						var plane_key := [plane]
+						if not groups.has(plane_key):
+							groups[plane_key] = {"plane": plane, "cells": {}, "materials": [], "material_ids": {}, "normals": {}}
+						var plane_group: Dictionary = groups[plane_key]
+						var material_id: int = plane_group.material_ids.get(material, -1)
+						if material_id < 0:
+							material_id = plane_group.materials.size()
+							plane_group.materials.append(material)
+							plane_group.material_ids[material] = material_id
+						plane_group.cells[point] = material_id
+						continue
+					var key := [plane, material]
 					if not groups.has(key):
-						groups[key] = {"plane": plane, "material": material, "cells": {}, "normals": {}, "corners": {}}
+						groups[key] = {"plane": plane, "material": material, "cells": {}, "normals": {}}
 					var group: Dictionary = groups[key]
 					group.cells[point] = true
-					if use_ao:
-						_store_ao_corners(group.corners, point, ao_code)
 					if not use_corner_normals:
 						for corner in 4:
 							var corner_offset := Vector2i(1 if corner in [1, 2] else 0, 1 if corner in [2, 3] else 0)
@@ -130,16 +151,15 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 	return groups
 
 
-static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, corner_occupancy: Variant = null, ao_strength := 0.0) -> Array:
+static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, corner_occupancy: Variant = null, projected := false) -> Array:
 	var use_corner_normals := smooth_normals and (frame != null or corner_occupancy != null)
-	var use_ao := ao_strength > 0.0 and frame != null
 	var result := []
 	result.resize(Mesh.ARRAY_MAX)
 	var positions := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
+	var local_uvs := PackedVector2Array()
 	var protected := _protect_groups(groups, checkpoint, raw)
 	if protected.is_empty():
 		return []
@@ -156,21 +176,55 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 		corner_seen.resize(corner_count)
 		use_corner_table = true
 	var vertex_map := PackedInt32Array()
+	if projected:
+		for group: Dictionary in groups.values():
+			if not checkpoint.call(0):
+				return []
+			var cells: Dictionary = group.cells
+			var material_list: Array = group.materials
+			var min_cell := Vector2i(1 << 30, 1 << 30)
+			var max_cell := Vector2i(-(1 << 30), -(1 << 30))
+			for cell: Vector2i in cells:
+				min_cell = min_cell.min(cell)
+				max_cell = max_cell.max(cell)
+			var texel_size := max_cell - min_cell + Vector2i.ONE
+			var image := PackedFloat32Array()
+			image.resize(texel_size.x * texel_size.y * VoxelFrame.MATERIAL_STRIDE)
+			var first: PackedFloat32Array = material_list[0]
+			for texel in texel_size.x * texel_size.y:
+				var base := texel * VoxelFrame.MATERIAL_STRIDE
+				for component in VoxelFrame.MATERIAL_STRIDE:
+					image[base + component] = first[component]
+			for cell: Vector2i in cells:
+				var material: PackedFloat32Array = material_list[cells[cell]]
+				var texel := (cell.y - min_cell.y) * texel_size.x + (cell.x - min_cell.x)
+				var base := texel * VoxelFrame.MATERIAL_STRIDE
+				for component in VoxelFrame.MATERIAL_STRIDE:
+					image[base + component] = material[component]
+			var patch: int = bake.add_patch(image, texel_size, checkpoint)
+			if patch < 0:
+				return []
+			group.patch = patch
+			group.cell_origin = min_cell
+			group.patch_size = texel_size
 	for group: Dictionary in groups.values():
 		if not checkpoint.call(0):
 			return []
 		var plane: Vector3i = group.plane
-		var patch: int = bake.add_patch(group.material, Vector2i.ONE, checkpoint)
-		if patch < 0:
-			return []
+		var patch: int
+		if projected:
+			patch = group.patch
+		else:
+			patch = bake.add_patch(group.material, Vector2i.ONE, checkpoint)
+			if patch < 0:
+				return []
 		var fallback_normal := Vector3.ZERO
 		fallback_normal[plane.x] = plane.y
-		var corners: Dictionary = group.get("corners", {})
 		var flat: bool = not use_corner_normals and group.normals.is_empty()
 		var axis0: int = plane.x
 		var plane_z := plane.z * 0.5
 		var plane_slot := floori(plane.z * 0.5) + 1
-		var group_vertices = {} if flat and not use_ao else null
+		var group_vertices = {} if flat else null
 		var second := 2 if plane.y > 0 else 1
 		var third := 1 if plane.y > 0 else 2
 		for polygon: Dictionary in group.polygons:
@@ -241,11 +295,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 						normal = fallback_normal
 				else:
 					normal = _vertex_normal(group, frame, use_corner_normals, point, position, world_origin, fallback_normal, corner_occupancy, corner_cache)
-				var ao := 1.0
-				if use_ao:
-					var level: int = corners.get(Vector2i(roundi(point.x), roundi(point.y)), 3)
-					ao = 1.0 - (1.0 - AO_LEVELS[level]) * ao_strength
-				if flat and not use_ao:
+				if flat:
 					var existing: int = group_vertices.get(dbl, -1)
 					if existing < 0:
 						existing = positions.size()
@@ -253,9 +303,11 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 						positions.append(position)
 						normals.append(fallback_normal)
 						patch_ids.append(patch)
+						if projected:
+							local_uvs.append(_plane_uv(group, point))
 					vertex_map.append(existing)
 				else:
-					var key := [dbl, normal, patch, roundi(ao * 255.0)] if use_ao else [dbl, normal, patch]
+					var key := [dbl, normal, patch]
 					var existing: int = vertices.get(key, -1)
 					if existing < 0:
 						existing = positions.size()
@@ -275,9 +327,9 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 								position.y = point.y - 0.5
 						positions.append(position)
 						normals.append(normal)
-						if use_ao:
-							colors.append(Color(ao, ao, ao, 1.0))
 						patch_ids.append(patch)
+						if projected:
+							local_uvs.append(_plane_uv(group, point))
 					vertex_map.append(existing)
 			var offset := 0
 			var index_count: int = polygon.indices.size()
@@ -288,11 +340,17 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 				offset += 3
 	result[Mesh.ARRAY_VERTEX] = positions
 	result[Mesh.ARRAY_NORMAL] = normals
-	if use_ao:
-		result[Mesh.ARRAY_COLOR] = colors
 	result[Mesh.ARRAY_INDEX] = indices
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
+	if projected:
+		result[Mesh.ARRAY_TEX_UV2] = local_uvs
 	return result
+
+
+static func _plane_uv(group: Dictionary, point: Vector2) -> Vector2:
+	var origin: Vector2i = group.cell_origin
+	var texel_size: Vector2i = group.patch_size
+	return (point - Vector2(origin)) / Vector2(texel_size)
 
 
 static var EMPTY_DICT := {}
@@ -400,40 +458,6 @@ static func _vertex_normal(group: Dictionary, frame: VoxelFrame, use_corner_norm
 	return fallback_normal if normal.is_zero_approx() else normal
 
 
-static func _ao_level(first: bool, second: bool, diagonal: bool) -> int:
-	if first and second:
-		return 0
-	return 3 - (1 if first else 0) - (1 if second else 0) - (1 if diagonal else 0)
-
-
-static func _face_ao_code(frame: VoxelFrame, plane: Vector3i, cell: Vector3i) -> int:
-	var axis := plane.x
-	var tangent1 := (axis + 1) % 3
-	var tangent2 := (axis + 2) % 3
-	var outside := cell
-	outside[axis] += plane.y
-	var code := 0
-	for index in 4:
-		var far1 := -1 if (index & 1) == 0 else 1
-		var far2 := -1 if (index & 2) == 0 else 1
-		var side1 := outside
-		side1[tangent1] += far1
-		var side2 := outside
-		side2[tangent2] += far2
-		var diagonal := outside
-		diagonal[tangent1] += far1
-		diagonal[tangent2] += far2
-		code |= _ao_level(frame.has(side1), frame.has(side2), frame.has(diagonal)) << (index * 2)
-	return code
-
-
-static func _store_ao_corners(corners: Dictionary, point: Vector2i, code: int) -> void:
-	corners[point] = code & 3
-	corners[point + Vector2i(1, 0)] = (code >> 2) & 3
-	corners[point + Vector2i(0, 1)] = (code >> 4) & 3
-	corners[point + Vector2i(1, 1)] = (code >> 6) & 3
-
-
 static func _corner_normal(frame: VoxelFrame, world_position: Vector3) -> Vector3:
 	var base := Vector3i(floori(world_position.x), floori(world_position.y), floori(world_position.z))
 	var nx := 0.0
@@ -501,14 +525,30 @@ static func _interpolate_normal(normals: PackedVector3Array, uv: Vector2) -> Vec
 
 
 static func _finish_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -> bool:
+	var patch_ids: PackedInt32Array = target[Mesh.ARRAY_TEX_UV]
+	var local_uvs := PackedVector2Array()
+	var candidate: Variant = target[Mesh.ARRAY_TEX_UV2]
+	if candidate is PackedVector2Array and candidate.size() == patch_ids.size():
+		local_uvs = candidate
+	var uses_local := not local_uvs.is_empty()
 	var uvs := PackedVector2Array()
 	var samples := {}
-	for patch: int in target[Mesh.ARRAY_TEX_UV]:
+	for index in patch_ids.size():
 		if uvs.size() % 4096 == 0 and not checkpoint.call(uvs.size()):
 			return false
+		var patch: int = patch_ids[index]
 		if not samples.has(patch):
-			var corners: PackedVector2Array = bake.patch_uvs(patch)
-			samples[patch] = (corners[0] + corners[2]) * 0.5
-		uvs.append(samples[patch])
+			samples[patch] = bake.patch_uvs(patch)
+		if uses_local:
+			var corners: PackedVector2Array = samples[patch]
+			var origin := corners[0]
+			var extent := corners[2] - corners[0]
+			var uv := origin + local_uvs[index] * extent
+			uvs.append(Vector2(uv.x, 1.0 - uv.y))
+		else:
+			var centre: PackedVector2Array = samples[patch]
+			var uv := (centre[0] + centre[2]) * 0.5
+			uvs.append(Vector2(uv.x, 1.0 - uv.y))
 	target[Mesh.ARRAY_TEX_UV] = uvs
+	target[Mesh.ARRAY_TEX_UV2] = null
 	return true

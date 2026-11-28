@@ -27,6 +27,9 @@ func _ready() -> void:
 
 
 func _run() -> void:
+	if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://LVE-prototypes")):
+		expect(true, "the prototype gallery is absent")
+		return
 	var viewport: SubViewport = VIEWPORT_SCENE.instantiate()
 	viewport.size = Vector2i(640, 640)
 	add_child(viewport)
