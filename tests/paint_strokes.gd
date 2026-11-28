@@ -32,6 +32,7 @@ func _ready() -> void:
 	test("the brush adds voxels in front of the clicked face or recolors them in paint mode", _brush_modes, "brush_modes")
 	test("the brush picks through a blank layer", _pick_visible_layers, "pick_visible_layers")
 	test("the paintbrush creates the picked visible voxel", _paint_visible_voxel, "paint_visible_voxel")
+	test("a locked layer refuses a brush stroke", _locked_stroke, "locked_stroke")
 	test("the slice option keeps a stroke on the floor layer", _slice_stroke, "slice_stroke")
 
 
@@ -436,6 +437,33 @@ func _paint_visible_voxel() -> void:
 		expect(active != null and active.get_color(visible.hit) == State.current_color, "the new voxel takes the paint color")
 		expect(lower != null and lower.has(visible.hit), "the lower layer keeps its voxel")
 		expect(lower != null and lower.get_color(visible.hit) == Color.WHITE, "the lower voxel keeps its color")
+	)
+
+
+func _locked_stroke() -> void:
+	step("Given a locked layer with a painted block", func():
+		_view_setup()
+		activate_tool("Toolbar")
+		select_toolbar_item("Toolbar", "Pencil")
+		State.document.edit_layer = 0
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				for z in range(-1, 2):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.set_layer_locked(0, true)
+		State.document.invalidate_bounds()
+		sync_viewport()
+		before_count = State.document.cel(0, 0).count()
+		expect(before_count == 27, "the layer holds the block")
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("When the user clicks the block", func():
+		expect(aim(center).hit != VoxelPicking.NONE, "the ray hits the block")
+		_click(center)
+	)
+	step("Then the stroke writes no cell", func():
+		expect(State.document.cel(0, 0).count() == before_count, "the layer keeps its cells")
 	)
 
 
