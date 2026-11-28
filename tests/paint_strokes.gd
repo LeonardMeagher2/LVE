@@ -17,6 +17,7 @@ var _default_color := Color.BLACK
 var _default_mode := BrushToolSettings.BrushMode.PENCIL
 var _default_pixel_perfect := false
 var _default_diameter := 1
+var _default_pick_layers := true
 var _default_tool_button := ""
 var _defaults_ready := false
 
@@ -28,6 +29,7 @@ func _ready() -> void:
 	test("draws a clean diagonal and skips transient cells", _pixel_perfect, "pixel_perfect")
 	test("pixel perfect mode paints the cursor cell and stays connected", _pixel_perfect_tool, "pixel_perfect_tool")
 	test("the brush adds voxels in front of the clicked face or recolors them in paint mode", _brush_modes, "brush_modes")
+	test("the brush picks through a blank layer", _pick_visible_layers, "pick_visible_layers")
 	test("the slice option keeps a stroke on the floor layer", _slice_stroke, "slice_stroke")
 
 
@@ -37,6 +39,7 @@ func before_test() -> void:
 		_default_mode = _brush_settings.mode
 		_default_pixel_perfect = _brush_settings.pixel_perfect
 		_default_diameter = _brush_settings.diameter
+		_default_pick_layers = _brush_settings.pick_visible_layers
 		_default_tool_button = _pressed_tool_button()
 		_defaults_ready = true
 	State.stop()
@@ -45,6 +48,7 @@ func before_test() -> void:
 	_brush_settings.mode = _default_mode
 	_brush_settings.pixel_perfect = _default_pixel_perfect
 	_brush_settings.diameter = _default_diameter
+	_brush_settings.pick_visible_layers = _default_pick_layers
 	State.slice_enabled = false
 	State.floor_axis = Vector3.Axis.AXIS_Y
 	State.floor_index = 0
@@ -336,6 +340,38 @@ func _slice_stroke() -> void:
 				restored = false
 		expect(frame.count() == before_count, "undo restores the cell count")
 		expect(restored, "undo restores the block")
+	)
+
+
+func _pick_visible_layers() -> void:
+	step("Given a body under a blank active layer", func():
+		_view_setup()
+		activate_tool("Toolbar")
+		State.document.edit_layer = 0
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				for z in range(-1, 2):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.add_layer()
+		State.document.invalidate_bounds()
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tool := active_tool_node("BrushPlugin") as VoxelTool
+	var req := pick_request(center)
+	step("Then the brush picks the visible body", func():
+		expect(tool != null, "the brush tool exists")
+		if tool == null:
+			return
+		_brush_settings.pick_visible_layers = true
+		tool.picks_visible_layers = true
+		var expected := VoxelPicking.start_pick(req.origin, req.direction, State.get_composite_voxel_frame(0), req.forward)
+		var picked := tool._pick_start(req.origin, req.direction)
+		expect(expected.hit != VoxelPicking.NONE, "the ray hits the body")
+		expect(picked.hit == expected.hit, "the brush hits the visible body")
+		tool.picks_visible_layers = false
+		var active := tool._pick_start(req.origin, req.direction)
+		expect(active.hit == VoxelPicking.NONE, "the blank active layer has no hit")
 	)
 
 

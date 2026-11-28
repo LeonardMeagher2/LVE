@@ -46,7 +46,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_slice",
-		"description": "Read labeled 2D slices or projections of one frame as text. Use it for exact shape and material layout. Guide: `lve://guide/read`.",
+		"description": "Read labeled 2D slices or projections of the active layer as text. Use it for exact shape and material layout. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -79,7 +79,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_map",
-		"description": "Read a coarse occupancy grid of one frame. Use it to locate content before get_cells. Guide: `lve://guide/read`.",
+		"description": "Read a coarse occupancy grid of the active layer. Use it to locate content before get_cells. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -99,7 +99,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_changes",
-		"description": "Read cells changed since a revision. Use the revision from get_state, inspect_document, get_cells, or a write response. Guide: `lve://guide/read`.",
+		"description": "Read cells changed since a revision. Each run starts with its layer. Use the revision from get_state, inspect_document, get_cells, or a write response. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -120,7 +120,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_cells",
-		"description": "Read occupied cells in an inclusive box as x-runs of [x0, x1, y, z, material_index]. The result is runs, not cells. The material_index points into the returned materials list and is numbered per page, so read it back. Omit min and max to read the frame bounds. When truncated, pass next back as cursor with the same box to continue. Guide: `lve://guide/read`.",
+		"description": "Read the active layer's occupied cells in an inclusive box as x-runs of [x0, x1, y, z, material_index]. The result is runs, not cells. The material_index points into the returned materials list and is numbered per page, so read it back. Omit min and max to read the frame bounds. When truncated, pass next back as cursor with the same box to continue. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {

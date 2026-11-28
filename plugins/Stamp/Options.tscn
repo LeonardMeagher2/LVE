@@ -5,6 +5,7 @@
 [ext_resource type="Script" path="res://plugins/Stamp/Options.gd" id="3_script"]
 [ext_resource type="Texture2D" uid="uid://mglj26s40ce4" path="res://icons/center.svg" id="4_center"]
 [ext_resource type="Texture2D" uid="uid://ck36gifdqlmx7" path="res://icons/clear.svg" id="5_clear"]
+[ext_resource type="Texture2D" uid="uid://3y5fx3rgs5aa" path="res://icons/eye.svg" id="6_eye"]
 
 [node name="Options" type="HBoxContainer"]
 script = ExtResource("3_script")
@@ -34,6 +35,13 @@ toggle_mode = true
 icon = ExtResource("4_center")
 icon_alignment = 1
 
+[node name="PickLayers" type="Button" parent="."]
+layout_mode = 2
+tooltip_text = "Pick from all visible layers. Off picks only the active layer."
+toggle_mode = true
+icon = ExtResource("6_eye")
+icon_alignment = 1
+
 [node name="Source" type="Label" parent="."]
 layout_mode = 2
 size_flags_horizontal = 3
@@ -56,3 +64,4 @@ filters = PackedStringArray("*.lve ; LVE document", "*.lve.png ; LVE document wi
 [connection signal="pressed" from="UseSelection" to="." method="_on_use_selection_pressed"]
 [connection signal="pressed" from="Clear" to="." method="_on_clear_pressed"]
 [connection signal="toggled" from="Center" to="." method="_on_center_toggled"]
+[connection signal="toggled" from="PickLayers" to="." method="_on_pick_layers_toggled"]

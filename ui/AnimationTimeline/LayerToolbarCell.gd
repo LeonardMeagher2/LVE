@@ -10,6 +10,8 @@ const ACTION_MOVE_BASE := 100
 
 var _targets := {}
 
+@onready var _add: Button = %Add
+@onready var _duplicate: Button = %Duplicate
 @onready var _delete: Button = %Delete
 @onready var _more: MenuButton = %More
 @onready var _menu: PopupMenu = _more.get_popup()
@@ -28,6 +30,9 @@ func _ready() -> void:
 
 func _sync() -> void:
 	var active := State.document.active_layer()
+	var at_cap := State.document.layers.size() >= VoxelDocument.MAX_LAYERS
+	_add.disabled = at_cap
+	_duplicate.disabled = at_cap
 	_delete.disabled = State.document.layers.size() <= 1 or (active != null and active.locked)
 
 

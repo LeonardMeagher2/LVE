@@ -199,6 +199,7 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	State.color_changed.connect(_on_color_changed)
 	_on_color_changed(State.current_color)
+	picks_visible_layers = _settings.pick_visible_layers
 	visible = false
 
 
@@ -258,6 +259,7 @@ func _on_color_changed(_color: Color) -> void:
 
 
 func _on_settings_changed() -> void:
+	picks_visible_layers = _settings.pick_visible_layers
 	if _hover_job:
 		_hover_job.cancel()
 	_on_color_changed(State.current_color)
@@ -303,6 +305,9 @@ func open_stroke() -> VoxelEditTransaction:
 
 
 	_edit_context = tx.edit_context
+	_edit_context.reference_frame = null
+	if picks_visible_layers and _paints_existing() and not _erases():
+		_edit_context.reference_frame = State.get_composite_voxel_frame(State.current_frame)
 	return tx
 
 

@@ -10,6 +10,11 @@ var _material_pattern := {}
 var _preview_pattern := {}
 
 
+func _ready() -> void:
+	super._ready()
+	picks_visible_layers = false
+
+
 class PasteJob extends BrushJob:
 	var selection_pattern := {}
 	var pasted_selection := {}
@@ -141,4 +146,4 @@ func _exit_tree() -> void:
 
 
 func _on_settings_changed() -> void:
-	pass
+	picks_visible_layers = false

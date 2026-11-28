@@ -125,6 +125,7 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	visible = false
+	picks_visible_layers = _settings.pick_visible_layers
 	if has_node("Gizmo"):
 		$Gizmo.hide_box()
 
@@ -910,6 +911,7 @@ func _on_history_changed() -> void:
 
 
 func _on_settings_changed() -> void:
+	picks_visible_layers = _settings.pick_visible_layers
 	if _active_index >= 0 and _active_index < _primitives.size():
 		_primitives[_active_index] = _build_primitive(_pending_box, _active_axis)
 	if not _primitives.is_empty() or _dragging_new:

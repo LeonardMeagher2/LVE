@@ -86,6 +86,8 @@ class EditContext extends RefCounted:
 
 	var selection := {}
 
+	var reference_frame: VoxelFrame
+
 	var slice_axis := -1
 
 	var slice_index := 0
@@ -176,7 +178,8 @@ class EditContext extends RefCounted:
 
 
 	func _allows(cell: Vector3i, frame: VoxelFrame, existing_only: bool, matching_material: Variant, surface_only := false) -> bool:
-		return allows(cell) and (not existing_only or frame.has(cell)) and (matching_material == null or frame.matches(cell, matching_material)) and (not surface_only or SurfaceMaskRule.is_exposed(frame, cell))
+		var source := reference_frame if reference_frame != null else frame
+		return allows(cell) and (not existing_only or source.has(cell)) and (matching_material == null or source.matches(cell, matching_material)) and (not surface_only or SurfaceMaskRule.is_exposed(source, cell))
 
 
 class EditJob extends RefCounted:

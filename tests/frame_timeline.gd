@@ -10,7 +10,7 @@ func _ready() -> void:
 	test("can drag frames to reorder them", _frame_reorder, "frame_reorder")
 	test("the timeline scroll follows the focused frame", _follow_focus, "follow_focus")
 	test("stepping frames moves focus to the selected frame", _step_focus, "step_focus")
-	test("a frame thumbnail scales down to a compact size", _thumbnail_size, "thumbnail_size")
+	test("a frame cell stays compact without a thumbnail", _thumbnail_size, "frame_cell_size")
 
 
 func before_test() -> void:
@@ -79,14 +79,12 @@ func _step_focus() -> void:
 
 
 func _thumbnail_size() -> void:
-	step("Then the thumbnail and frame header stay compact", func():
+	step("Then the frame cell holds only the delay", func():
 		var cell: AnimationFrame = _frame_cells()[0]
-		var thumbnail: TextureRect = cell.get_node("%Thumbnail")
-		expect(thumbnail.custom_minimum_size == Vector2(40, 40), "the thumbnail minimum is 40 by 40")
-		expect(thumbnail.expand_mode == TextureRect.EXPAND_IGNORE_SIZE, "the thumbnail ignores the texture size")
-		expect(thumbnail.size.y <= 44.0, "the thumbnail stays compact")
-		expect(cell.get_node("%Number").is_visible_in_tree(), "the frame number shows")
-		expect(cell.size.y < 100.0, "the frame header is compact")
+		expect(not cell.has_node("%Thumbnail"), "the composite thumbnail is gone")
+		expect(not cell.has_node("%Number"), "the frame number is gone")
+		expect(cell.get_node("%Delay").is_visible_in_tree(), "the delay field shows")
+		expect(cell.size.y < 70.0, "the frame header is compact")
 	)
 
 

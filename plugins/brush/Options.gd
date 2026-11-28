@@ -18,6 +18,7 @@ func _sync() -> void:
 	shape_buttons[shape].button_pressed = true
 	$PixelPerfect.visible = _settings.mode != _settings.BrushMode.LINE
 	$PixelPerfect.set_pressed_no_signal(_settings.pixel_perfect)
+	$PickLayers.set_pressed_no_signal(_settings.pick_visible_layers)
 
 
 func _on_diameter_changed(value: float) -> void:
@@ -34,3 +35,7 @@ func _on_sphere_pressed() -> void:
 
 func _on_pixel_perfect_toggled(toggled_on: bool) -> void:
 	_settings.pixel_perfect = toggled_on
+
+
+func _on_pick_layers_toggled(toggled_on: bool) -> void:
+	_settings.pick_visible_layers = toggled_on

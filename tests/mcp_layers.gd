@@ -16,6 +16,7 @@ func _ready() -> void:
 	test("a layer can be merged down", _merge_down, "merge_down")
 	test("the selection can move to another layer", _move_selection, "move_selection")
 	test("a layer can be read and rendered", _layer_read, "layer_read")
+	test("change runs name their layer", _change_layers, "change_layers")
 
 
 func before_test() -> void:
@@ -369,6 +370,25 @@ func _layer_read() -> void:
 	var bad_shot := await _call("screenshot", {"layer": 9, "path": shot_path, "size": 64})
 	step("Then an unknown layer screenshot is refused", func():
 		expect(_is_error(bad_shot), "the unknown layer screenshot reports an error")
+	)
+
+
+func _change_layers() -> void:
+	await _call("add_layer", {"name": "Top"})
+	var state_response := await _call("get_state", {})
+	var revision := int(_result_data(state_response).get("revision", -1))
+	await _call("stroke", {"points": [[0, 0, 0]]})
+	await _call("select_layer", {"layer": 0})
+	await _call("stroke", {"points": [[1, 0, 0]]})
+	var changes := await _call("get_changes", {"since": revision, "frame": 0})
+	var changes_data := _result_data(changes)
+	var layers := {}
+	for run in changes_data.get("cells", []):
+		layers[int(run[0])] = true
+	step("Then every run names its layer", func():
+		expect(not _is_error(changes), "get_changes succeeds")
+		expect(layers.has(0), "the bottom layer change is named")
+		expect(layers.has(1), "the top layer change is named")
 	)
 
 

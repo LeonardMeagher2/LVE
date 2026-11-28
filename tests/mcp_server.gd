@@ -44,6 +44,7 @@ func _ready() -> void:
 	test("the HTTP transport answers a POST and opens an SSE stream", _http, "http")
 	test("a screenshot saves a file and returns an image on request", _screenshot, "screenshot")
 	test("a screenshot clip renders only the box", _screenshot_clip, "screenshot_clip")
+	test("a screenshot refuses an unknown frame", _screenshot_frame_errors, "screenshot_frames")
 	test("a model sheet renders the seven standard views", _model_sheet, "model_sheet")
 	test("the compact state stays small", _budget, "budget")
 	test("inspect_document summarizes frames and islands", _inspect, "inspect_document")
@@ -1099,7 +1100,7 @@ func _changes() -> void:
 		expect(not _is_error(changes_response), "get_changes succeeds")
 		expect(not bool(changes_data.get("full_refresh", true)), "the delta is available")
 		expect(int(changes_data.get("count", 0)) == 1, "one cell changed")
-		var changed: Array = _run_cells(changes_data.get("cells", []))
+		var changed: Array = _change_cells(changes_data.get("cells", []))
 		expect(changed == [Vector3i(5, 0, 0)], "the delta names the new cell")
 	)
 	var none_response := await _call("get_changes", {"since": int(second_data.get("revision", -1))})
@@ -1163,6 +1164,18 @@ func _run_cells(runs: Array) -> Array:
 		var x1: int = run[1]
 		var y: int = run[2]
 		var z: int = run[3]
+		for x in range(x0, x1 + 1):
+			cells.append(Vector3i(x, y, z))
+	return cells
+
+
+func _change_cells(runs: Array) -> Array:
+	var cells := []
+	for run in runs:
+		var x0: int = run[1]
+		var x1: int = run[2]
+		var y: int = run[3]
+		var z: int = run[4]
 		for x in range(x0, x1 + 1):
 			cells.append(Vector3i(x, y, z))
 	return cells
@@ -1721,6 +1734,18 @@ func _model_sheet() -> void:
 			expect(image.get_width() == 4 * 64 + 3 * 4, "the width matches four tiles")
 			expect(image.get_height() == 2 * 64 + 4, "the height matches two tiles")
 		DirAccess.remove_absolute(path)
+	)
+
+
+func _screenshot_frame_errors() -> void:
+	var frame_error := await _call("screenshot", {"size": 64, "frame": 99})
+	step("Then an unknown frame is refused", func():
+		expect(_is_error(frame_error), "the unknown frame reports an error")
+		expect(_result_text(frame_error).contains("99"), "the error names the frame")
+	)
+	var frames_error := await _call("screenshot", {"size": 64, "frames": [0, 99]})
+	step("Then an unknown storyboard frame is refused", func():
+		expect(_is_error(frames_error), "the unknown storyboard frame reports an error")
 	)
 
 

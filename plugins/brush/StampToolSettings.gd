@@ -36,6 +36,13 @@ enum BrushShape {
 		pixel_perfect = value
 		emit_changed()
 
+@export var pick_visible_layers := true:
+	set(value):
+		if value == pick_visible_layers:
+			return
+		pick_visible_layers = value
+		emit_changed()
+
 var stamp_pattern := {}
 var stamp_material_pattern := {}
 var stamp_offsets: Array = []

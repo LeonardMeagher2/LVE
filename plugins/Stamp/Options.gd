@@ -8,6 +8,7 @@ signal clear_requested()
 
 var _busy := false
 var _clear_enabled := false
+var _settings := preload("./StampSettings.tres")
 
 @onready var _file_button: Button = $File
 @onready var _selection_button: Button = $UseSelection
@@ -28,8 +29,10 @@ func _ready() -> void:
 	State.frame_changed.connect(_sync_selection)
 	State.document_changed.connect(_sync_selection)
 	State.activity_changed.connect(_sync_selection)
+	_settings.changed.connect(_sync_pick_layers)
 	_sync_selection()
 	_sync_clear()
+	_sync_pick_layers()
 
 
 func _exit_tree() -> void:
@@ -80,6 +83,14 @@ func _on_use_selection_pressed() -> void:
 
 func _on_center_toggled(on: bool) -> void:
 	center_changed.emit(on)
+
+
+func _on_pick_layers_toggled(on: bool) -> void:
+	_settings.pick_visible_layers = on
+
+
+func _sync_pick_layers() -> void:
+	$PickLayers.set_pressed_no_signal(_settings.pick_visible_layers)
 
 
 func _on_clear_pressed() -> void:

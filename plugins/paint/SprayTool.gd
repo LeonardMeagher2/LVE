@@ -58,6 +58,7 @@ var _batch_slice_axis := -1
 var _batch_slice_index := 0
 var _batch_slice_count := 1
 var _batch_frame: VoxelFrame
+var _sample_frame: VoxelFrame
 var _batch_token: BatchToken
 var _batch_fresh := false
 var _batch_chunks := {}
@@ -227,6 +228,11 @@ func open_stroke() -> VoxelEditTransaction:
 	_stroke_diameter = 1
 	_stroke_shape = StampSettings.BrushShape.CUBE
 	_stroke_pattern_size = 1
+	_sample_frame = _source_frame
+	if picks_visible_layers:
+		var composite := State.get_composite_voxel_frame(State.current_frame)
+		if composite != null:
+			_sample_frame = composite
 	return tx
 
 
@@ -244,7 +250,7 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 				return false
 			if open_stroke() == null:
 				return false
-			var stale := _batch_center != pick.hit or _batch_frame != _source_frame
+			var stale := _batch_center != pick.hit or _batch_frame != _sample_frame
 			if not stale and _edit_context != null:
 				stale = not _batch_matches(_edit_context)
 			if stale:
@@ -331,10 +337,10 @@ func update_visual(pick: PickResult) -> void:
 	position = Vector3.ZERO
 	visible = true
 	if _stroke_active:
-		_batch_fresh = _ensure_batch_if_cheap(pick.hit, _source_frame, _edit_context, _stroke_material)
+		_batch_fresh = _ensure_batch_if_cheap(pick.hit, _sample_frame, _edit_context, _stroke_material)
 		_show_spots(_batch_cells)
 		return
-	var frame := State.get_current_voxel_frame()
+	var frame := _pick_frame()
 	var material := State.current_material
 	var context := State.drawing_context()
 	_ensure_hover_batch(pick.hit, frame, context, material)
@@ -716,14 +722,14 @@ func _apply_offered() -> void:
 		_queue_centers(cells)
 		return
 	var pick := _last_pick
-	if pick != null and pick.hit != VoxelPicking.NONE and _source_frame != null and _edit_context != null:
+	if pick != null and pick.hit != VoxelPicking.NONE and _sample_frame != null and _edit_context != null:
 		var selection_index := _cached_selection_index(_edit_context.selection)
-		var estimate := SpraySampler.work_estimate(_source_frame, pick.hit, _paint_settings.spray_size, _paint_settings.spot_diameter, _edit_context.selection, _paint_settings.speed, selection_index)
+		var estimate := SpraySampler.work_estimate(_sample_frame, pick.hit, _paint_settings.spray_size, _paint_settings.spot_diameter, _edit_context.selection, _paint_settings.speed, selection_index)
 		last_work_estimate = estimate
 		if estimate > INLINE_SAMPLE_LIMIT:
-			_accept_intent(pick.hit, _source_frame, _edit_context, _stroke_material, estimate)
+			_accept_intent(pick.hit, _sample_frame, _edit_context, _stroke_material, estimate)
 			return
-		_ensure_batch(pick.hit, _source_frame, _edit_context, _stroke_material)
+		_ensure_batch(pick.hit, _sample_frame, _edit_context, _stroke_material)
 	_apply_batch()
 
 
@@ -746,13 +752,13 @@ func _shown_owned_by_press(token: Variant) -> bool:
 	var pick := _last_pick
 	if pick == null or pick.hit == VoxelPicking.NONE:
 		return false
-	if owner.center != pick.hit or owner.frame != _source_frame or _edit_context == null:
+	if owner.center != pick.hit or owner.frame != _sample_frame or _edit_context == null:
 		return false
 	return owner.axes == _edit_context.axes and owner.origin_twice == _edit_context.origin_twice and owner.slice_axis == _edit_context.slice_axis and owner.slice_index == _edit_context.slice_index and owner.slice_count == _edit_context.slice_count and _same_selection(owner.selection, _edit_context.selection)
 
 
 func _offered_cells_valid(shown: Dictionary) -> bool:
-	var frame := _source_frame if _stroke_active and _source_frame != null else State.get_current_voxel_frame()
+	var frame := _sample_frame if _stroke_active and _sample_frame != null else _pick_frame()
 	var context := _edit_context if _stroke_active and _edit_context != null else State.drawing_context()
 	if frame == null or context == null:
 		return false

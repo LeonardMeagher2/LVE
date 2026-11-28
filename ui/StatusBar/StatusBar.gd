@@ -13,6 +13,7 @@ const UPDATE_COLOR := Color(1, 1, 1, 0.7)
 @onready var _notice: Label = %Notice
 @onready var _notice_timer: Timer = $NoticeTimer
 @onready var _mcp: Button = $MCP
+@onready var _timeline: Button = %Timeline
 @onready var _activity: JobStatusWidget = $Activity
 @onready var _version: LinkButton = $Version
 @onready var _checker: UpdateCheckerScript = $UpdateChecker
@@ -42,6 +43,7 @@ func _ready() -> void:
 	_notice_timer.timeout.connect(_on_notice_timeout)
 	_mcp.pressed.connect(_on_mcp_pressed)
 	_mcp.visible = false
+	_timeline.pressed.connect(_on_timeline_pressed)
 	if State.context != null and is_instance_valid(State.context.main):
 		set_main(State.context.main)
 	_refresh_status()
@@ -52,7 +54,13 @@ func set_main(main: Node) -> void:
 		return
 	if is_instance_valid(_main) and _main.is_connected("mcp_changed", _on_mcp_changed):
 		_main.disconnect("mcp_changed", _on_mcp_changed)
+	if is_instance_valid(_main) and _main.is_connected("timeline_visibility_changed", _sync_timeline):
+		_main.disconnect("timeline_visibility_changed", _sync_timeline)
 	_main = main
+	if _main != null and _main.has_signal("timeline_visibility_changed"):
+		_main.connect("timeline_visibility_changed", _sync_timeline)
+	if _main != null and _main.has_method("timeline_visible"):
+		_sync_timeline(bool(_main.call("timeline_visible")))
 	if _main == null or not _main.has_signal("mcp_changed"):
 		_mcp.visible = false
 		return
@@ -60,6 +68,16 @@ func set_main(main: Node) -> void:
 		_main.connect("mcp_changed", _on_mcp_changed)
 	_mcp.visible = true
 	_sync_mcp()
+
+
+func _on_timeline_pressed() -> void:
+	if _main != null and _main.has_method("toggle_timeline"):
+		_main.call("toggle_timeline")
+
+
+func _sync_timeline(visible: bool) -> void:
+	_timeline.tooltip_text = "Hide timeline" if visible else "Show timeline"
+	_timeline.modulate = Color(1, 1, 1, 1) if visible else Color(1, 1, 1, 0.55)
 
 
 func set_camera(camera: EditorCameraRig) -> void:

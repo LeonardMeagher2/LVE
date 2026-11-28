@@ -197,16 +197,23 @@ func _apply_layer_locked(layer: VoxelLayer, value: bool) -> void:
 
 
 func add_layer(index := -1, layer_name := "") -> int:
+	if document.layers.size() >= VoxelDocument.MAX_LAYERS:
+		notice.emit("The document has the maximum number of layers.")
+		return -1
 	return _insert_layer(document.make_layer(layer_name), index, "Add Layer")
 
 
 func duplicate_layer(index := -1) -> int:
+	if document.layers.size() >= VoxelDocument.MAX_LAYERS:
+		notice.emit("The document has the maximum number of layers.")
+		return -1
 	var source_index := document.edit_layer if index < 0 else index
 	if source_index < 0 or source_index >= document.layers.size():
 		return -1
 	var source := document.layers[source_index]
 	var layer := source.copy_layer()
-	layer.name = source.name + " copy"
+	var suffix := " copy"
+	layer.name = source.name.left(VoxelDocument.MAX_LAYER_NAME - suffix.length()) + suffix
 	return _insert_layer(layer, source_index + 1, "Duplicate Layer")
 
 
@@ -246,6 +253,8 @@ func delete_layer(index := -1) -> void:
 		return
 	var previous := document.active_layer()
 	var next_active := document.layers[target - 1] if target > 0 else document.layers[target + 1]
+	if removed != previous and previous != null:
+		next_active = previous
 	edit_context_changing.emit()
 	_cancel_active_edit()
 	undo_redo.create_action("Delete Layer")

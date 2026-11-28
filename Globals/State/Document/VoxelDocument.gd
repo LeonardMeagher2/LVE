@@ -11,6 +11,7 @@ const MAX_FILE_BYTES := 64 * 1024 * 1024
 const MAX_DOCUMENT_SIZE := 4096
 const MAX_FRAMES := 10000
 const MAX_LAYERS := 64
+const MAX_LAYER_NAME := 1024
 const MAX_TAGS := 10000
 const MAX_PALETTE_COLORS := 65536
 const PNG_SIGNATURE := [137, 80, 78, 71, 13, 10, 26, 10]
@@ -400,7 +401,7 @@ static func _valid_document_data(data: Variant) -> bool:
 		for layer in stored_layers:
 			if not layer is Dictionary:
 				return false
-			if not layer.get("name") is String or layer.name.length() > 1024:
+			if not layer.get("name") is String or layer.name.length() > MAX_LAYER_NAME:
 				return false
 			if not layer.get("visible") is bool or not layer.get("locked") is bool:
 				return false
@@ -694,7 +695,8 @@ func find_cel(cel_position: VoxelFrame) -> Vector2i:
 
 func make_layer(layer_name := "") -> VoxelLayer:
 	var layer := VoxelLayer.new()
-	layer.name = layer_name if not layer_name.is_empty() else "Layer %d" % (layers.size() + 1)
+	var resolved := layer_name if not layer_name.is_empty() else "Layer %d" % (layers.size() + 1)
+	layer.name = resolved.left(MAX_LAYER_NAME)
 	for index in frame_count():
 		layer.frames.append(VoxelFrame.new())
 	return layer

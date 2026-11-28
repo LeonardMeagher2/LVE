@@ -59,7 +59,7 @@ The server answers protocol revision `2025-06-18` only. An older revision has no
 The server publishes a short resource index and topic guides:
 
 - `lve://guide` is the index. It points to the topic resources.
-- `lve://guide/setup`, `lve://guide/tools`, `lve://guide/read`, `lve://guide/workspace`, `lve://guide/write`, `lve://guide/export`, `lve://guide/animate`, and `lve://guide/reference` are the topic slices.
+- `lve://guide/setup`, `lve://guide/tools`, `lve://guide/read`, `lve://guide/workspace`, `lve://guide/write`, `lve://guide/export`, `lve://guide/animate`, `lve://guide/layers`, and `lve://guide/reference` are the topic slices.
 - `lve://document-format` is the file format reference.
 
 A client reads a resource with `resources/list` and `resources/read`. The initialize `instructions` field carries a short orientation, the guide map, and a one-line index of every tool generated from the input schemas. Each tool description ends with the guide topic for its workflow.
@@ -70,9 +70,9 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | --- | --- |
 | `get_state` | Read the compact document, tags, active tag, tool, material, selection count and bounds, symmetry, slice, busy, and undo state. It also returns the content revision and the current frame cell bounds |
 | `inspect_document` | Read a semantic summary of one or more frames of the active layer: integer bounds, occupied count, materials, connected islands, tags, and transitions. It does not return exact cells. Limit islands to a box or one material. One frame also puts its fields at the root |
-| `get_slice` | Read labeled 2D slices or projections as text. Use it for exact shape and material layout |
-| `get_map` | Read a coarse occupancy grid. Use it to locate content in a large frame |
-| `get_changes` | Read cells changed since a revision. Use the revision from a read or a write |
+| `get_slice` | Read labeled 2D slices or projections of the active layer as text. Use it for exact shape and material layout |
+| `get_map` | Read a coarse occupancy grid of the active layer. Use it to locate content in a large frame |
+| `get_changes` | Read cells changed since a revision. Every run names the layer. Use the revision from a read or a write |
 | `get_cells` | Read the active layer's occupied cells in a box as x-runs. Omit min and max to use the frame bounds. Pass next back as cursor to continue |
 | `get_layer_cells` | Read one layer's occupied cells in a box as x-runs. Omit `layer` for the active layer. Uses the same box, material, and cursor options as `get_cells` |
 | `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options. Set `layer` to render one layer; omit it for the visible composite |
@@ -166,7 +166,7 @@ A material or island entry names its material by `key`. The key is `color|metall
 
 A frame above the scan limit uses a chunk-aligned map. `cell_size` is 16, `chunk_aligned` is true, and `approximate` is true. The block coordinates are chunk coordinates. Block `0,0,0` starts at cell 0. Use this map to find a region, then call `get_cells` for exact cells.
 
-`get_changes` returns x-runs. `full_refresh` true means the change journal cannot describe the range. Call `inspect_document` and `get_cells` after a full refresh. `chunk_origins` lists the first cell of every changed chunk. A stroke reports its exact changed cells. A fill reports chunk origins, so read the cells of those chunks with `get_cells`.
+`get_changes` returns x-runs. Each run is `[layer, x_first, x_last, y, z]`. Each entry in `chunk_origins` is `[layer, x, y, z]`. `full_refresh` true means the change journal cannot describe the range. Call `inspect_document` and `get_cells` after a full refresh. A stroke reports its exact changed cells. A fill reports chunk origins, so read the cells of those chunks with `get_cells`.
 
 Every read returns a `revision`. Every write returns the new `revision` and its changed bounds. Pass the last revision to `get_changes`. An undo or redo asks for a full refresh because it has no cell list.
 
@@ -296,7 +296,7 @@ The sheet and the GIF need a visible editor window. A headless run returns an un
 - `merge_layer_down` covers every frame. The upper cell wins an overlap. The target layer keeps its name and state. It becomes active.
 - `move_selection_to_layer` works on the current frame. An empty selection moves the whole cel. The source layer stays active.
 - Each layer change is one undo action. Selection is not an undo action.
-- `get_changes` lists cell edits. A merge reports the target layer's cells.
+- `get_changes` lists cell edits and names the layer on every run. A merge reports the target layer's cells.
 - A layer name, order, visibility, lock, add, or delete needs a new `get_layers` or `get_state` read.
 
 ## Limits

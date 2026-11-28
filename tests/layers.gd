@@ -28,6 +28,8 @@ func _ready() -> void:
 	test("moving the selection writes to the target layer", _move_selection, "layers_move_selection")
 	test("moving the selection cancels the open edit", _move_selection_edit, "layers_move_edit")
 	test("locked layers refuse delete, merge, and target moves", _locked_commands, "layers_locked_commands")
+	test("deleting a layer keeps an unrelated active layer", _delete_inactive, "layers_delete_inactive")
+	test("layer add and duplicate respect the document limits", _layer_limits, "layers_limits")
 
 
 func before_test() -> void:
@@ -518,6 +520,49 @@ func _move_selection_edit() -> void:
 		expect(State.active_edit() == null, "the move cancels the edit")
 		expect(not State.document.cel(0, 0).has(Vector3i.ZERO), "the source loses the cell")
 		expect(State.document.cel(1, 0).get_color(Vector3i.ZERO) == Color.RED, "the target takes the cell")
+	)
+
+
+func _delete_inactive() -> void:
+	step("Given three layers with the bottom layer active", func():
+		var document := State.document
+		document.layers.append(document.make_layer("Middle"))
+		document.layers.append(document.make_layer("Top"))
+		document.edit_layer = 0
+	)
+	step("When the user deletes the top layer", func():
+		State.delete_layer(2)
+	)
+	step("Then the bottom layer stays active", func():
+		expect(State.document.layers.size() == 2, "one layer is removed")
+		expect(State.active_layer_index == 0, "the active layer does not change")
+		expect(State.document.active_layer().name == "Layer 1", "the bottom layer is active")
+	)
+
+
+func _layer_limits() -> void:
+	step("Given a document at the layer cap", func():
+		var document := State.document
+		while document.layers.size() < VoxelDocument.MAX_LAYERS:
+			document.layers.append(document.make_layer())
+		document.invalidate_bounds()
+	)
+	step("Then add and duplicate are refused", func():
+		expect(State.add_layer() == -1, "add_layer refuses the extra layer")
+		expect(State.duplicate_layer(0) == -1, "duplicate_layer refuses the extra layer")
+		expect(State.document.layers.size() == VoxelDocument.MAX_LAYERS, "the layer count stays at the cap")
+	)
+	step("When a long name is added and duplicated", func():
+		State.document.layers.resize(1)
+		State.document.edit_layer = 0
+		var long_name := "x".repeat(VoxelDocument.MAX_LAYER_NAME)
+		State.add_layer(-1, long_name)
+		expect(State.document.layers[1].name.length() == VoxelDocument.MAX_LAYER_NAME, "the added name is limited")
+		State.document.layers[0].name = long_name
+		State.duplicate_layer(1)
+		var copy := State.document.layers[2]
+		expect(copy.name.length() == VoxelDocument.MAX_LAYER_NAME, "the copied name is limited")
+		expect(copy.name.ends_with(" copy"), "the copied name keeps its suffix")
 	)
 
 

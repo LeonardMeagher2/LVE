@@ -6,34 +6,29 @@ A layer is an ordered group of cels. Each layer has one cel for every frame. The
 
 The active layer takes every edit. Select a layer before you paint, fill, or move voxels.
 
-A hidden layer leaves the view, the frame thumbnails, and the export. Its cells stay in the document.
+A hidden or locked layer refuses edits and shows a notice.
+
+A hidden layer leaves the view and the export. Its cells stay in the document.
 
 A locked layer refuses edits, deletes, merges, and target moves. You can still select, rename, reorder, and show or hide it.
 
 ## Timeline layout
 
 ```text
-[ playback | frame buttons | tag controls ]
-[ Layers toolbar ]
-[ tag range row ]
-[ layer names | cel grid ]
-[ timeline handle ]
-[ frame thumbnails and delays ]
+[ layer toolbar | playback | frame buttons | tag controls ]
+[ layer names   | tag range row                          ]
+[ layer names   | cel grid                               ]
+[               | frame delays                           ]
 ```
 
 - The layer names stay at the left. The cel grid scrolls right with the frames.
 - The layer names and the cel grid scroll down together.
 - The tag range row sits above the cells.
-- The frame thumbnails sit below the cells.
-- Drag the line above the thumbnails to resize the thumbnail strip.
-- Drag the strip below its compact size to hide the thumbnails.
-- Double-click the line to hide or show the thumbnails.
-- Drag the line above the timeline to resize the timeline.
-- Drag the timeline below its minimum to collapse it.
-- Double-click the line to collapse or restore the timeline.
-- The app remembers both heights.
-
-The thumbnails stop growing when they reach their width. A wider strip only adds space.
+- The timeline shows two layer rows. More layers scroll.
+- Each cel shows a thumbnail of that layer and frame. An empty cel shows a checker pattern.
+- The frame delays sit below the cells.
+- Use the timeline button in the status bar to hide or show the timeline.
+- The app remembers the timeline visibility.
 
 ## Layer commands
 
@@ -51,6 +46,8 @@ The layer menu also holds these commands.
 - **Move Selection to Layer** moves the selected cells to another layer in the same frame. An empty selection moves the whole cel. The app refuses a hidden or locked target.
 
 Drag a layer name onto another layer row to reorder the layers. The layer keeps its cels, name, visibility, and lock.
+
+The brush, paint, stamp, and primitive tools can pick from all visible layers. A toggle in each tool's options controls it. The eraser uses the visible layers for its cursor, but erases only the active layer's cells.
 
 ## Visibility and lock
 
@@ -77,5 +74,6 @@ Drag a layer name onto another layer row to reorder the layers. The layer keeps 
 ## Limits
 
 - The document keeps at least one layer and one frame.
+- The document holds at most 64 layers. A layer name holds at most 1,024 characters.
 - Every layer has one cel for every frame.
 - A locked layer still allows selection, rename, reorder, and visibility changes.

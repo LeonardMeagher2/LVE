@@ -11,17 +11,15 @@ func _ready() -> void:
 	test("deleting a layer removes its row", _delete_layer, "layer_grid_delete")
 	test("clicking a cel selects the layer and frame", _select_cel, "layer_grid_cel")
 	test("clicking a frame keeps the active layer", _select_frame, "layer_grid_frame")
-	test("a painted cel shows its marker", _filled_marker, "layer_grid_marker")
 	test("visibility and lock follow the header buttons", _visibility_and_lock, "layer_grid_state")
 	test("the layer toolbar adds and deletes rows", _toolbar_actions, "layer_grid_toolbar")
 	test("the layer menu renames the active layer", _rename_from_menu, "layer_grid_rename")
 	test("dragging a header reorders the layers", _drag_reorder, "layer_grid_reorder")
 	test("the layer menu follows lock, order, and visibility", _more_menu, "layer_grid_menu")
 	test("the timeline keeps its height and scrolls its rows", _scrolls_rows, "layer_grid_scroll")
-	test("the timeline handle resizes the dock", _resize_dock, "timeline_resize")
-	test("the thumbnail strip resizes and hides", _resize_thumbnails, "thumbnail_resize")
-	test("the dock shrinks after the thumbnails hide", _shrink_after_hide, "timeline_shrink_hidden")
-	test("the timeline collapses from the dock handle", _collapse_timeline, "timeline_collapse")
+	test("the timeline button hides and shows the dock", _toggle_timeline, "timeline_toggle")
+	test("the layer toolbar sits above the cels", _toolbar_layout, "timeline_toolbar_layout")
+	test("the cel thumbnails follow the layer content", _cel_thumbnails, "cel_thumbnails")
 
 
 func after_test() -> void:
@@ -83,7 +81,7 @@ func _default_grid() -> void:
 		expect(_cells().size() == 1, "the grid holds one cel")
 		expect(_frame_headers().size() == 1, "the grid holds one frame header")
 		expect(_headers()[0].get_node("%Name").text == "Layer 1", "the header names the layer")
-		expect(not _cells()[0].get_node("%Marker").visible, "the empty cel has no marker")
+		expect(_cells()[0].has_node("%Thumbnail"), "the cel holds a thumbnail")
 	)
 
 
@@ -125,7 +123,7 @@ func _duplicate_layer() -> void:
 		expect(State.document.layers[1].name == "Layer 1 copy", "the copy is named after the source")
 		expect(State.active_layer_index == 1, "the copy is active")
 		var cell := _cel(1, 0)
-		expect(cell != null and cell.get_node("%Marker").visible, "the copied cel shows its marker")
+		expect(cell != null and State.document.cel(1, 0).count() > 0, "the copied cel holds its cells")
 	)
 	step("Then undo removes the copy", func():
 		State.undo_redo.undo()
@@ -192,21 +190,30 @@ func _select_frame() -> void:
 	)
 
 
-func _filled_marker() -> void:
-	step("Then an empty cel has no marker", func():
-		expect(not _cel(0, 0).get_node("%Marker").visible, "the empty cel has no marker")
+func _cel_thumbnails() -> void:
+	var cell := _cel(0, 0)
+	var thumbnail := cell.get_node("%Thumbnail") as TextureRect
+	step("Given an empty cel", func():
+		expect(cell != null, "the cel exists")
+		expect(thumbnail != null, "the cel holds a thumbnail")
+		expect(State.document.cel(0, 0).count() == 0, "the cel starts empty")
 	)
-	step("When the user paints the active cel", func():
+	var deadline := Time.get_ticks_msec() + 6000
+	while thumbnail.texture == null and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	var empty_texture := thumbnail.texture
+	step("Then the empty cel shows a thumbnail", func():
+		expect(empty_texture != null, "the empty cel renders a thumbnail")
+	)
+	step("When the user paints the cel", func():
 		State.paint(Vector3i.ZERO, VoxelFrame.material(Color.RED))
 	)
-	step("Then the marker shows", func():
-		expect(_cel(0, 0).get_node("%Marker").visible, "the filled cel shows its marker")
-	)
-	step("When the user erases the cell", func():
-		State.paint(Vector3i.ZERO, VoxelFrame.material(Color.TRANSPARENT))
-	)
-	step("Then the marker hides", func():
-		expect(not _cel(0, 0).get_node("%Marker").visible, "the empty cel hides its marker")
+	deadline = Time.get_ticks_msec() + 6000
+	while thumbnail.texture == empty_texture and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	step("Then the thumbnail follows the new cells", func():
+		expect(thumbnail.texture != null, "the filled cel has a thumbnail")
+		expect(thumbnail.texture != empty_texture, "the thumbnail refreshes")
 	)
 
 
@@ -361,7 +368,12 @@ func _more_menu() -> void:
 
 
 func _scrolls_rows() -> void:
-	step("Given a timeline with one layer row", func():
+	step("Given a timeline with two layer rows", func():
+		State.add_layer()
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("Then the dock fits both rows", func():
 		_dock_height = main.find_child("BottomDock", true, false).size.y
 	)
 	step("When the user adds ten layers", func():
@@ -374,7 +386,7 @@ func _scrolls_rows() -> void:
 		expect(is_equal_approx(main.find_child("BottomDock", true, false).size.y, _dock_height), "the dock height does not change")
 		expect(_cel_scroll().get_v_scroll_bar().visible, "the layer scroll bar shows")
 		expect(_cel_scroll().get_v_scroll_bar().max_value > _cel_scroll().size.y, "the layers exceed the view")
-		expect(_headers().size() == 11, "every layer row exists")
+		expect(_headers().size() == 12, "every layer row exists")
 	)
 	step("When the user scrolls the layers down", func():
 		_cel_scroll().scroll_vertical = int(_cel_scroll().get_v_scroll_bar().max_value)
@@ -409,83 +421,19 @@ func _scrolls_rows() -> void:
 	)
 
 
-func _resize_dock() -> void:
-	var handle := main.find_child("TimelineHandle", true, false)
+func _toggle_timeline() -> void:
 	var panel := main.find_child("TimelinePanel", true, false) as Control
-	var body := main.find_child("TimelineBody", true, false) as Control
-	step("Given a timeline dock", func():
-		expect(handle != null, "the timeline handle exists")
-		expect(panel != null and body != null, "the timeline panel and body exist")
-	)
-	if handle == null or panel == null or body == null:
-		return
-	var start_height := panel.size.y
-	var start_body := body.size.y
-	step("When the user drags the handle down", func():
-		handle.resize_requested.emit(-40.0)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the dock and body shrink", func():
-		expect(panel.size.y < start_height, "the dock shrinks")
-		expect(body.size.y < start_body, "the body shrinks")
-	)
-	step("When the user drags the handle up", func():
-		handle.resize_requested.emit(40.0)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the dock and body grow", func():
-		expect(is_equal_approx(panel.size.y, start_height), "the dock returns")
-		expect(is_equal_approx(body.size.y, start_body), "the body returns")
-	)
-
-
-func _shrink_after_hide() -> void:
-	var dock_handle := main.find_child("TimelineHandle", true, false)
-	var header_handle := main.find_child("HeaderHandle", true, false)
-	var panel := main.find_child("TimelinePanel", true, false) as Control
-	var dock := main.find_child("BottomDock", true, false) as Control
-	var header := main.find_child("HeaderRow", true, false) as Control
-	step("Given an open timeline with visible thumbnails", func():
-		expect(panel != null and panel.visible, "the timeline is open")
-		expect(header != null and header.visible, "the thumbnails are visible")
-	)
-	if dock_handle == null or header_handle == null or panel == null or dock == null or header == null:
-		return
-	var start_height := panel.size.y
-	var strip_height := header.size.y
-	step("When the user hides the thumbnails", func():
-		header_handle.toggle_requested.emit()
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the dock can shrink by the hidden strip", func():
-		expect(not header.visible, "the thumbnails hide")
-		var margins: float = panel.size.y - dock.size.y
-		var content_min: float = dock.get_combined_minimum_size().y + margins
-		dock_handle.resize_requested.emit(content_min + 2.0 - panel.size.y)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the dock stays open at its shorter minimum", func():
-		expect(panel.visible, "the timeline stays open")
-		expect(panel.size.y <= start_height - strip_height + 2.0, "the timeline shrinks by the strip")
-	)
-
-
-func _collapse_timeline() -> void:
-	var handle := main.find_child("TimelineHandle", true, false)
-	var panel := main.find_child("TimelinePanel", true, false) as Control
+	var button := main.find_child("Timeline", true, false) as Button
 	var view := main.get_node("%Editor").get_node("Body") as Control
 	step("Given an open timeline", func():
 		expect(panel != null and panel.visible, "the timeline is open")
+		expect(button != null, "the timeline button exists")
 	)
-	if handle == null or panel == null or view == null:
+	if panel == null or button == null or view == null:
 		return
 	var open_view := view.size.y
-	step("When the user drags the dock handle down", func():
-		handle.resize_requested.emit(-400.0)
+	step("When the user presses the timeline button", func():
+		button.pressed.emit()
 	)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -493,14 +441,42 @@ func _collapse_timeline() -> void:
 		expect(not panel.visible, "the timeline is hidden")
 		expect(view.size.y > open_view, "the main view grows")
 	)
-	step("When the user double-clicks the handle", func():
-		handle.toggle_requested.emit()
+	step("When the user presses the button again", func():
+		button.pressed.emit()
 	)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	step("Then the timeline returns", func():
 		expect(panel.visible, "the timeline is visible")
 		expect(panel.size.y > 0.0, "the timeline keeps a height")
+	)
+
+
+func _toolbar_layout() -> void:
+	var tag_row := main.find_child("TagRangeRow", true, false) as Control
+	var toolbar := _toolbar()
+	var body := main.find_child("TimelineBody", true, false) as Control
+	step("Then the layer buttons sit over the layer names", func():
+		expect(toolbar != null and tag_row != null, "the toolbar and tag row exist")
+		var playback_row: Control = toolbar.get_parent() as Control if toolbar != null else null
+		expect(playback_row != null and playback_row.name == "HBoxContainer", "the toolbar sits in the playback row")
+		expect(not toolbar.has_node("Label"), "the toolbar has no label")
+		expect(tag_row.get_child_count() > 0 and tag_row.get_child(0).name == "Spacer", "the tag row starts with a spacer")
+	)
+	step("Then the playback buttons sit over the cells", func():
+		var playback := main.find_child("Playback", true, false) as Control
+		expect(playback != null, "the playback controls exist")
+		if playback != null:
+			expect(playback.get_global_rect().position.x >= _cel_grid().get_global_rect().position.x - 2.0, "the playback buttons start at the cel column")
+	)
+	step("Then the timeline has no drag handles", func():
+		expect(main.find_child("TimelineHandle", true, false) == null, "the timeline handle is gone")
+		expect(main.find_child("HeaderHandle", true, false) == null, "the thumbnail handle is gone")
+	)
+	await get_tree().process_frame
+	step("Then the timeline fits its content", func():
+		expect(body != null, "the body exists")
+		expect(body.size.y <= 50.0, "one layer row does not expand")
 	)
 
 
@@ -518,59 +494,3 @@ func _header_scroll() -> ScrollContainer:
 
 func _tag_scroll() -> ScrollContainer:
 	return main.find_child("TagGrid", true, false).get_parent() as ScrollContainer
-
-
-func _resize_thumbnails() -> void:
-	var handle := main.find_child("HeaderHandle", true, false)
-	var header := main.find_child("HeaderRow", true, false) as Control
-	var tag_row := main.find_child("TagRangeRow", true, false) as Control
-	var body := main.find_child("TimelineBody", true, false) as Control
-	step("Given a visible thumbnail strip", func():
-		expect(handle != null and header != null, "the thumbnail handle exists")
-		expect(header.visible, "the thumbnails start visible")
-	)
-	if handle == null or header == null or tag_row == null or body == null:
-		return
-	var start_height := header.size.y
-	var start_body := body.size.y
-	var thumbnail: TextureRect = _frame_headers()[0].get_node("%Thumbnail")
-	var start_thumbnail := thumbnail.size.y
-	step("When the user drags the thumbnail handle up", func():
-		handle.resize_requested.emit(40.0)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the strip and thumbnails grow", func():
-		expect(header.size.y > start_height, "the strip grows")
-		expect(body.size.y < start_body, "the cells make room")
-		expect(thumbnail.size.y > start_thumbnail, "the thumbnail image grows")
-	)
-	step("When the user drags the thumbnail handle far up", func():
-		handle.resize_requested.emit(500.0)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the thumbnail and strip stop growing", func():
-		expect(thumbnail.size.y <= 130.0, "the thumbnail stops growing")
-		expect(header.size.y < 160.0, "the strip stops growing")
-	)
-	step("When the user drags the thumbnail handle down in steps", func():
-		for index in 12:
-			handle.resize_requested.emit(-10.0)
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the thumbnails hide and the tag row stays", func():
-		expect(not header.visible, "the thumbnails hide")
-		expect(tag_row.visible, "the tag row stays")
-		expect(body.size.y > start_body, "the cells take the space")
-	)
-	step("When the user double-clicks the handle", func():
-		handle.toggle_requested.emit()
-	)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	step("Then the thumbnails return", func():
-		expect(header.visible, "the thumbnails return")
-		expect(header.size.y >= 48.0, "the strip returns to a usable height")
-	)

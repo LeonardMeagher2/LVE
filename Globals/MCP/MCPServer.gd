@@ -1085,8 +1085,8 @@ func _get_changes(args: Dictionary) -> Dictionary:
 		})
 	if since < _journal_floor or since > _revision:
 		return _tool_ok({"revision": _revision, "frame": frame_index, "full_refresh": true})
-	var cells := {}
-	var chunks := {}
+	var cells_by_layer := {}
+	var chunks_by_layer := {}
 	var other_frames := {}
 	for entry in _journal:
 		if int(entry.get("revision", 0)) <= since:
@@ -1095,39 +1095,70 @@ func _get_changes(args: Dictionary) -> Dictionary:
 		if entry_frame != frame_index:
 			other_frames[entry_frame] = true
 			continue
+		var entry_layer := int(entry.get("layer", -1))
 		var entry_cells: Variant = entry.get("cells", null)
 		if entry_cells is Array:
+			var layer_cells: Dictionary = cells_by_layer.get(entry_layer, {})
 			for cell in entry_cells:
-				cells[cell] = true
+				layer_cells[cell] = true
+			cells_by_layer[entry_layer] = layer_cells
 		var entry_chunks: Variant = entry.get("chunks", null)
 		if entry_chunks is Array:
+			var layer_chunks: Dictionary = chunks_by_layer.get(entry_layer, {})
 			for cell in entry_chunks:
-				chunks[cell] = true
+				layer_chunks[cell] = true
+			chunks_by_layer[entry_layer] = layer_chunks
 	var box_value: Variant = args.get("box", null)
 	if box_value != null:
 		var box: Variant = MCPJson.parse_box(box_value)
 		if box == null:
 			return _tool_error("box must be [x0, y0, z0, x1, y1, z1] with min <= max.")
-		var filtered := {}
-		for cell in cells:
-			if _cell_in_box(cell, box[0], box[1]):
-				filtered[cell] = true
-		cells = filtered
+		for layer_index in cells_by_layer:
+			var filtered := {}
+			for cell in cells_by_layer[layer_index]:
+				if _cell_in_box(cell, box[0], box[1]):
+					filtered[cell] = true
+			cells_by_layer[layer_index] = filtered
 	var max_cells := clampi(_int_arg(args, "max_cells", 4096), 1, 65536)
-	var sorted := _sorted_cell_keys(cells)
-	var truncated := sorted.size() > max_cells
-	if truncated:
-		sorted.resize(max_cells)
+	var layer_keys: Array = cells_by_layer.keys()
+	layer_keys.sort()
+	var runs: Array = []
+	var included: Array = []
+	var truncated := false
+	for layer_index in layer_keys:
+		for cell: Vector3i in _sorted_cell_keys(cells_by_layer[layer_index]):
+			if included.size() >= max_cells:
+				truncated = true
+				break
+			if not runs.is_empty():
+				var last: Array = runs[-1]
+				if last[0] == layer_index and last[2] + 1 == cell.x and last[3] == cell.y and last[4] == cell.z:
+					last[2] = cell.x
+					included.append(cell)
+					continue
+			runs.append([layer_index, cell.x, cell.x, cell.y, cell.z])
+			included.append(cell)
+		if truncated:
+			break
+	var chunk_origins: Array = []
+	var chunk_keys: Array = chunks_by_layer.keys()
+	chunk_keys.sort()
+	for layer_index in chunk_keys:
+		var remaining := max_cells - chunk_origins.size()
+		if remaining <= 0:
+			break
+		for cell in MCPJson.json_cells(chunks_by_layer[layer_index].keys(), remaining):
+			chunk_origins.append([layer_index, cell[0], cell[1], cell[2]])
 	var data := {
 		"revision": _revision,
 		"frame": frame_index,
 		"from": since,
 		"full_refresh": false,
-		"cells": _runs_from_sorted_cells(sorted),
-		"count": sorted.size(),
+		"cells": runs,
+		"count": included.size(),
 		"truncated": truncated,
-		"chunk_origins": MCPJson.json_cells(chunks.keys(), max_cells),
-		"bounds": MCPJson.bounds_of_cell_array(sorted),
+		"chunk_origins": chunk_origins,
+		"bounds": MCPJson.bounds_of_cell_array(included),
 	}
 	if not other_frames.is_empty():
 		data["other_frames"] = other_frames.keys()
@@ -1306,18 +1337,6 @@ func _sorted_cell_keys(cells: Dictionary) -> Array:
 	var keys: Array = cells.keys()
 	keys.sort_custom(_cell_less)
 	return keys
-
-
-func _runs_from_sorted_cells(cells: Array) -> Array:
-	var runs: Array = []
-	for cell in cells:
-		if not runs.is_empty():
-			var last: Array = runs[-1]
-			if last[1] + 1 == cell.x and last[2] == cell.y and last[3] == cell.z:
-				last[1] = cell.x
-				continue
-		runs.append([cell.x, cell.x, cell.y, cell.z])
-	return runs
 
 
 func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
@@ -1671,6 +1690,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 				return _tool_error("views must name isometric, low, front, back, left, right, top, or bottom.")
 			views.append(str(value))
 	var frames: Array = []
+	var frame_count := State.document.frame_count()
 	var frames_value: Variant = args.get("frames", null)
 	if frames_value is Array:
 		var frame_source: Array = frames_value
@@ -1680,10 +1700,14 @@ func _screenshot(args: Dictionary) -> Dictionary:
 			if not (value is int or value is float):
 				return _tool_error("frames must hold integers.")
 			var index := int(value)
+			if index < 0 or index >= frame_count:
+				return _tool_error(_frame_error(index))
 			if _screenshot_source(index, layer) == null:
 				return _tool_error(_frame_error(index))
 			frames.append(index)
 	var frame_index := _int_arg(args, "frame", State.current_frame)
+	if frame_index < 0 or frame_index >= frame_count:
+		return _tool_error(_frame_error(frame_index))
 	if _screenshot_source(frame_index, layer) == null:
 		return _tool_error(_frame_error(frame_index))
 	var view := "isometric"

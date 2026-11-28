@@ -1,9 +1,6 @@
 extends VBoxContainer
 
 
-signal header_height_changed(height: float)
-
-const FRAME_THUMBNAIL_MIN := 40.0
 const PLAY_ICON := preload("res://icons/play.svg")
 const PAUSE_ICON := preload("res://icons/pause.svg")
 const ANIMATION_FRAME = preload("uid://c2301xo3rbrka")
@@ -19,11 +16,7 @@ var _active_cel_key := Vector2i(-1, -1)
 var _active_layer := -1
 var _rename_layer_index := -1
 var _syncing_scroll := false
-var _header_height := -1.0
-var _header_expanded_height := 0.0
-var _header_content_min := 0.0
-var _header_dragging := false
-var _header_drag_value := 0.0
+var _thumbnail_refresh_pending := false
 
 @export var playback_bottom := false
 
@@ -39,10 +32,8 @@ func _ready() -> void:
 	%TagScroll.get_h_scroll_bar().value_changed.connect(_sync_from_tag_scroll)
 	%CelScroll.get_v_scroll_bar().visibility_changed.connect(_sync_header_pads)
 	%CelScroll.resized.connect(_sync_header_pads)
-	%HeaderHandle.resize_requested.connect(_on_header_resize_requested)
-	%HeaderHandle.resize_finished.connect(_on_header_resize_finished)
-	%HeaderHandle.toggle_requested.connect(toggle_header)
-	resized.connect(_clamp_header_height)
+	%CelScroll.get_v_scroll_bar().value_changed.connect(_on_cel_scrolled)
+	%CelScroll.get_h_scroll_bar().value_changed.connect(_on_cel_scrolled)
 	State.is_playing_toggled.connect(_on_is_playing_toggled)
 	State.frames_changed.connect(_rebuild_strip)
 	State.layers_changed.connect(_rebuild_strip)
@@ -51,6 +42,7 @@ func _ready() -> void:
 	State.frame_changed.connect(_sync_active_cel)
 	State.cells_changed.connect(_on_cells_changed)
 	State.chunks_changed.connect(_on_cells_changed)
+	State.model_settings_changed.connect(_refresh_thumbnails)
 	State.tag_changed.connect(_on_tag_changed)
 	_rebuild_strip()
 	_on_tag_changed()
@@ -92,7 +84,8 @@ func _rebuild_strip() -> void:
 	%FrameGrid.columns = n
 	%CelGrid.columns = n
 	_has_tag_row = State.get_active_tag() != null
-	%TagRangeRow.visible = _has_tag_row
+	%TagRangeRow.visible = true
+	%TagScroll.visible = _has_tag_row
 	if _has_tag_row:
 		for i in n:
 			var range_cell := RANGE_CELL.instantiate()
@@ -105,9 +98,6 @@ func _rebuild_strip() -> void:
 		frame.frame_index = i
 		%FrameGrid.add_child(frame)
 		_frame_cells.append(frame)
-	_header_content_min = 0.0
-	for frame in _frame_cells:
-		_header_content_min = maxf(_header_content_min, frame.get_combined_minimum_size().y)
 	var layer_group := ButtonGroup.new()
 	var cel_group := ButtonGroup.new()
 	for row in range(State.document.layers.size() - 1, -1, -1):
@@ -125,8 +115,14 @@ func _rebuild_strip() -> void:
 				cel.modulate = Color(1, 1, 1, 0.55)
 			_cel_cells[Vector2i(row, i)] = cel
 	_sync_active_cel()
-	_restore_header_height()
+	_resize_body()
 	_restore_scroll.call_deferred(horizontal, vertical)
+	_schedule_visible_thumbnails()
+
+
+func _resize_body() -> void:
+	var rows := mini(State.document.layers.size(), 2)
+	%TimelineBody.custom_minimum_size.y = maxf(48.0, rows * 50.0 - 2.0)
 
 
 func _clear_children(container: Node) -> void:
@@ -223,104 +219,6 @@ func _sync_header_pads() -> void:
 	_sync_from_cel_horizontal(%CelScroll.scroll_horizontal)
 
 
-func header_height() -> float:
-	return _header_height if _header_height >= 0.0 else header_min_height()
-
-
-func header_min_height() -> float:
-	return maxf(_header_content_min, 48.0)
-
-
-func set_header_height(value: float) -> void:
-	_apply_header_height(maxf(value, header_min_height()) if value > 0.0 else 0.0)
-
-
-func toggle_header() -> void:
-	if _header_height <= 0.0 or not %HeaderRow.visible:
-		_apply_header_height(_header_expanded_height if _header_expanded_height > 0.0 else header_min_height())
-	else:
-		_apply_header_height(0.0)
-	header_height_changed.emit(_header_height)
-
-
-func _restore_header_height() -> void:
-	if _header_height < 0.0:
-		_apply_header_height(header_min_height())
-	else:
-		_apply_header_height(_header_height)
-
-
-func _on_header_resize_requested(delta: float) -> void:
-	if not _header_dragging:
-		_header_dragging = true
-		_header_drag_value = 0.0 if not %HeaderRow.visible else maxf(%HeaderRow.size.y, _header_height)
-	_header_drag_value += delta
-	_apply_header_height(_header_drag_value)
-	if _header_height > 0.0:
-		_header_drag_value = _header_height
-
-
-func _on_header_resize_finished() -> void:
-	_header_dragging = false
-	header_height_changed.emit(_header_height)
-
-
-func _apply_header_height(value: float) -> void:
-	var min_height := header_min_height()
-	if value < min_height:
-		_header_height = 0.0
-		%HeaderRow.visible = false
-		_apply_frame_height(0.0)
-		return
-	_header_height = clampf(value, min_height, _header_max_height())
-	_header_expanded_height = _header_height
-	%HeaderRow.visible = true
-	%HeaderRow.custom_minimum_size.y = _header_height
-	_apply_frame_height(_header_height)
-
-
-func _apply_frame_height(height: float) -> void:
-	var extra := maxf(0.0, height - _header_content_min)
-	for frame in _frame_cells:
-		frame.custom_minimum_size.y = height
-		frame.set_thumbnail_height(FRAME_THUMBNAIL_MIN + extra)
-
-
-func _header_max_height() -> float:
-	var fixed := 0.0
-	var top_bar := get_node_or_null("HBoxContainer")
-	if top_bar != null:
-		fixed += top_bar.get_combined_minimum_size().y
-	var toolbar := get_node_or_null("LayerToolbarRow")
-	if toolbar != null:
-		fixed += toolbar.get_combined_minimum_size().y
-	var tag_row := get_node_or_null("%TagRangeRow")
-	if tag_row != null and tag_row.visible:
-		fixed += tag_row.get_combined_minimum_size().y
-	var handle := get_node_or_null("%HeaderHandle")
-	if handle != null:
-		fixed += handle.get_combined_minimum_size().y
-	var body := get_node_or_null("%TimelineBody")
-	if body != null:
-		fixed += body.get_combined_minimum_size().y
-	fixed += 24.0
-	var min_height := header_min_height()
-	var square_height := min_height
-	if not _frame_cells.is_empty():
-		var width := _frame_cells[0].thumbnail_width()
-		if width > 0.0:
-			square_height += maxf(0.0, width - FRAME_THUMBNAIL_MIN)
-	return maxf(min_height, minf(size.y - fixed, square_height))
-
-
-func _clamp_header_height() -> void:
-	if _header_height <= 0.0:
-		return
-	var max_height := _header_max_height()
-	if _header_height > max_height:
-		_apply_header_height(max_height)
-
-
 func _on_is_playing_toggled(toggled_on: bool) -> void:
 	%Play.icon = PAUSE_ICON if toggled_on else PLAY_ICON
 	%Play.tooltip_text = "Pause" if toggled_on else "Play"
@@ -338,11 +236,36 @@ func _on_cells_changed(layer: int, frame: int, affected: Array[Vector3i]) -> voi
 	if affected.is_empty():
 		for key: Vector2i in _cel_cells:
 			if key.y == frame:
-				_cel_cells[key].refresh_filled()
+				_cel_cells[key].mark_dirty()
+		_schedule_visible_thumbnails()
 		return
 	var key := Vector2i(layer, frame)
 	if _cel_cells.has(key):
-		_cel_cells[key].refresh_filled()
+		_cel_cells[key].refresh_thumbnail()
+
+
+func _on_cel_scrolled(_value: float) -> void:
+	_schedule_visible_thumbnails()
+
+
+func _refresh_thumbnails() -> void:
+	for cel: CelCell in _cel_cells.values():
+		cel.mark_dirty()
+	_schedule_visible_thumbnails()
+
+
+func _schedule_visible_thumbnails() -> void:
+	if _thumbnail_refresh_pending:
+		return
+	_thumbnail_refresh_pending = true
+	_request_visible_thumbnails.call_deferred()
+
+
+func _request_visible_thumbnails() -> void:
+	_thumbnail_refresh_pending = false
+	await get_tree().process_frame
+	for cel: CelCell in _cel_cells.values():
+		cel.request_if_visible()
 
 
 func _sync_active_cel() -> void:

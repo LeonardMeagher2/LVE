@@ -11,6 +11,7 @@ func _ready() -> void:
 	visibility_changed.connect(_push_far_bounds)
 	State.cells_changed.connect(func(_layer, _frame, _affected): rebuild())
 	State.chunks_changed.connect(func(_layer, _frame, _affected): rebuild())
+	State.layers_changed.connect(rebuild)
 	State.document_changed.connect(rebuild)
 	State.floor_plane_changed.connect(rebuild)
 	State.size_changed.connect(rebuild)
