@@ -103,6 +103,7 @@ var merge_coplanar := true
 var dissolve_limited := true
 var dissolve_link_limit := DISSOLVE_LINK_LIMIT
 var skip_atlas := false
+var skip_normals := false
 var vertex_materials := PackedInt32Array()
 var material_table := PackedFloat32Array()
 var slice_axis := -1
@@ -1247,7 +1248,7 @@ func _rebuild_flat_normals(positions: PackedVector3Array, normals: PackedVector3
 	var new_indices := PackedInt32Array()
 	var face_normals := PackedVector3Array()
 	var smooth_normals := {}
-	if smooth and not indices.is_empty():
+	if smooth and not indices.is_empty() and not skip_normals:
 		face_normals.resize(indices.size() / 3)
 		for triangle in range(0, indices.size(), 3):
 			var first := positions[indices[triangle]]
@@ -1275,20 +1276,21 @@ func _rebuild_flat_normals(positions: PackedVector3Array, normals: PackedVector3
 		var second := positions[indices[triangle + 1]]
 		var third := positions[indices[triangle + 2]]
 		var normal := normals[indices[triangle]]
-		if smooth:
-			normal = face_normals[triangle / 3]
-		else:
-			var winding := (second - first).cross(third - first)
-			if winding.length_squared() >= 0.0000000001:
-				var face := winding.normalized()
-				var centre := (first + second + third) / 3.0
-				var plus := Vector3i(roundi(centre.x + face.x * 0.3), roundi(centre.y + face.y * 0.3), roundi(centre.z + face.z * 0.3)) + Vector3i.ONE * SAMPLE_PADDING
-				var minus := Vector3i(roundi(centre.x - face.x * 0.3), roundi(centre.y - face.y * 0.3), roundi(centre.z - face.z * 0.3)) + Vector3i.ONE * SAMPLE_PADDING
-				if plus.x >= 0 and plus.y >= 0 and plus.z >= 0 and plus.x < SAMPLE_SIZE and plus.y < SAMPLE_SIZE and plus.z < SAMPLE_SIZE and minus.x >= 0 and minus.y >= 0 and minus.z >= 0 and minus.x < SAMPLE_SIZE and minus.y < SAMPLE_SIZE and minus.z < SAMPLE_SIZE:
-					var plus_solid := occupancy[plus.x + SAMPLE_SIZE * (plus.y + SAMPLE_SIZE * plus.z)] != 0
-					var minus_solid := occupancy[minus.x + SAMPLE_SIZE * (minus.y + SAMPLE_SIZE * minus.z)] != 0
-					if plus_solid != minus_solid:
-						normal = -face if plus_solid else face
+		if not skip_normals:
+			if smooth:
+				normal = face_normals[triangle / 3]
+			else:
+				var winding := (second - first).cross(third - first)
+				if winding.length_squared() >= 0.0000000001:
+					var face := winding.normalized()
+					var centre := (first + second + third) / 3.0
+					var plus := Vector3i(roundi(centre.x + face.x * 0.3), roundi(centre.y + face.y * 0.3), roundi(centre.z + face.z * 0.3)) + Vector3i.ONE * SAMPLE_PADDING
+					var minus := Vector3i(roundi(centre.x - face.x * 0.3), roundi(centre.y - face.y * 0.3), roundi(centre.z - face.z * 0.3)) + Vector3i.ONE * SAMPLE_PADDING
+					if plus.x >= 0 and plus.y >= 0 and plus.z >= 0 and plus.x < SAMPLE_SIZE and plus.y < SAMPLE_SIZE and plus.z < SAMPLE_SIZE and minus.x >= 0 and minus.y >= 0 and minus.z >= 0 and minus.x < SAMPLE_SIZE and minus.y < SAMPLE_SIZE and minus.z < SAMPLE_SIZE:
+						var plus_solid := occupancy[plus.x + SAMPLE_SIZE * (plus.y + SAMPLE_SIZE * plus.z)] != 0
+						var minus_solid := occupancy[minus.x + SAMPLE_SIZE * (minus.y + SAMPLE_SIZE * minus.z)] != 0
+						if plus_solid != minus_solid:
+							normal = -face if plus_solid else face
 		var vertex := new_positions.size()
 		new_positions.append(first)
 		new_positions.append(second)
@@ -1296,7 +1298,7 @@ func _rebuild_flat_normals(positions: PackedVector3Array, normals: PackedVector3
 		var first_normal := normal
 		var second_normal := normal
 		var third_normal := normal
-		if smooth:
+		if smooth and not skip_normals:
 			first_normal = smooth_normals.get(_position_key(first), Vector3.ZERO)
 			second_normal = smooth_normals.get(_position_key(second), Vector3.ZERO)
 			third_normal = smooth_normals.get(_position_key(third), Vector3.ZERO)

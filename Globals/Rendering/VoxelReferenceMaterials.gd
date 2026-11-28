@@ -5,6 +5,9 @@ const STRIDE := VoxelFrame.MATERIAL_STRIDE
 const LEAF_SIZE := 8
 const GRID_CELL := 1.0
 const DEPTH_CELL := 1.0
+static var profile := false
+static var material_at_calls := 0
+static var plane_grid_us := 0
 
 var positions := PackedVector3Array()
 var indices := PackedInt32Array()
@@ -18,6 +21,10 @@ var _node_first := PackedInt32Array()
 var _node_count := PackedInt32Array()
 var _node_left := PackedInt32Array()
 var _node_right := PackedInt32Array()
+var _tree_built := false
+var _tree_lock := Mutex.new()
+var _grid_lock := Mutex.new()
+var _grid_ready := false
 
 
 func build(source_positions: PackedVector3Array, source_indices: PackedInt32Array, source_values: PackedFloat32Array) -> void:
@@ -25,6 +32,9 @@ func build(source_positions: PackedVector3Array, source_indices: PackedInt32Arra
 	indices = source_indices
 	values = source_values
 	_plane_grid.clear()
+	_tree_built = false
+	_grid_ready = false
+	plane_grid_us = 0
 	_order.clear()
 	_centroids.clear()
 	_node_minimum.clear()
@@ -33,20 +43,41 @@ func build(source_positions: PackedVector3Array, source_indices: PackedInt32Arra
 	_node_count.clear()
 	_node_left.clear()
 	_node_right.clear()
+
+
+func _ensure_tree() -> void:
+	if _tree_built:
+		return
+	_tree_lock.lock()
+	if _tree_built:
+		_tree_lock.unlock()
+		return
+	_tree_built = true
 	var triangle_count := indices.size() / 3
 	if triangle_count == 0 or values.size() != positions.size() * STRIDE:
+		_tree_lock.unlock()
 		return
+	var centroid_started := Time.get_ticks_usec() if profile else 0
 	_order.resize(triangle_count)
 	_centroids.resize(triangle_count)
 	for triangle in triangle_count:
 		_order[triangle] = triangle
 		_centroids[triangle] = (positions[indices[triangle * 3]] + positions[indices[triangle * 3 + 1]] + positions[indices[triangle * 3 + 2]]) / 3.0
+	var centroid_us := Time.get_ticks_usec() - centroid_started if profile else 0
+	var node_started := Time.get_ticks_usec() if profile else 0
 	_build_node(0, triangle_count)
+	if profile:
+		print("MEASURE reference_profile: triangles=%d centroids_ms=%d tree_ms=%d nodes=%d" % [triangle_count, centroid_us / 1000, (Time.get_ticks_usec() - node_started) / 1000, _node_count.size()])
+	_tree_lock.unlock()
 
 
 func collect_triangles_on_plane(plane: Vector2i, bounds: Rect2, depth_min: float, depth_max: float, found: Dictionary) -> void:
-	if _plane_grid.is_empty():
-		_build_plane_grid()
+	if not _grid_ready:
+		_grid_lock.lock()
+		if not _grid_ready:
+			_build_plane_grid()
+			_grid_ready = true
+		_grid_lock.unlock()
 	var low_x := floori(bounds.position.x / GRID_CELL)
 	var low_y := floori(bounds.position.y / GRID_CELL)
 	var high_x := floori((bounds.position.x + bounds.size.x) / GRID_CELL)
@@ -62,6 +93,7 @@ func collect_triangles_on_plane(plane: Vector2i, bounds: Rect2, depth_min: float
 
 
 func _build_plane_grid() -> void:
+	var grid_started := Time.get_ticks_usec() if profile else 0
 	_plane_grid.clear()
 	for triangle in indices.size() / 3:
 		var first := positions[indices[triangle * 3]]
@@ -95,10 +127,16 @@ func _build_plane_grid() -> void:
 					bucket.append(triangle)
 					cells[cell_key] = bucket
 			_plane_grid[plane_key] = cells
+	if profile:
+		plane_grid_us += Time.get_ticks_usec() - grid_started
+		print("MEASURE reference_grid: planes=%d grid_ms=%d" % [_plane_grid.size(), plane_grid_us / 1000])
 
 
 func material_at(point: Vector3) -> PackedFloat32Array:
+	if profile:
+		material_at_calls += 1
 	var result := PackedFloat32Array()
+	_ensure_tree()
 	if _node_minimum.is_empty():
 		return result
 	var best_distance := INF

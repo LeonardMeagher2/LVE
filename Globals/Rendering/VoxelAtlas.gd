@@ -12,6 +12,7 @@ var orm: Image
 var emission: Image
 var emission_energy := 1.0
 var has_transparency := false
+var profile := false
 
 
 func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable()) -> int:
@@ -45,24 +46,24 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	return id
 
 
-func _tree_pack(width: int, order: Array) -> Vector2i:
-	var root := {"x": 0, "y": 0, "w": width, "h": MAX_SIZE, "used": false}
-	var used := Vector2i.ZERO
+func _shelf_pack(width: int, order: Array) -> Vector2i:
 	var border := padding * 2
+	var x := 0
+	var y := 0
+	var row_height := 0
+	var used_x := 0
 	for patch in order:
 		var padded: Vector2i = patch.size + Vector2i.ONE * border
-		var node := _find_free_node(root, padded)
-		if node.is_empty():
-			return Vector2i.ZERO
-		node.used = true
-		if node.w > padded.x:
-			node.right = {"x": node.x + padded.x, "y": node.y, "w": node.w - padded.x, "h": padded.y, "used": false}
-		if node.h > padded.y:
-			node.bottom = {"x": node.x, "y": node.y + padded.y, "w": node.w, "h": node.h - padded.y, "used": false}
-		patch.position = Vector2i(node.x, node.y) + Vector2i.ONE * padding
-		used.x = maxi(used.x, node.x + padded.x)
-		used.y = maxi(used.y, node.y + padded.y)
-	return used
+		if x + padded.x > width:
+			used_x = maxi(used_x, x)
+			y += row_height
+			x = 0
+			row_height = 0
+		patch.position = Vector2i(x, y) + Vector2i.ONE * padding
+		x += padded.x
+		row_height = maxi(row_height, padded.y)
+	used_x = maxi(used_x, x)
+	return Vector2i(used_x, y + row_height)
 
 
 func _shelf_height(width: int, order: Array) -> int:
@@ -83,55 +84,27 @@ func _shelf_height(width: int, order: Array) -> int:
 	return y + row_height
 
 
-func _find_free_node(node: Dictionary, padded: Vector2i) -> Dictionary:
-	if node.is_empty():
-		return {}
-	if node.get("used", false):
-		var right := _find_free_node(node.get("right", {}), padded)
-		var bottom := _find_free_node(node.get("bottom", {}), padded)
-		if right.is_empty():
-			return bottom
-		if bottom.is_empty():
-			return right
-		var right_area: int = right.w * right.h
-		var bottom_area: int = bottom.w * bottom.h
-		return right if right_area <= bottom_area else bottom
-	if node.w >= padded.x and node.h >= padded.y:
-		return node
-	return {}
-
-
 func bake(checkpoint: Callable) -> Error:
 	if patches.is_empty():
 		return OK
+	var order_started := Time.get_ticks_usec()
 	var order := patches.duplicate()
 	order.sort_custom(func(a, b):
 		if a.size.y != b.size.y:
 			return a.size.y > b.size.y
 		return a.size.x > b.size.x
 	)
-	var area := 0
 	var widest := 0
 	for patch in order:
-		area += (patch.size.x + padding * 2) * (patch.size.y + padding * 2)
 		widest = maxi(widest, patch.size.x + padding * 2)
 	if widest > MAX_SIZE:
 		return ERR_OUT_OF_MEMORY
-	var start_width := maxi(widest, ceili(sqrt(area)))
-	var candidates: Array[int] = []
-	if widest < start_width:
-		candidates.append(widest)
-	var candidate := start_width
-	while candidate <= MAX_SIZE:
-		if not candidates.has(candidate):
-			candidates.append(candidate)
-		if candidate == MAX_SIZE:
-			break
-		candidate = mini(MAX_SIZE, ceili(candidate * 1.25))
+	var step := maxi(8, ceili(widest * 0.02))
 	var best_width := -1
 	var best_height := 0
 	var best_area := 1 << 60
-	for width in candidates:
+	var width := widest
+	while width <= MAX_SIZE:
 		var height := _shelf_height(width, order)
 		if height > 0 and height <= MAX_SIZE:
 			var packed_area := width * height
@@ -139,12 +112,21 @@ func bake(checkpoint: Callable) -> Error:
 				best_area = packed_area
 				best_width = width
 				best_height = height
+		if width == MAX_SIZE:
+			break
+		width = mini(MAX_SIZE, width + step)
 	if best_width < 0:
 		return ERR_OUT_OF_MEMORY
-	var packed := _tree_pack(best_width, order)
+	var pack_started := Time.get_ticks_usec()
+	var packed := _shelf_pack(best_width, order)
 	if packed.x <= 0 or packed.y <= 0:
 		return ERR_OUT_OF_MEMORY
 	size = packed
+	var pack_us := Time.get_ticks_usec() - pack_started
+	var order_us := pack_started - order_started
+	if profile:
+		print("MEASURE atlas_layout: width=%d shelf_height=%d packed=%s layout_ms=%d pack_ms=%d" % [best_width, best_height, packed, order_us / 1000, pack_us / 1000])
+	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	orm = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
 	emission = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
@@ -154,6 +136,8 @@ func bake(checkpoint: Callable) -> Error:
 	finish_bytes.resize(size.x * size.y * 3)
 	var emission_bytes := PackedByteArray()
 	emission_bytes.resize(size.x * size.y * 3)
+	var fill_started := Time.get_ticks_usec()
+	var alloc_us := fill_started - alloc_started
 	for patch_index in patches.size():
 		var patch := patches[patch_index]
 		var materials: PackedFloat32Array = patch.materials
@@ -197,9 +181,13 @@ func bake(checkpoint: Callable) -> Error:
 	albedo.set_data(size.x, size.y, false, Image.FORMAT_RGBA8, albedo_bytes)
 	orm.set_data(size.x, size.y, false, Image.FORMAT_RGB8, finish_bytes)
 	emission.set_data(size.x, size.y, false, Image.FORMAT_RGB8, emission_bytes)
+	var fill_us := Time.get_ticks_usec() - fill_started
 	albedo.flip_y()
 	orm.flip_y()
 	emission.flip_y()
+	var flip_us := Time.get_ticks_usec() - fill_started - fill_us
+	if profile:
+		print("MEASURE atlas_bake: size=%s patches=%d order_ms=%d alloc_ms=%d fill_ms=%d flip_ms=%d" % [size, patches.size(), order_us / 1000, alloc_us / 1000, fill_us / 1000, flip_us / 1000])
 	patch_ids.clear()
 	for patch in patches:
 		patch.materials = PackedFloat32Array()

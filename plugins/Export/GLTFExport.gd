@@ -49,8 +49,18 @@ class ExportJob extends VoxelFrame.EditJob:
 	var chart_profile := false
 	var chart_verbose := false
 	var profile_us := {}
+	var _task_frame: VoxelFrame
+	var _task_entries: Array = []
+	var _task_results: Dictionary = {}
+	var _task_lock := Mutex.new()
+	var _blocky_task_frame: VoxelFrame
+	var _blocky_task_locations: Array = []
+	var _blocky_task_results: Dictionary = {}
+	var _blocky_task_lock := Mutex.new()
+	var point_stability := {}
 
 	func run() -> void:
+		MATERIAL_REFERENCE.profile = profile
 		var total := 0
 		for frame in frames:
 			total += frame.chunks.size()
@@ -64,6 +74,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			if not diff_completed:
 				return
 		shared_atlas = ATLAS.new()
+		shared_atlas.profile = profile
 		shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
 		shared_atlas.compress_uniform = mesh_style == 0
 		var completed := 0
@@ -83,7 +94,9 @@ class ExportJob extends VoxelFrame.EditJob:
 				continue
 			if frame_diff != null:
 				if blocky_stable_mesh.is_empty():
+					var stable_started := Time.get_ticks_usec()
 					var stable_mesh := _build_blocky_mesh(_stable_blocky_frame(frame))
+					_profile_add("blocky", stable_started)
 					if stable_mesh.is_empty():
 						error = ERR_UNAVAILABLE
 						return
@@ -91,7 +104,9 @@ class ExportJob extends VoxelFrame.EditJob:
 					for position: Vector3 in blocky_stable_mesh[Mesh.ARRAY_VERTEX]:
 						min_position = min_position.min(position)
 						max_position = max_position.max(position)
+				var dynamic_started := Time.get_ticks_usec()
 				var dynamic_mesh := _build_blocky_mesh(_dynamic_blocky_frame(frame))
+				_profile_add("blocky", dynamic_started)
 				if dynamic_mesh.is_empty():
 					error = ERR_UNAVAILABLE
 					return
@@ -101,7 +116,9 @@ class ExportJob extends VoxelFrame.EditJob:
 				frame_surfaces.append(dynamic_mesh)
 				completed += frame.chunks.size()
 				continue
+			var blocky_started := Time.get_ticks_usec()
 			var blocky_mesh := _build_blocky_mesh(frame)
+			_profile_add("blocky", blocky_started)
 			if blocky_mesh.is_empty():
 				error = ERR_UNAVAILABLE
 				return
@@ -115,6 +132,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			if mesh_style == 1:
 				continue
 			stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
+			var chart_started := Time.get_ticks_usec()
 			var baked: Array
 			if frame_diff != null:
 				var static_key := _stable_key(blocky_stable_mesh[Mesh.ARRAY_VERTEX], blocky_stable_mesh[Mesh.ARRAY_INDEX])
@@ -136,13 +154,16 @@ class ExportJob extends VoxelFrame.EditJob:
 					return
 				baked = _combine_chart_arrays(blocky_chart_cache, dynamic_baked)
 			else:
+				var weld_started := Time.get_ticks_usec()
 				var welded := _weld_frame(frame_surfaces[frame_index], frame_index)
+				_profile_add("blocky_weld", weld_started)
 				if welded.is_empty():
 					return
 				baked = _blocky_charts(welded, frames[frame_index])
 				if error != OK:
 					return
 			frame_surfaces[frame_index] = baked
+			_profile_add("chart", chart_started)
 			uv_vertex_count += baked[Mesh.ARRAY_VERTEX].size()
 		if not frame_surfaces.is_empty():
 			stage("Baking export atlas", -1)
@@ -177,7 +198,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		checkpoint(completed)
 		if profile:
 			var parts := PackedStringArray()
-			for key in ["diff", "raw", "weld", "split", "static", "dynamic", "combine", "reference", "chart", "bake", "uv"]:
+			for key in ["diff", "raw", "blocky", "weld", "split", "static", "dynamic", "combine", "reference", "blocky_weld", "blocky_project", "blocky_chart", "chart", "bake", "uv"]:
 				parts.append("%s_ms=%d" % [key, int(profile_us.get(key, 0)) / 1000])
 			print("MEASURE export_profile: %s" % ", ".join(parts))
 
@@ -201,17 +222,44 @@ class ExportJob extends VoxelFrame.EditJob:
 		var reference_values := PackedFloat32Array()
 		var completed := 0
 		var raw_started := Time.get_ticks_usec()
-		for chunk_location: Vector3i in frame.chunks:
+		var locations: Array = frame.chunks.keys()
+		var entries: Array = []
+		for chunk_location: Vector3i in locations:
+			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
+			var needs_shape := not (chunk_stable and chunk_shape_cache.has(chunk_location))
+			var needs_reference := not (chunk_stable and chunk_reference_cache.has(chunk_location))
+			if needs_shape or needs_reference:
+				entries.append([chunk_location, needs_shape, needs_reference])
+		if not checkpoint(completed):
+			error = ERR_UNAVAILABLE
+			return [Vector3.ZERO, Vector3.ZERO, 0]
+		_task_frame = frame
+		_task_entries = entries
+		_task_results = {}
+		if entries.size() > 1:
+			var group := WorkerThreadPool.add_group_task(_build_chunk_pair, entries.size(), -1, false, "export chunks")
+			WorkerThreadPool.wait_for_group_task_completion(group)
+		else:
+			for index in entries.size():
+				_build_chunk_pair(index)
+		_task_frame = null
+		_task_entries = []
+		var built := {}
+		for index in entries.size():
+			built[entries[index][0]] = _task_results[index]
+		_task_results = {}
+		for chunk_location: Vector3i in locations:
 			if not checkpoint(completed):
 				error = ERR_UNAVAILABLE
 				return [Vector3.ZERO, Vector3.ZERO, 0]
 			var origin := Vector3(chunk_location * VoxelFrame.CHUNK_SIZE)
 			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
+			var pair: Array = built.get(chunk_location, [])
 			var shape: Array
 			if chunk_stable and chunk_shape_cache.has(chunk_location):
 				shape = chunk_shape_cache[chunk_location] as Array
 			else:
-				shape = _build_chunk_shape(frame, chunk_location)
+				shape = pair[0]
 				if chunk_stable:
 					chunk_shape_cache[chunk_location] = shape
 			var source_positions: PackedVector3Array = shape[0]
@@ -228,7 +276,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			if chunk_stable and chunk_reference_cache.has(chunk_location):
 				reference = chunk_reference_cache[chunk_location] as Array
 			else:
-				reference = _build_chunk_reference(frame, chunk_location, origin)
+				reference = pair[1]
 				if chunk_stable:
 					chunk_reference_cache[chunk_location] = reference
 			var chunk_positions: PackedVector3Array = reference[0]
@@ -293,6 +341,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not reference_positions.is_empty():
 			material_reference = MATERIAL_REFERENCE.new()
 			material_reference.build(reference_positions, reference_indices, reference_values)
+			MATERIAL_REFERENCE.material_at_calls = 0
 		_profile_add("reference", reference_started)
 		var min_position := Vector3(INF, INF, INF)
 		var max_position := Vector3(-INF, -INF, -INF)
@@ -315,6 +364,8 @@ class ExportJob extends VoxelFrame.EditJob:
 			if frame_diff != null:
 				_cache_static_charts(baked, static_mesh[4].size() / 3)
 		_profile_add("chart", chart_started)
+		if profile:
+			print("MEASURE reference_queries: calls=%d" % MATERIAL_REFERENCE.material_at_calls)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE
 			return [Vector3.ZERO, Vector3.ZERO, 0]
@@ -324,11 +375,20 @@ class ExportJob extends VoxelFrame.EditJob:
 		return [min_position, max_position, baked[Mesh.ARRAY_VERTEX].size()]
 
 
+	func _is_point_stable(point: Vector3) -> bool:
+		var key := Vector3i(floori(point.x), floori(point.y), floori(point.z))
+		if point_stability.has(key):
+			return point_stability[key]
+		var stable := frame_diff.is_point_stable(point, STABLE_MARGIN)
+		point_stability[key] = stable
+		return stable
+
+
 	func _split_marching(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, vertex_materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
 		var static_vertices := PackedByteArray()
 		static_vertices.resize(positions.size())
 		for vertex in positions.size():
-			static_vertices[vertex] = 1 if frame_diff.is_point_stable(positions[vertex], STABLE_MARGIN) else 0
+			static_vertices[vertex] = 1 if _is_point_stable(positions[vertex]) else 0
 		var static_indices := PackedInt32Array()
 		var dynamic_indices := PackedInt32Array()
 		for triangle in indices.size() / 3:
@@ -618,15 +678,21 @@ class ExportJob extends VoxelFrame.EditJob:
 
 
 	func _blocky_charts(source_arrays: Array, frame: VoxelFrame) -> Array:
+		CHART.set_profile(profile and chart_profile, chart_verbose)
+		SURFACE.profile = profile
+		var project_started := Time.get_ticks_usec()
 		var surface := SURFACE.new()
 		surface.build_projected(source_arrays, frame, ATLAS.new(), checkpoint, smooth_normals)
+		_profile_add("blocky_project", project_started)
 		error = surface.error
 		if error != OK:
 			return []
 		var geometry: Array = surface.arrays
 		if geometry[Mesh.ARRAY_VERTEX].is_empty():
 			return []
+		var chart_started := Time.get_ticks_usec()
 		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals)
+		_profile_add("blocky_chart", chart_started)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE
 			return []
@@ -638,12 +704,29 @@ class ExportJob extends VoxelFrame.EditJob:
 		var normals := PackedVector3Array()
 		var colors := PackedColorArray()
 		var indices := PackedInt32Array()
+		var locations: Array = frame.chunks.keys()
+		_blocky_task_frame = frame
+		_blocky_task_locations = locations
+		_blocky_task_results = {}
+		if not checkpoint(0):
+			return []
+		if locations.size() > 1:
+			var task_group := WorkerThreadPool.add_group_task(_build_blocky_chunk_task, locations.size(), -1, false, "export blocky chunks")
+			WorkerThreadPool.wait_for_group_task_completion(task_group)
+		else:
+			for index in locations.size():
+				_build_blocky_chunk_task(index)
+		_blocky_task_frame = null
+		_blocky_task_locations = []
+		var results: Dictionary = _blocky_task_results
+		_blocky_task_results = {}
 		var chunk_index := 0
-		for chunk_location: Vector3i in frame.chunks:
+		for index in locations.size():
+			var location: Vector3i = locations[index]
 			if not checkpoint(chunk_index):
 				return []
 			chunk_index += 1
-			var chunk := _build_blocky_chunk(frame, chunk_location)
+			var chunk: Array = results[index]
 			var chunk_positions: PackedVector3Array = chunk[0]
 			var chunk_normals: PackedVector3Array = chunk[1]
 			var chunk_colors: PackedColorArray = chunk[2]
@@ -651,7 +734,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			if chunk_positions.is_empty():
 				continue
 			var first_vertex := positions.size()
-			var origin := Vector3(chunk_location * VoxelFrame.CHUNK_SIZE)
+			var origin := Vector3(location * VoxelFrame.CHUNK_SIZE)
 			for position: Vector3 in chunk_positions:
 				positions.append(position + origin)
 			normals.append_array(chunk_normals)
@@ -665,6 +748,13 @@ class ExportJob extends VoxelFrame.EditJob:
 		result[Mesh.ARRAY_COLOR] = colors
 		result[Mesh.ARRAY_INDEX] = indices
 		return result
+
+
+	func _build_blocky_chunk_task(index: int) -> void:
+		var result := _build_blocky_chunk(_blocky_task_frame, _blocky_task_locations[index])
+		_blocky_task_lock.lock()
+		_blocky_task_results[index] = result
+		_blocky_task_lock.unlock()
 
 
 	func _stable_blocky_frame(source: VoxelFrame) -> VoxelFrame:
@@ -708,6 +798,16 @@ class ExportJob extends VoxelFrame.EditJob:
 		}
 
 
+	func _build_chunk_pair(index: int) -> void:
+		var entry: Array = _task_entries[index]
+		var location: Vector3i = entry[0]
+		var shape: Array = _build_chunk_shape(_task_frame, location) if entry[1] else chunk_shape_cache[location]
+		var reference: Array = _build_chunk_reference(_task_frame, location, Vector3(location * VoxelFrame.CHUNK_SIZE)) if entry[2] else chunk_reference_cache[location]
+		_task_lock.lock()
+		_task_results[index] = [shape, reference]
+		_task_lock.unlock()
+
+
 	func _build_chunk_shape(frame: VoxelFrame, chunk_location: Vector3i) -> Array:
 		var mesh_job := VoxelMarchingMeshBuilder.new()
 		mesh_job.source_frame = frame
@@ -729,6 +829,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		reference_job.source_frame = frame
 		reference_job.chunk_location = chunk_location
 		reference_job.skip_atlas = true
+		reference_job.skip_normals = true
 		reference_job.dissolve_limited = false
 		reference_job.run()
 		var source_positions: PackedVector3Array = reference_job.surface_arrays[Mesh.ARRAY_VERTEX]

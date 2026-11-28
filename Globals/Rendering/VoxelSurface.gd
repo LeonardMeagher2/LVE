@@ -160,11 +160,15 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var local_uvs := PackedVector2Array()
-	var protected := _protect_groups(groups, checkpoint, raw)
+	var protect_started := Time.get_ticks_usec()
+	var protected := _protect_groups(groups, checkpoint, raw, projected)
+	_profile_add("protect", protect_started)
 	if protected.is_empty():
 		return []
-	if not _triangulate_groups(groups, protected, checkpoint, raw):
+	var triangulate_started := Time.get_ticks_usec()
+	if not _triangulate_groups(groups, protected, checkpoint, raw, projected):
 		return []
+	_profile_add("triangulate", triangulate_started)
 	var vertices := {}
 	var corner_cache := {}
 	var corner_table := PackedFloat32Array()
@@ -176,37 +180,24 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 		corner_seen.resize(corner_count)
 		use_corner_table = true
 	var vertex_map := PackedInt32Array()
+	var image_started := Time.get_ticks_usec()
 	if projected:
+		var group_index := 0
 		for group: Dictionary in groups.values():
-			if not checkpoint.call(0):
+			if not checkpoint.call(group_index):
 				return []
 			var cells: Dictionary = group.cells
-			var material_list: Array = group.materials
 			var min_cell := Vector2i(1 << 30, 1 << 30)
 			var max_cell := Vector2i(-(1 << 30), -(1 << 30))
 			for cell: Vector2i in cells:
 				min_cell = min_cell.min(cell)
 				max_cell = max_cell.max(cell)
-			var texel_size := max_cell - min_cell + Vector2i.ONE
-			var image := PackedFloat32Array()
-			image.resize(texel_size.x * texel_size.y * VoxelFrame.MATERIAL_STRIDE)
-			var first: PackedFloat32Array = material_list[0]
-			for texel in texel_size.x * texel_size.y:
-				var base := texel * VoxelFrame.MATERIAL_STRIDE
-				for component in VoxelFrame.MATERIAL_STRIDE:
-					image[base + component] = first[component]
-			for cell: Vector2i in cells:
-				var material: PackedFloat32Array = material_list[cells[cell]]
-				var texel := (cell.y - min_cell.y) * texel_size.x + (cell.x - min_cell.x)
-				var base := texel * VoxelFrame.MATERIAL_STRIDE
-				for component in VoxelFrame.MATERIAL_STRIDE:
-					image[base + component] = material[component]
-			var patch: int = bake.add_patch(image, texel_size, checkpoint)
-			if patch < 0:
-				return []
-			group.patch = patch
+			group.patch = group_index
 			group.cell_origin = min_cell
-			group.patch_size = texel_size
+			group.patch_size = max_cell - min_cell + Vector2i.ONE
+			group_index += 1
+	_profile_add("image", image_started)
+	var vertices_started := Time.get_ticks_usec()
 	for group: Dictionary in groups.values():
 		if not checkpoint.call(0):
 			return []
@@ -344,6 +335,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
 	if projected:
 		result[Mesh.ARRAY_TEX_UV2] = local_uvs
+	_profile_add("vertices", vertices_started)
 	return result
 
 
@@ -354,49 +346,87 @@ static func _plane_uv(group: Dictionary, point: Vector2) -> Vector2:
 
 
 static var EMPTY_DICT := {}
+static var profile := false
 
 
-static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Callable) -> Dictionary:
+static func _triangulate_task(index: int, context: Dictionary) -> void:
+	var group: Dictionary = context["work"][index]
+	var polygons: Array = REGION.triangulate(group.cells, context["protected"][index], context["raw"], group.raw_loops, group.unit_loops)
+	context["lock"].lock()
+	context["results"][index] = polygons
+	context["lock"].unlock()
+
+
+static func _profile_add(key: String, started: int) -> void:
+	if profile:
+		print("MEASURE surface_stage: %s_ms=%d" % [key, (Time.get_ticks_usec() - started) / 1000])
+
+
+static func _protect_task(index: int, context: Dictionary) -> void:
+	var group: Dictionary = context["work"][index]
+	var plane: Vector3i = group.plane
+	var axis0: int = plane.x
+	var loops: Array = REGION.raw_loops(group.cells, context["raw"])
+	var turns := 0
+	var positions := {}
+	for loop: PackedVector2Array in loops:
+		var size := loop.size()
+		if size > 0:
+			var previous: Vector2 = loop[size - 1]
+			for point_index in size:
+				var point: Vector2 = loop[point_index]
+				var next: Vector2
+				if point_index + 1 < size:
+					next = loop[point_index + 1]
+				else:
+					next = loop[0]
+				if (point - previous).cross(next - point) != 0.0:
+					turns += 1
+					var dbl := Vector3i.ZERO
+					if axis0 == 0:
+						dbl.x = plane.z
+						dbl.y = roundi(2.0 * point.x - 1.0)
+						dbl.z = roundi(2.0 * point.y - 1.0)
+					elif axis0 == 1:
+						dbl.y = plane.z
+						dbl.x = roundi(2.0 * point.y - 1.0)
+						dbl.z = roundi(2.0 * point.x - 1.0)
+					else:
+						dbl.z = plane.z
+						dbl.x = roundi(2.0 * point.x - 1.0)
+						dbl.y = roundi(2.0 * point.y - 1.0)
+					positions[dbl] = true
+				previous = point
+	context["lock"].lock()
+	context["results"][index] = [loops, turns, positions]
+	context["lock"].unlock()
+
+
+static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> Dictionary:
 	var protected_positions := {}
 	var protected_planes := {}
 	var uses_planes := false
-	for group: Dictionary in groups.values():
+	var work: Array = groups.values()
+	var context := {"work": work, "raw": raw, "results": {}, "lock": Mutex.new()}
+	if not checkpoint.call(0):
+		return {}
+	if work.size() > 1 and not profile and parallel:
+		var task_group := WorkerThreadPool.add_group_task(_protect_task.bind(context), work.size(), -1, false, "protect planes")
+		WorkerThreadPool.wait_for_group_task_completion(task_group)
+	else:
+		for index in work.size():
+			_protect_task(index, context)
+	for index in work.size():
 		if not checkpoint.call(0):
 			return {}
-		var plane: Vector3i = group.plane
-		protected_planes[plane] = {}
-		var axis0: int = plane.x
-		group.raw_loops = REGION.raw_loops(group.cells, raw)
-		var turns := 0
-		for loop: PackedVector2Array in group.raw_loops:
-			var size := loop.size()
-			if size > 0:
-				var previous: Vector2 = loop[size - 1]
-				for index in size:
-					var point: Vector2 = loop[index]
-					var next: Vector2
-					if index + 1 < size:
-						next = loop[index + 1]
-					else:
-						next = loop[0]
-					if (point - previous).cross(next - point) != 0.0:
-						turns += 1
-						var dbl := Vector3i.ZERO
-						if axis0 == 0:
-							dbl.x = plane.z
-							dbl.y = roundi(2.0 * point.x - 1.0)
-							dbl.z = roundi(2.0 * point.y - 1.0)
-						elif axis0 == 1:
-							dbl.y = plane.z
-							dbl.x = roundi(2.0 * point.y - 1.0)
-							dbl.z = roundi(2.0 * point.x - 1.0)
-						else:
-							dbl.z = plane.z
-							dbl.x = roundi(2.0 * point.x - 1.0)
-							dbl.y = roundi(2.0 * point.y - 1.0)
-						protected_positions[dbl] = true
-					previous = point
-		group.unit_loops = turns == group.cells.size() * 4
+		var group: Dictionary = work[index]
+		var result: Array = context["results"][index]
+		group.raw_loops = result[0]
+		group.unit_loops = int(result[1]) == group.cells.size() * 4
+		protected_planes[group.plane] = {}
+		var positions: Dictionary = result[2]
+		for dbl: Vector3i in positions:
+			protected_positions[dbl] = true
 		if not group.unit_loops:
 			uses_planes = true
 	if uses_planes:
@@ -404,15 +434,33 @@ static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Calla
 	return {"positions": protected_positions, "planes": protected_planes}
 
 
-static func _triangulate_groups(groups: Dictionary, protected: Dictionary, checkpoint: Callable, raw: Callable) -> bool:
+static func _triangulate_groups(groups: Dictionary, protected: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> bool:
 	var protected_positions: Dictionary = protected.positions
 	var protected_planes: Dictionary = protected.planes
 	while true:
 		var added := {}
-		for group: Dictionary in groups.values():
+		var work: Array = groups.values()
+		var work_protected: Array = []
+		for group: Dictionary in work:
+			work_protected.append(protected_planes[group.plane])
+		var context := {"work": work, "protected": work_protected, "raw": raw, "results": {}, "lock": Mutex.new()}
+		if work.size() > 1 and not profile and parallel:
+			var task_group := WorkerThreadPool.add_group_task(_triangulate_task.bind(context), work.size(), -1, false, "triangulate planes")
+			WorkerThreadPool.wait_for_group_task_completion(task_group)
+		else:
+			for index in work.size():
+				if profile:
+					var group_started := Time.get_ticks_usec()
+					_triangulate_task(index, context)
+					var group: Dictionary = work[index]
+					print("MEASURE surface_group: cells=%d polygons=%d ms=%d" % [group.cells.size(), context["results"][index].size(), (Time.get_ticks_usec() - group_started) / 1000])
+				else:
+					_triangulate_task(index, context)
+		for index in work.size():
+			var group: Dictionary = work[index]
 			if not checkpoint.call(0):
 				return false
-			group.polygons = REGION.triangulate(group.cells, protected_planes[group.plane], raw, group.raw_loops, group.unit_loops)
+			group.polygons = context["results"][index]
 			if group.polygons.is_empty():
 				return false
 			if not group.unit_loops:
