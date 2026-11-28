@@ -30,6 +30,7 @@ func _ready() -> void:
 	test("a drag cancels and settles the running preview", _drag_cancels_preview, "drag_cancels_preview")
 	test("the gizmo handles keep one screen size", _handle_scale, "handle_scale")
 	test("a preview keeps the untouched chunk meshes", _chunk_stability, "chunk_stability")
+	test("a preview keeps the other visible layers", _preview_layers, "preview_layers")
 	test("smooth blends a primitive into existing voxels", _blend_existing, "blend_existing")
 	test("subtract removes cells and restores them with one undo", _subtract, "subtract")
 	test("subtract clears a full voxel chunk", _subtract_full_chunk, "subtract_full_chunk")
@@ -593,6 +594,25 @@ func _chunk_stability() -> void:
 		expect(renderer._chunk_instances[other_chunk].mesh == other_mesh, "the untouched chunk keeps its mesh")
 		expect(renderer._chunk_instances[other_chunk].visible, "the untouched chunk stays visible")
 		expect(State.get_current_voxel_frame().count() == 2, "the live document is unchanged")
+	)
+	tool.cancel_pending()
+
+
+func _preview_layers() -> void:
+	step("Given a lower layer with a voxel away from the box", func():
+		State.document.edit_layer = 0
+		State.document.set_cell(0, Vector3i(10, 0, 0), VoxelFrame.material(Color.RED))
+		State.add_layer()
+		State.document.invalidate_bounds()
+	)
+	var preview := await _tool_preview(
+		{"kind": PrimitiveField.KIND_BOX, "center": Vector3.ZERO, "half_size": Vector3(0.5, 0.5, 0.5)},
+		PrimitiveField.OP_ADD
+	)
+	step("Then the preview keeps the lower layer and adds the box", func():
+		expect(preview != null, "the preview frame is installed")
+		expect(preview.has(Vector3i(10, 0, 0)), "the lower layer stays visible")
+		expect(preview.has(Vector3i.ZERO), "the preview box shows")
 	)
 	tool.cancel_pending()
 

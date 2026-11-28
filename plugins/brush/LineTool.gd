@@ -103,7 +103,7 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 
 
 func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
-	var pick := VoxelPicking.start_pick(origin, dir, State.get_current_voxel_frame(), _forward(), State.slice_enabled)
+	var pick := VoxelPicking.start_pick(origin, dir, _pick_frame(), _forward(), State.slice_enabled)
 	if pick.add_target != VoxelPicking.NONE:
 		pick.target = pick.add_target
 		if not State.slice_enabled:

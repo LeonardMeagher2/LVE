@@ -64,6 +64,7 @@ func _ready() -> void:
 	test("a lost mouse release ends the spray stroke", _lost_release, "spray_release")
 	test("an unchanged hover never resamples the batch", _preview_reuse, "spray_reuse")
 	test("a material-only change keeps the sampled batch", _material_keeps_sample, "spray_material_hold")
+	test("a hover sample uses the final visible frame", _visible_layer_hover, "spray_visible_hover")
 	test("a replaced chunk revalidates the batch", _chunk_identity_revalidates, "spray_chunk_replace")
 	test("a frame replacement keeps or drops the batch", _restore_and_replace, "spray_restore")
 	test("a cleared frame drops the batch and hides the cursor", _clear_drops, "spray_clear")
@@ -1049,6 +1050,34 @@ func _material_keeps_sample() -> void:
 		expect(tool.preview_cells() == preview, "a material-only write never rerolls the sample")
 		for cell in preview:
 			expect(frame.has(cell), "every previewed cell is still occupied")
+	)
+
+
+func _visible_layer_hover() -> void:
+	step("Given a plate under a blank active layer and a large hover sample", func():
+		_plate()
+		State.add_layer()
+		_settings.pick_visible_layers = true
+		_settings.spray_size = 33
+		_settings.spot_diameter = 9
+		_settings.speed = 8
+		tool.picks_visible_layers = true
+		tool.seed_spray(SEED)
+	)
+	step("When the pointer hovers over a plate voxel", func():
+		_hover(_screen_pos_of(Vector3i(3, 0, 2)))
+		expect(tool.last_work_estimate > 2200, "the hover samples on a worker")
+		expect(tool._hover_sample_job != null, "the hover sample starts")
+	)
+	for i in 240:
+		await get_tree().process_frame
+		if tool._hover_sample_job == null and tool._hover_request.is_empty():
+			break
+	step("Then the cursor uses the final visible frame", func():
+		var final_frame := State.get_composite_voxel_frame(0)
+		expect(final_frame != null, "the visible composite exists")
+		expect(not tool._batch_cells.is_empty(), "the hover preview shows spots")
+		expect(tool._batch_frame == final_frame, "the batch holds the final visible frame")
 	)
 
 

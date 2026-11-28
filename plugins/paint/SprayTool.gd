@@ -562,7 +562,7 @@ func _pump_hover_sample() -> void:
 func _install_hover(job: SpraySamplingJob) -> void:
 	if job.request_epoch <= _hover_installed_epoch:
 		return
-	var frame := State.get_current_voxel_frame()
+	var frame := _pick_frame()
 	if frame == null or frame != job.source_frame:
 		return
 	var context := State.drawing_context()

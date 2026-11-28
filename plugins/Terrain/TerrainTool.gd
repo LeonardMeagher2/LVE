@@ -116,6 +116,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 	var stroke_id := 0
 	var operation_id := 0
 	var edited_frame: VoxelFrame
+	var read_frame: VoxelFrame
 	var samples: Array = []
 	var tool := 0
 	var build_mode := 0
@@ -208,7 +209,8 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 		stage("Preparing footprint", prep_radius)
 		if not checkpoint(0):
 			return false
-		var built := TerrainPreview.compute_sample_map(edited_frame, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, null, prep_base_known, floor_axis, floor_cell, prep_known_columns)
+		var read := read_frame if read_frame != null else edited_frame
+		var built := TerrainPreview.compute_sample_map(read, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, null, prep_base_known, floor_axis, floor_cell, prep_known_columns)
 		if not checkpoint(0):
 			return false
 		prepared_base_known = prep_base_known
@@ -226,7 +228,8 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 		var hit := VoxelPicking.NONE
 		if prep_ray_origin != Vector3.INF and prep_ray_dir != Vector3.INF:
 			var use_slice := prep_context != null and prep_context.slice_axis >= 0
-			var pick := VoxelPicking.start_pick(prep_ray_origin, prep_ray_dir, edited_frame, prep_forward, use_slice)
+			var read := read_frame if read_frame != null else edited_frame
+			var pick := VoxelPicking.start_pick(prep_ray_origin, prep_ray_dir, read, prep_forward, use_slice)
 			hit = pick.hit
 		if hit == VoxelPicking.NONE:
 			return TerrainPreview.center_surface(samples, center_point)
@@ -292,6 +295,7 @@ class SmoothJob extends VoxelFrame.EditJob:
 	var stroke_id := 0
 	var operation_id := 0
 	var edited_frame: VoxelFrame
+	var read_frame: VoxelFrame
 	var fields: Array = []
 	var passes := 1
 	var radius := 1
@@ -357,7 +361,8 @@ class SmoothJob extends VoxelFrame.EditJob:
 		changed_chunks = apply_cells(edited_frame, changes)
 
 	func _prepare() -> bool:
-		prepared_frame = Prep.smooth_surface_frame(edited_frame, prep_terrain_frame, prep_center, prep_entry, prep_radius, prep_depth)
+		var read := read_frame if read_frame != null else edited_frame
+		prepared_frame = Prep.smooth_surface_frame(read, prep_terrain_frame, prep_center, prep_entry, prep_radius, prep_depth)
 		if not checkpoint(0):
 			return false
 		if prepared_frame == null:
@@ -1068,6 +1073,14 @@ func _start_prep_batch(cells: Array) -> void:
 	job.prep_falloff = _stroke_falloff
 	job.prep_depth = _height_depth()
 	job.prep_context = _stroke_context
+	var snapshot_cells: Array[Vector3i] = []
+	if not job.prep_cells.is_empty():
+		for cell in job.prep_cells:
+			snapshot_cells.append(Vector3i(cell))
+	else:
+		for center in job.prep_centers:
+			snapshot_cells.append(TerrainGeometry.cell_at(center))
+	job.read_frame = _surface_snapshot(snapshot_cells, _stroke_radius)
 	job.prep_known = Prep.known_surfaces(_samples)
 	job.prep_known_columns = _stroke_columns.duplicate()
 	job.prep_base_known = _base_surfaces.duplicate()
@@ -1090,7 +1103,7 @@ func _run_smooth_dab() -> void:
 	if origin == Vector3.INF:
 		origin = _press_ray_origin
 	var use_slice := _stroke_context != null and _stroke_context.slice_axis >= 0
-	var actual := VoxelPicking.start_pick(origin, dir, _source_frame, _stroke_forward if _stroke_forward != Vector3.ZERO else _forward(), use_slice)
+	var actual := VoxelPicking.start_pick(origin, dir, _visible_frame(), _stroke_forward if _stroke_forward != Vector3.ZERO else _forward(), use_slice)
 	_smooth_hit = actual.hit
 	_smooth_entry = actual.entry
 	if actual.hit == VoxelPicking.NONE:
@@ -1122,6 +1135,8 @@ func _start_prep_smooth() -> void:
 	job.prep_context = _context()
 	job.prep_selection = _stroke_selection
 	job.prep_entry = _smooth_entry
+	var snapshot_cells: Array[Vector3i] = [TerrainGeometry.cell_at(_stroke_center_point)]
+	job.read_frame = _surface_snapshot(snapshot_cells, _stroke_radius)
 	_smooth_job = job
 	_operation_id = State.begin_operation("Smoothing voxels", _dab_candidates(), true, self, _cancel_edit)
 	job.operation_id = _operation_id
@@ -1162,7 +1177,7 @@ func _ground_surface(center_point: Vector3) -> Vector3i:
 	if _ray_origin != Vector3.INF and _ray_dir != Vector3.INF:
 		var forward := _stroke_forward if _stroke_forward != Vector3.ZERO else _forward()
 		var use_slice := _stroke_context != null and _stroke_context.slice_axis >= 0
-		var pick := VoxelPicking.start_pick(_ray_origin, _ray_dir, _active_frame(), forward, use_slice)
+		var pick := VoxelPicking.start_pick(_ray_origin, _ray_dir, _visible_frame(), forward, use_slice)
 		hit = pick.hit
 	if hit == VoxelPicking.NONE:
 		return TerrainPreview.center_surface(_samples, center_point)
@@ -1173,7 +1188,7 @@ func _ground_surface(center_point: Vector3) -> Vector3i:
 
 
 func _sample_map(terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, known: Dictionary = {}) -> Dictionary:
-	return TerrainPreview.compute_sample_map(_active_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, null, _base_surfaces, _stroke_floor_axis, _stroke_floor_cell, _stroke_columns)
+	return TerrainPreview.compute_sample_map(_visible_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, null, _base_surfaces, _stroke_floor_axis, _stroke_floor_cell, _stroke_columns)
 
 
 static func _column_key(sample: Dictionary) -> Vector3i:
@@ -1296,7 +1311,7 @@ func _rebuild_smooth() -> void:
 func _smooth_surface_frame() -> void:
 	if _stroke_frame == null:
 		return
-	_stroke_frame = Prep.smooth_surface_frame(_active_frame(), _stroke_frame, _stroke_center_point, _smooth_entry, _stroke_radius, _footprint_depth(_stroke_radius))
+	_stroke_frame = Prep.smooth_surface_frame(_visible_frame(), _stroke_frame, _stroke_center_point, _smooth_entry, _stroke_radius, _footprint_depth(_stroke_radius))
 
 
 func _build_smooth_fields(center_point: Vector3, radius: int, falloff: float, selection: Dictionary) -> Array:
@@ -1396,14 +1411,14 @@ func _preview_inputs(pick: PickResult = null) -> Dictionary:
 	var target: Vector3i = use.target
 	if hit == VoxelPicking.NONE and target == VoxelPicking.NONE:
 		return {}
-	var active := _active_frame()
-	if active == null:
+	var visible := _visible_frame()
+	if visible == null:
 		return {}
 	var view := _live_view()
 	return {
 		"ready": true,
-		"frame": active,
-		"frame_id": active.get_instance_id(),
+		"frame": visible,
+		"frame_id": visible.get_instance_id(),
 		"hit": hit,
 		"entry": use.entry,
 		"target": target,
@@ -1532,7 +1547,7 @@ func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 	var use_slice := State.slice_enabled
 	if _edit != null and _stroke_context != null:
 		use_slice = _stroke_context.slice_axis >= 0
-	var pick := VoxelPicking.start_pick(origin, dir, State.get_current_voxel_frame(), _forward(), use_slice)
+	var pick := VoxelPicking.start_pick(origin, dir, _visible_frame(), _forward(), use_slice)
 	_drag_ray_moved = origin != _drag_ray_origin or dir != _drag_ray_dir
 	_drag_ray_origin = origin
 	_drag_ray_dir = dir
@@ -1585,7 +1600,7 @@ func _raw_frame_for_pick(pick: PickResult, origin: Vector3) -> TerrainFrame:
 		if entry == Vector3i.ZERO:
 			entry[VoxelPicking.view_axis(_forward())] = 1
 		var fallback := TerrainFrame.from_face(pick.hit, entry)
-		return TerrainFrame.from_surface(State.get_current_voxel_frame(), pick.hit, entry, _settings.radius, fallback)
+		return TerrainFrame.from_surface(_visible_frame(), pick.hit, entry, _settings.radius, fallback)
 	var floor_axis: int = State.floor_axis
 	var level := float(State.floor_index) - 0.5
 	var floor_sign := 1 if origin[floor_axis] >= level else -1
@@ -1624,7 +1639,8 @@ func _frame_drag(request: PickRequest) -> PickResult:
 	if intersection == null:
 		return result
 	result.target = _cursor_cell(intersection)
-	result.hit = result.target if request.frame != null and request.frame.has(result.target) else VoxelPicking.NONE
+	var visible := _visible_frame()
+	result.hit = result.target if visible != null and visible.has(result.target) else VoxelPicking.NONE
 	return result
 
 
@@ -1667,8 +1683,25 @@ func update_visual(pick: PickResult) -> void:
 	_mark_hover_dirty()
 
 
-func _active_frame() -> VoxelFrame:
-	return _source_frame if _edit != null else State.get_current_voxel_frame()
+func _visible_frame() -> VoxelFrame:
+	var composite := State.get_composite_voxel_frame(State.current_frame)
+	return composite if composite != null else State.get_current_voxel_frame()
+
+
+func _surface_snapshot(cells: Array[Vector3i], radius: int) -> VoxelFrame:
+	var visible := _visible_frame()
+	if visible == null or visible == _source_frame:
+		return null
+	var half := TerrainPreview.watch_half(radius)
+	var seen := {}
+	var locations: Array[Vector3i] = []
+	for cell in cells:
+		for location in TerrainPreview.watch_chunks(visible, cell, half):
+			if seen.has(location):
+				continue
+			seen[location] = true
+			locations.append(location)
+	return visible.copy_chunks(locations)
 
 
 func _context() -> VoxelFrame.EditContext:

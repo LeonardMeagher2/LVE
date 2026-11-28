@@ -18,6 +18,9 @@ func _ready() -> void:
 	test("a document change hides the ring at once", _document_change, "document_change")
 	test("the ring shows the orientation the press will use", _hover_orientation, "hover_orientation")
 	test("the ring of an empty floor lies on the floor grid", _empty_floor_pose, "empty_floor_pose")
+	test("every tool poses the ring on the final visible surface", _layer_cursor, "layer_cursor")
+	test("a build on a blank active layer starts on the final surface", _layer_build, "layer_build")
+	test("a large build on a blank active layer uses the final surface", _layer_build_worker, "layer_build_worker")
 	test("the Smooth ring stays on the cell under the pointer", _smooth_ring_follows, "smooth_ring_follows")
 	test("a move inside one voxel keeps one ring pose", _steady_hover, "steady_hover")
 
@@ -277,6 +280,78 @@ func _empty_floor_pose() -> void:
 		var plane := float(State.floor_index) - 0.5
 		expect(absf(origin.x - 10.0) <= 1e-3 and absf(origin.z - 10.0) <= 1e-3, "the ring center is on the empty cell")
 		expect(absf(origin.y - plane) <= 1e-3, "the ring sits on the floor grid (y %.3f)" % origin.y)
+	)
+
+
+func _layer_cursor() -> void:
+	step("Given a plate under a blank active layer", func():
+		_plate()
+		State.add_layer()
+	)
+	for tool_index in [_settings.Tools.BUILD, _settings.Tools.FLATTEN, _settings.Tools.SMOOTH]:
+		var label := str(tool_index)
+		step("When the pointer hovers the plate with tool %s" % label, func():
+			_settings.tool = tool_index
+			_motion(_screen(Vector3(0.25, 0.5, 0.25)))
+		)
+		await get_tree().process_frame
+		await _wait_ring_ready()
+		step("Then the ring of tool %s sits on the plate top face" % label, func():
+			var footprint := _tool.get_node("Footprint") as MeshInstance3D
+			var origin := footprint.global_transform.origin
+			expect(_tool._last_pick.hit == Vector3i.ZERO, "the hover picks the visible plate voxel")
+			expect(footprint.is_visible_in_tree(), "the ring of %s is visible" % label)
+			expect(origin.distance_to(Vector3(0.0, 0.5, 0.0)) <= 1e-3, "the ring of %s sits on the final surface" % label)
+		)
+
+
+func _layer_build() -> void:
+	step("Given a plate under a blank active layer", func():
+		_plate()
+		State.add_layer()
+		_settings.tool = _settings.Tools.BUILD
+		_settings.build_mode = _settings.BuildMode.ADD
+		_settings.radius = 5
+		_settings.strength = 1.0
+		_settings.falloff = 0.5
+	)
+	step("When the user presses and releases the visible plate top", func():
+		_button(true, _screen(Vector3(0.25, 0.5, 0.25)))
+		await get_tree().process_frame
+		_button(false, _screen(Vector3(0.25, 0.5, 0.25)))
+	)
+	await _wait_idle()
+	step("Then the build writes the active layer from the visible surface", func():
+		var active := State.get_current_voxel_frame()
+		expect(State.active_layer_index == 1, "the blank layer is active")
+		expect(active != null and active.count() > 0, "the build writes the active layer")
+		expect(active != null and active.has(Vector3i(0, 1, 0)), "the build starts above the visible plate")
+		var lower := State.document.cel(0, 0)
+		expect(lower != null and lower.has(Vector3i.ZERO), "the plate layer keeps its voxel")
+	)
+
+
+func _layer_build_worker() -> void:
+	step("Given a plate under a blank active layer and a large build brush", func():
+		_plate()
+		State.add_layer()
+		_settings.tool = _settings.Tools.BUILD
+		_settings.build_mode = _settings.BuildMode.ADD
+		_settings.radius = 14
+		_settings.strength = 1.0
+		_settings.falloff = 0.5
+	)
+	step("When the user presses and releases the visible plate top", func():
+		_button(true, _screen(Vector3(0.25, 0.5, 0.25)))
+		await get_tree().process_frame
+		_button(false, _screen(Vector3(0.25, 0.5, 0.25)))
+	)
+	await _wait_idle()
+	step("Then the worker writes the active layer from the visible surface", func():
+		var active := State.get_current_voxel_frame()
+		expect(State.active_layer_index == 1, "the blank layer is active")
+		expect(active != null and active.count() > 0, "the worker writes the active layer")
+		expect(active != null and active.has(Vector3i(0, 1, 0)), "the worker starts above the visible plate")
 	)
 
 

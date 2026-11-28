@@ -146,9 +146,10 @@ class EditContext extends RefCounted:
 			if (mask & ~axes) == 0:
 				masks.append(mask)
 		var completed := 0
+		var surface_source := reference_frame if reference_frame != null else frame
 		for cell: Vector3i in changes:
 
-			if surface_only and not SurfaceMaskRule.is_exposed(frame, cell):
+			if surface_only and not SurfaceMaskRule.is_exposed(surface_source, cell):
 				continue
 			for mask in masks:
 				var destination := reflect(cell, mask)

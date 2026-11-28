@@ -46,7 +46,11 @@ The layer menu also holds these commands.
 
 Drag a layer name onto another layer row to reorder the layers. The layer keeps its cels, name, visibility, and lock.
 
-The brush, paint, stamp, and primitive tools can pick from all visible layers. A toggle in each tool's options controls it. The eraser uses the visible layers for its cursor, but erases only the active layer's cells.
+The brush, paint, stamp, and primitive tools can pick from all visible layers. A toggle in each tool's options controls it. The eraser uses the visible layers for its cursor, but erases only the active layer's cells. The eyedropper always samples the visible layers. Terrain tools place the ring and read the surface from the visible layers. They write only the active layer.
+
+Painting an existing visible voxel that is not in the active layer creates that voxel on the active layer.
+
+The primitive preview shows the pending shape over the other visible layers.
 
 ## Visibility and lock
 

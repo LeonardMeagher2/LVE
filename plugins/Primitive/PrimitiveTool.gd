@@ -438,9 +438,12 @@ func _install_preview_frame(frame: VoxelFrame) -> void:
 	var renderer := _preview_renderer_node()
 	if renderer == null:
 		return
+	var composite := State.document.composite_frame_with_cel(State.current_frame, State.active_layer_index, frame)
+	if composite == null:
+		return
 	_preview_renderer = renderer
-	_installed_preview_frame = frame
-	renderer.source_frame = frame
+	_installed_preview_frame = composite
+	renderer.source_frame = composite
 
 
 func _preview_renderer_node() -> VoxelRenderer:

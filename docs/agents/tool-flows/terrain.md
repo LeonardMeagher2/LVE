@@ -36,7 +36,10 @@ The tool reads it for the idle ring and the press.
 The record holds the tool, grow mode, size, strength, falloff, and a duplicated material.
 It also holds the frozen edit context, its selection, and the frame index.
 The mutable execution state stays on the tool: planes, anchors, samples, and drains.
-The tool keeps the document and source frame.
+The tool keeps the document and the active source frame.
+Surface picks and sample maps read the visible composite.
+The write target is the active cel.
+A blank active layer can build on the visible surface below it.
 A later option change cannot alter an accepted dab.
 
 `State.begin_edit` supplies the frozen edit context.

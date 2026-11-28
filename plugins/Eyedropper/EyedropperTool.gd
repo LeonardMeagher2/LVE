@@ -1,6 +1,10 @@
 extends VoxelTool
 
 
+func _ready() -> void:
+	picks_visible_layers = true
+
+
 func apply(_target: Vector3i, hit: Vector3i) -> bool:
 	if hit == VoxelPicking.NONE or not State.can_edit(hit):
 		return false

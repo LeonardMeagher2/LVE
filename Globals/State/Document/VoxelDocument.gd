@@ -740,6 +740,41 @@ func composite_frame(index: int) -> VoxelFrame:
 	return _composite_frame
 
 
+func composite_frame_with_cel(index: int, layer_index: int, cel: VoxelFrame) -> VoxelFrame:
+	if index < 0 or index >= frame_count() or cel == null:
+		return null
+	var cels: Array[VoxelFrame] = []
+	for layer_index_value in layers.size():
+		var layer := layers[layer_index_value]
+		if not layer.visible or index >= layer.frames.size():
+			continue
+		cels.append(cel if layer_index_value == layer_index else layer.frames[index])
+	if cels.is_empty():
+		return null
+	if cels.size() == 1:
+		return cels[0]
+	return _composite_cels(cels)
+
+
+static func _composite_cels(cels: Array[VoxelFrame]) -> VoxelFrame:
+	var composite := VoxelFrame.new()
+	var locations := {}
+	for cel in cels:
+		for location in cel.chunks:
+			locations[location] = true
+	for location: Vector3i in locations:
+		var contributors: Array[VoxelFrame.Chunk] = []
+		for cel in cels:
+			var chunk: VoxelFrame.Chunk = cel.chunks.get(location)
+			if chunk != null and chunk.occupied_count > 0:
+				contributors.append(chunk)
+		var merged := _merge_contributors(contributors)
+		if merged != null:
+			composite.chunks[location] = merged
+	composite.invalidate_bounds()
+	return composite
+
+
 func invalidate_composite() -> void:
 	_composite_frame = null
 	_composite_index = -1

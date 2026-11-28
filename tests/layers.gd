@@ -22,6 +22,7 @@ func _ready() -> void:
 	test("visibility undo and redo restore the layer", _visibility_undo, "layers_visibility_undo")
 	test("switching the active layer cancels the open edit", _active_layer_switch, "layers_active_switch")
 	test("a multi-layer composite follows an edited chunk", _composite_refresh, "layers_composite_refresh")
+	test("a composite can replace one layer cel", _composite_with_cel, "layers_composite_with_cel")
 	test("renaming a layer trims the name and undoes", _rename_layer_command, "layers_rename")
 	test("moving a layer changes the order and keeps the active layer", _move_layer_command, "layers_move")
 	test("merging down keeps the upper cells across every frame", _merge_down, "layers_merge")
@@ -351,6 +352,29 @@ func _composite_refresh() -> void:
 		State.set_layer_visible(1, true)
 		var composite := State.document.composite_frame(0)
 		expect(composite.get_color(Vector3i.ZERO) == Color.GREEN, "the top layer returns")
+	)
+
+
+func _composite_with_cel() -> void:
+	step("Given two visible layers", func():
+		var document := State.document
+		document.layers.append(document.make_layer("Top"))
+		document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
+		document.edit_layer = 1
+		document.set_cell(0, Vector3i.RIGHT, VoxelFrame.material(Color.BLUE))
+		document.invalidate_bounds()
+	)
+	step("When the active cel is replaced with a preview", func():
+		var document := State.document
+		var preview := document.cel(1, 0).copy_frame()
+		preview.set_cell(Vector3i(2, 0, 0), VoxelFrame.material(Color.GREEN))
+		preview.set_cell(Vector3i.RIGHT, VoxelFrame.material(Color.TRANSPARENT))
+		var composite := document.composite_frame_with_cel(0, 1, preview)
+		expect(composite != null, "the preview composite exists")
+		expect(composite.has(Vector3i.ZERO), "the lower layer stays")
+		expect(composite.get_color(Vector3i.ZERO) == Color.RED, "the lower layer keeps its color")
+		expect(not composite.has(Vector3i.RIGHT), "the replaced cel removes its old cell")
+		expect(composite.get_color(Vector3i(2, 0, 0)) == Color.GREEN, "the preview cell joins the composite")
 	)
 
 

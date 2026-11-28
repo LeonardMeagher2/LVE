@@ -103,6 +103,9 @@ class BrushJob extends VoxelFrame.EditJob:
 
 
 		var existing_only := paint_existing
+		var existing_source := edited_frame
+		if edit_context != null and edit_context.reference_frame != null:
+			existing_source = edit_context.reference_frame
 
 
 		var constant_material := erase_existing or uniform
@@ -120,7 +123,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			if dither_enabled:
 
 
-				use = DitherMask.select_offsets(offsets, center, dither_density, edited_frame, dither_origin)
+				use = DitherMask.select_offsets(offsets, center, dither_density, existing_source, dither_origin)
 			elif constant_material and previous != Vector3i.MAX:
 				var delta: Vector3i = center - previous
 				if delta == Vector3i.ZERO:
@@ -133,7 +136,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			previous = center
 			for offset: Vector3i in use:
 				var cell_position := center + offset
-				if not existing_only or edited_frame.has(cell_position):
+				if not existing_only or existing_source.has(cell_position):
 					if erase_existing or uniform:
 						cell_materials[cell_position] = uniform_material
 					else:
@@ -307,7 +310,9 @@ func open_stroke() -> VoxelEditTransaction:
 	_edit_context = tx.edit_context
 	_edit_context.reference_frame = null
 	if picks_visible_layers and _paints_existing() and not _erases():
-		_edit_context.reference_frame = State.get_composite_voxel_frame(State.current_frame)
+		var composite := State.get_composite_voxel_frame(State.current_frame)
+		if composite != null and composite != _source_frame:
+			_edit_context.reference_frame = composite
 	return tx
 
 

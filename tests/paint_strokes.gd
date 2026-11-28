@@ -2,6 +2,7 @@ extends "res://tests/test.gd"
 
 
 var _brush_settings := preload("res://plugins/brush/BrushSettings.tres")
+var _paint_settings := preload("res://plugins/paint/PaintSettings.tres")
 
 var viewport: SubViewport
 var center := Vector2.ZERO
@@ -30,6 +31,7 @@ func _ready() -> void:
 	test("pixel perfect mode paints the cursor cell and stays connected", _pixel_perfect_tool, "pixel_perfect_tool")
 	test("the brush adds voxels in front of the clicked face or recolors them in paint mode", _brush_modes, "brush_modes")
 	test("the brush picks through a blank layer", _pick_visible_layers, "pick_visible_layers")
+	test("the paintbrush creates the picked visible voxel", _paint_visible_voxel, "paint_visible_voxel")
 	test("the slice option keeps a stroke on the floor layer", _slice_stroke, "slice_stroke")
 
 
@@ -372,6 +374,68 @@ func _pick_visible_layers() -> void:
 		tool.picks_visible_layers = false
 		var active := tool._pick_start(req.origin, req.direction)
 		expect(active.hit == VoxelPicking.NONE, "the blank active layer has no hit")
+	)
+	step("Then the line mode picks the visible body", func():
+		select_toolbar_item("Toolbar", "Line")
+		var line_tool := active_tool_node("BrushPlugin") as VoxelTool
+		expect(line_tool != null, "the line tool mounts")
+		if line_tool == null:
+			return
+		var visible := VoxelPicking.start_pick(req.origin, req.direction, State.get_composite_voxel_frame(0), req.forward)
+		var line_pick := line_tool._pick_start(req.origin, req.direction)
+		expect(visible.hit != VoxelPicking.NONE, "the ray hits the body")
+		expect(line_pick.hit == visible.hit, "the line picks the visible body")
+	)
+
+
+func _paint_visible_voxel() -> void:
+	step("Given a body under a blank active layer and the paintbrush", func():
+		_view_setup()
+		_paint_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
+		_paint_settings.pick_visible_layers = true
+		_paint_settings.diameter = 1
+		_paint_settings.shape = StampToolSettings.BrushShape.CUBE
+		_paint_settings.pixel_perfect = false
+		activate_tool("paint")
+		select_toolbar_item("paint", "Paintbrush")
+		State.current_color = Color.from_rgba8(20, 180, 80)
+		State.document.edit_layer = 0
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				for z in range(-1, 2):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.add_layer()
+		State.document.invalidate_bounds()
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var tool := active_tool_node("PaintPlugin") as VoxelTool
+	var req := pick_request(center)
+	var visible := VoxelPicking.start_pick(req.origin, req.direction, State.get_composite_voxel_frame(0), req.forward)
+	step("Then the paintbrush picks the consolidated voxel", func():
+		expect(tool != null, "the paintbrush tool exists")
+		if tool == null:
+			return
+		expect(tool.get_script().resource_path.ends_with("PaintBrushTool.gd"), "the paintbrush tool is mounted")
+		var picked := tool._pick_start(req.origin, req.direction)
+		expect(picked.hit == visible.hit, "the paintbrush picks the visible voxel")
+	)
+	step("When the user paints the visible face", func():
+		expect(visible.hit != VoxelPicking.NONE, "the ray hits the body")
+		_click(center)
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("Then the active layer creates the picked voxel", func():
+		var active := State.document.cel(1, 0)
+		var lower := State.document.cel(0, 0)
+		expect(State.document.layers.size() == 2, "the document holds the active layer")
+		expect(State.active_layer_index == 1, "the blank layer is active")
+		expect(active != null and active.count() == 1, "the active layer holds one voxel")
+		expect(active != null and active.has(visible.hit), "the active layer gains the picked voxel")
+		expect(active != null and active.get_color(visible.hit) == State.current_color, "the new voxel takes the paint color")
+		expect(lower != null and lower.has(visible.hit), "the lower layer keeps its voxel")
+		expect(lower != null and lower.get_color(visible.hit) == Color.WHITE, "the lower voxel keeps its color")
 	)
 
 
