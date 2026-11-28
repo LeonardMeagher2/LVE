@@ -72,7 +72,7 @@ func _run() -> void:
 		expect(_geometry_vertex_count(mesh) == 8, "the solid cube keeps eight geometry positions")
 		expect(mesh.get_aabb().size.is_equal_approx(Vector3.ONE * 64), "the solid cube keeps its exact dimensions")
 		expect(absf(_area(mesh) - 6.0 * 64 * 64) < 0.01, "the solid cube keeps its exact surface area")
-		expect(_flat_normals(mesh), "the normal map restores the outward voxel face normals")
+		expect(_flat_normals(mesh), "the vertex normals keep the outward voxel face normals")
 		print("Final solid cube: 96 chunk quads become 12 export triangles")
 	)
 	step("Then color boundaries remain exact", func():
@@ -219,12 +219,6 @@ func _flat_normals(mesh: Mesh) -> bool:
 	if mesh.get_surface_count() != 1:
 		return false
 	var arrays := mesh.surface_get_arrays(0)
-	var material := mesh.surface_get_material(0) as StandardMaterial3D
-	if material == null or material.normal_texture == null:
-		return false
-	var normal_image := material.normal_texture.get_image()
-	if normal_image == null:
-		return false
 	var bounds := mesh.get_aabb()
 	for axis in 3:
 		for side in 2:
@@ -238,8 +232,8 @@ func _flat_normals(mesh: Mesh) -> bool:
 				point.y = limit
 			else:
 				point.z = limit
-			var decoded: Variant = MESH_SAMPLES.normal_at(arrays, normal_image, point, direction)
-			if not decoded is Vector3 or decoded.dot(direction) < 0.95:
+			var sample: Variant = MESH_SAMPLES.sample_at(arrays, point, direction)
+			if sample == null or (sample.normal as Vector3).dot(direction) < 0.95:
 				return false
 	return true
 

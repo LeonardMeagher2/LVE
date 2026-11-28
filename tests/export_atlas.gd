@@ -17,7 +17,7 @@ var chamfer_arrays: Array
 
 func _ready() -> void:
 	test("export atlases remove material splits and preserve every face sample", _run)
-	test("large chart normal maps restore every face normal", _large_chart_normals)
+	test("large charts keep every face corner and normal", _large_chart_faces)
 	test("long thin chart triangles keep every face sample", _long_bar)
 	test("material chamfers bake from the moved source surface", _material_chamfer)
 	test("static voxels keep their atlas UVs across animation frames", _stable_uvs, "stable_uvs", {"timeout": 30.0})
@@ -127,15 +127,6 @@ func _expect_samples(check_normals := false) -> void:
 	var atlas: RefCounted = job.shared_atlas
 	var samples_match := true
 	var normals_match := true
-	var tangents_valid: bool = atlas.normal != null and (atlas.normal.get_size() == atlas.size or atlas.normal.get_size() == Vector2i.ONE) and arrays[Mesh.ARRAY_TANGENT] is PackedFloat32Array and arrays[Mesh.ARRAY_TANGENT].size() == arrays[Mesh.ARRAY_VERTEX].size() * 4
-	if tangents_valid:
-		var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
-		for index in range(0, tangents.size(), 4):
-			var tangent := Vector3(tangents[index], tangents[index + 1], tangents[index + 2])
-			tangents_valid = tangents_valid and absf(tangent.length() - 1.0) < 0.001 and absf(absf(tangents[index + 3]) - 1.0) < 0.001
-			if not tangents_valid:
-				break
-	expect(tangents_valid, "each vertex carries a unit tangent frame and the atlas has a normal map")
 	var samples := 0
 	var centers_aligned := true
 	for cell: Vector3i in frame.positions():
@@ -159,17 +150,17 @@ func _expect_samples(check_normals := false) -> void:
 			samples_match = samples_match and absf(finish.b - frame.get_metallic(cell)) < 0.005
 			samples_match = samples_match and _near_color(emission, frame.get_emission(cell), 0.03, false)
 			if check_normals:
-				var decoded: Variant = MESH_SAMPLES.normal_at(arrays, atlas.normal, point, Vector3(direction))
-				normals_match = normals_match and decoded is Vector3 and decoded.dot(Vector3(direction)) > 0.98
+				var sample: Variant = MESH_SAMPLES.sample_at(arrays, point, Vector3(direction))
+				normals_match = normals_match and sample != null and (sample.normal as Vector3).dot(Vector3(direction)) > 0.98
 			samples += 1
 	expect(samples == 52, "every exposed voxel face is sampled on all six sides")
 	expect(centers_aligned, "every face sample lands on an atlas texel center")
 	expect(samples_match, "the UVs preserve albedo, roughness, metallic, and HDR emission at every sample")
 	if check_normals:
-		expect(normals_match, "the normal map restores every flat face normal")
+		expect(normals_match, "the vertex normals keep every flat face normal")
 
 
-func _large_chart_normals() -> void:
+func _large_chart_faces() -> void:
 	var large := VoxelFrame.new()
 	for z in 16:
 		for y in 16:
@@ -185,7 +176,6 @@ func _large_chart_normals() -> void:
 	step("Then every face center reconstructs its outward normal", func():
 		expect(job.error == OK, "the large cube exports")
 		var arrays: Array = job.frame_surfaces[0]
-		var atlas: RefCounted = job.shared_atlas
 		print("MEASURE export_atlas: large_uv_vertices=%d" % arrays[Mesh.ARRAY_VERTEX].size())
 		expect(arrays[Mesh.ARRAY_VERTEX].size() == 24, "the large cube keeps one UV vertex per face corner")
 		expect(MESH_SAMPLES.geometry_vertex_count(arrays) == 8, "the large cube keeps eight geometry positions")
@@ -196,9 +186,9 @@ func _large_chart_normals() -> void:
 				direction[axis] = 1.0 if side == 1 else -1.0
 				var point := Vector3.ONE * 7.5
 				point[axis] = -0.5 if side == 0 else 15.5
-				var decoded: Variant = MESH_SAMPLES.normal_at(arrays, atlas.normal, point, direction)
-				matches += 1 if decoded is Vector3 and decoded.dot(direction) > 0.95 else 0
-		expect(matches == 6, "all six face centers decode the flat normal (%d/6)" % matches)
+				var sample: Variant = MESH_SAMPLES.sample_at(arrays, point, direction)
+				matches += 1 if sample != null and (sample.normal as Vector3).dot(direction) > 0.95 else 0
+		expect(matches == 6, "all six face centers keep the flat normal (%d/6)" % matches)
 	)
 
 

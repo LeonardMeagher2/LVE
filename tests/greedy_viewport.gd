@@ -27,7 +27,7 @@ func _run() -> void:
 	await _settle()
 	step("Then flat viewport and export meshes both use twelve triangles", func():
 		_build_export()
-		_expect_same_mesh(12, 24, 14)
+		_expect_same_mesh(12, 24, 24)
 		var material: StandardMaterial3D = renderer._chunk_instances[Vector3i.ZERO].material_override
 		expect(material.albedo_texture != null and material.metallic_texture != null and material.emission_texture != null, "the viewport keeps every material channel in textures")
 		expect(not material.vertex_color_use_as_albedo, "the viewport samples the atlas without vertex colors")
@@ -40,8 +40,7 @@ func _run() -> void:
 	await _settle()
 	step("Then both smooth meshes use twelve triangles and eight viewport corners", func():
 		_build_export()
-		_expect_same_mesh(12, 8, 14)
-		_expect_face_normals()
+		_expect_same_mesh(12, 8, 24)
 	)
 	step("Given a material preview with a fully enclosed central chunk", func():
 		var cells := {}
@@ -105,7 +104,6 @@ func _triangles(arrays: Array) -> Array[String]:
 
 func _expect_face_normals() -> void:
 	var exported: Array = job.frame_surfaces[0]
-	var normal_image: Image = job.shared_atlas.normal
 	var positions: PackedVector3Array = exported[Mesh.ARRAY_VERTEX]
 	var bounds := AABB(positions[0], Vector3.ZERO)
 	for position: Vector3 in positions:
@@ -123,6 +121,6 @@ func _expect_face_normals() -> void:
 				point.y = limit
 			else:
 				point.z = limit
-			var decoded: Variant = MESH_SAMPLES.normal_at(exported, normal_image, point, direction)
-			matches = matches and decoded is Vector3 and decoded.dot(direction) > 0.95
-	expect(matches, "the exported normal map restores every viewport face normal")
+			var sample: Variant = MESH_SAMPLES.sample_at(exported, point, direction)
+			matches = matches and sample != null and (sample.normal as Vector3).dot(direction) > 0.95
+	expect(matches, "the exported vertex normals keep every viewport face normal")

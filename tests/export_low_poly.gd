@@ -69,11 +69,10 @@ func _run() -> void:
 		expect(colors.size() == 3, "the atlas holds the three frame materials")
 		var bounds := _bounds(positions)
 		expect(bounds.size.x > 16.0, "the export covers both chunks")
-		var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
-		expect(tangents.size() == positions.size() * 4, "each vertex carries a tangent frame")
-		var decoded: Array = MESH_SAMPLES.facet_mismatches(arrays, job.shared_atlas.normal, job.shared_atlas.size)
-		expect(decoded[1] > 20, "the normal map covers the exported facets")
-		expect(decoded[0] <= maxi(1, int(decoded[1]) / 20), "the normal map restores the flat facets outside crease texels")
+		var unit_normals := true
+		for normal: Vector3 in arrays[Mesh.ARRAY_NORMAL]:
+			unit_normals = unit_normals and absf(normal.length() - 1.0) < 0.001
+		expect(unit_normals, "each vertex carries a unit normal")
 	)
 	await _round_trip()
 	step("Then the GLB keeps the low-poly UVs", func():
@@ -167,7 +166,7 @@ func _smooth_export() -> void:
 		expect(plain[Mesh.ARRAY_INDEX].size() == _smooth_triangle_count * 3, "the material pattern keeps the same triangle count")
 		expect(_triangle_positions(plain) == _triangle_positions(job.frame_surfaces[0]), "the material pattern keeps the same position triangles")
 	)
-	step("Then the flat export keeps one facet normal per triangle", func():
+	step("Then the flat export keeps the same geometry without a normal map", func():
 		var flat_job = EXPORT.ExportJob.new()
 		flat_job.frames.append(frame)
 		flat_job.mesh_style = 1
@@ -176,16 +175,12 @@ func _smooth_export() -> void:
 		expect(flat_job.error == OK, "the flat job completes")
 		var arrays: Array = flat_job.frame_surfaces[0]
 		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var shared := 0
-		for triangle in indices.size() / 3:
-			var first := normals[indices[triangle * 3]]
-			if first.is_equal_approx(normals[indices[triangle * 3 + 1]]) and first.is_equal_approx(normals[indices[triangle * 3 + 2]]):
-				shared += 1
-		expect(shared == indices.size() / 3, "every flat triangle keeps one facet normal")
-		expect(tangents.size() == arrays[Mesh.ARRAY_VERTEX].size() * 4, "the flat export keeps its tangent frames")
-		expect(flat_job.shared_atlas.normal != null, "the flat export keeps its normal map")
+		var unit_normals: bool = normals.size() == arrays[Mesh.ARRAY_VERTEX].size()
+		for normal: Vector3 in normals:
+			unit_normals = unit_normals and absf(normal.length() - 1.0) < 0.001
+		expect(unit_normals, "every flat export normal has unit length")
+		expect(arrays[Mesh.ARRAY_TANGENT] == null, "the flat export does not carry tangents")
 		print("MEASURE export_flat: geometry_vertices=%d uv_vertices=%d triangles=%d" % [MESH_SAMPLES.geometry_vertex_count(arrays), arrays[Mesh.ARRAY_VERTEX].size(), indices.size() / 3])
 		expect(MESH_SAMPLES.geometry_vertex_count(arrays) == EXPECTED_FLAT_GEOMETRY_VERTICES, "the flat export keeps its geometry vertex count")
 		expect(MESH_SAMPLES.uv_vertex_count(arrays) == 502, "the flat export keeps the undissolved UV vertex count")

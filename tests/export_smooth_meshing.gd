@@ -8,7 +8,6 @@ var job: RefCounted
 var reference: Array
 var flat_arrays: Array
 var imported_arrays: Array
-var imported_normal: Image
 var export_error := OK
 
 
@@ -41,7 +40,6 @@ func _run() -> void:
 		_expect_topology_and_area(arrays, 384.0)
 		_expect_vertex_normals(arrays)
 		_expect_corner_symmetry(arrays)
-		_expect_face_normals(arrays, job.shared_atlas.normal)
 	)
 	await _round_trip()
 	step("Then the imported GLB also welds away every chunk boundary", func():
@@ -54,7 +52,6 @@ func _run() -> void:
 		expect(MESH_SAMPLES.geometry_vertex_count(imported_arrays) == 8, "the imported smooth cube keeps eight geometry positions")
 		_expect_vertex_normals(imported_arrays, 0.001)
 		_expect_corner_symmetry(imported_arrays)
-		_expect_face_normals(imported_arrays, imported_normal)
 	)
 	step("Then moving the cube inside one chunk leaves the export geometry unchanged", func():
 		var shifted := VoxelFrame.new()
@@ -103,9 +100,6 @@ func _round_trip() -> void:
 	if document.append_from_file(ROUND_TRIP, state) == OK and not state.get_meshes().is_empty():
 		var mesh: ImporterMesh = state.get_meshes()[0].mesh
 		imported_arrays = mesh.get_surface_arrays(0)
-		var material := mesh.get_surface_material(0) as StandardMaterial3D
-		if material != null and material.normal_texture != null:
-			imported_normal = material.normal_texture.get_image()
 
 
 func _build_exports() -> void:
@@ -169,24 +163,8 @@ func _expect_corner_symmetry(arrays: Array) -> void:
 	expect(symmetric, "every cube corner shades along its diagonal")
 
 
-func _expect_face_normals(arrays: Array, normal_image: Image) -> void:
-	expect(normal_image != null, "the smooth export carries a normal map")
-	if normal_image == null:
-		return
-	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var bounds := AABB(positions[0], Vector3.ZERO)
-	for position: Vector3 in positions:
-		bounds = bounds.expand(position)
-	var matches := true
-	for axis in 3:
-		for side in 2:
-			var direction := Vector3.ZERO
-			direction[axis] = 1.0 if side == 1 else -1.0
-			var point := bounds.get_center()
-			point[axis] = bounds.position[axis] if side == 0 else bounds.end[axis]
-			var decoded: Variant = MESH_SAMPLES.normal_at(arrays, normal_image, point, direction)
-			matches = matches and decoded is Vector3 and decoded.dot(direction) > 0.95
-	expect(matches, "the normal map restores each smooth face normal")
+
+
 
 
 func _expect_topology_and_area(arrays: Array, expected_area: float) -> void:

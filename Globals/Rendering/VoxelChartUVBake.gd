@@ -2,14 +2,12 @@ extends RefCounted
 
 
 const STRIDE := VoxelFrame.MATERIAL_STRIDE
-const MARGIN := 1
 const MAX_PATCH_SIZE := 4096
 const CHART_TRIANGLE_LIMIT := 65536
 const AREA_EPSILON := 0.00000000000001
 const BARY_EPSILON := 0.00001
 const SAT_EPSILON := 0.000001
 const UV_QUANTUM := 1024.0
-const FLAT_NORMAL := 0xFFFF8080
 const PROJECT_MIN_DOT := 0.95
 const STABLE_PLANE_DOT := 0.9999
 
@@ -67,7 +65,6 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 		return []
 	var uv_positions := PackedVector3Array()
 	var uv_normals := PackedVector3Array()
-	var uv_tangents := PackedFloat32Array()
 	var uv_indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var local_uvs := PackedVector2Array()
@@ -80,11 +77,11 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 		var chart_globals := global_normals
 		if chart.get("stable", false) and not stable_global_normals.is_empty():
 			chart_globals = stable_global_normals
-		var field := _smooth_field(chart, positions, indices, vertex_ids, triangle_normals, triangle_areas, chart_globals, smooth_field)
-		var island := _bake_chart(chart, positions, normals, indices, corner_materials, material_table, frame, vertex_ids, triangle_normals, field, material_reference, atlas, checkpoint, density, smooth_field)
+		var field := _smooth_field(chart, indices, vertex_ids, triangle_normals, triangle_areas, chart_globals, smooth_field)
+		var island := _bake_chart(chart, positions, indices, corner_materials, material_table, frame, triangle_normals, material_reference, atlas, checkpoint, density)
 		if island.is_empty():
 			return []
-		_emit_chart(chart, positions, indices, vertex_ids, field, island, uv_positions, uv_normals, uv_tangents, uv_indices, patch_ids, local_uvs)
+		_emit_chart(chart, positions, indices, vertex_ids, field, island, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs)
 		_profile_add("chart_bake", chart_started)
 		chart_processed += 1
 		if profile and verbose and (chart_processed % 8 == 0 or Time.get_ticks_usec() - chart_started > 1000000):
@@ -93,7 +90,6 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 	result.resize(Mesh.ARRAY_MAX)
 	result[Mesh.ARRAY_VERTEX] = uv_positions
 	result[Mesh.ARRAY_NORMAL] = uv_normals
-	result[Mesh.ARRAY_TANGENT] = uv_tangents
 	result[Mesh.ARRAY_INDEX] = uv_indices
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
 	result[Mesh.ARRAY_TEX_UV2] = local_uvs
@@ -352,16 +348,16 @@ static func _cover_triangles(chart: Dictionary, filled: PackedByteArray, size: V
 		var points: PackedVector2Array = chart.points[triangle]
 		var low := points[0].min(points[1]).min(points[2])
 		var high := points[0].max(points[1]).max(points[2])
-		var low_x := maxi(MARGIN, floori((low.x - minimum.x) * density + MARGIN) - 2)
-		var high_x := mini(size.x - MARGIN - 1, ceili((high.x - minimum.x) * density + MARGIN) + 2)
-		var low_y := maxi(MARGIN, floori((low.y - minimum.y) * density + MARGIN) - 2)
-		var high_y := mini(size.y - MARGIN - 1, ceili((high.y - minimum.y) * density + MARGIN) + 2)
+		var low_x := maxi(0, floori((low.x - minimum.x) * density) - 2)
+		var high_x := mini(size.x - 1, ceili((high.x - minimum.x) * density) + 2)
+		var low_y := maxi(0, floori((low.y - minimum.y) * density) - 2)
+		var high_y := mini(size.y - 1, ceili((high.y - minimum.y) * density) + 2)
 		for y in range(low_y, high_y + 1):
 			for x in range(low_x, high_x + 1):
 				var texel := y * size.x + x
 				if filled[texel] != 0:
 					continue
-				var point := Vector2((x + 0.5 - MARGIN) / density + minimum.x, (y + 0.5 - MARGIN) / density + minimum.y)
+				var point := Vector2((x + 0.5) / density + minimum.x, (y + 0.5) / density + minimum.y)
 				var closest := _closest_triangle_point(point, points)
 				if point.distance_squared_to(closest) > radius * radius:
 					continue
@@ -401,25 +397,19 @@ static func _corner_key(vertex_id: int, point: Vector2) -> Vector3i:
 	return Vector3i(roundi(point.x * UV_QUANTUM), roundi(point.y * UV_QUANTUM), vertex_id)
 
 
-static func _smooth_field(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, triangle_normals: PackedVector3Array, triangle_areas: PackedFloat32Array, global_normals: Dictionary, smooth_field: bool) -> Dictionary:
+static func _smooth_field(chart: Dictionary, indices: PackedInt32Array, vertex_ids: PackedInt32Array, triangle_normals: PackedVector3Array, triangle_areas: PackedFloat32Array, global_normals: Dictionary, smooth_field: bool) -> Dictionary:
 	var normal_sums := {}
-	var tangent_sums := {}
-	var fallback := Vector3.ZERO
 	for triangle: int in chart.triangles:
 		var normal := triangle_normals[triangle]
 		var area := triangle_areas[triangle]
 		if area <= 0.0:
 			continue
-		var tangent := _triangle_tangent(chart, triangle, positions, indices)
-		if fallback.is_zero_approx():
-			fallback = tangent
 		var points: PackedVector2Array = chart.points[triangle]
 		for corner in 3:
 			var id: int = vertex_ids[indices[triangle * 3 + corner]]
 			var key := _corner_key(id, points[corner])
 			normal_sums[key] = normal_sums.get(key, Vector3.ZERO) + normal * area
-			tangent_sums[key] = tangent_sums.get(key, Vector3.ZERO) + tangent * area
-	var field := {"normals": {}, "tangents": {}}
+	var field := {"normals": {}}
 	for key: Vector3i in normal_sums:
 		var normal: Vector3
 		if smooth_field and global_normals.has(key.z):
@@ -427,52 +417,24 @@ static func _smooth_field(chart: Dictionary, positions: PackedVector3Array, indi
 		else:
 			normal = normal_sums[key]
 			normal = normal.normalized() if normal.length_squared() > AREA_EPSILON else Vector3.UP
-		var tangent: Vector3 = tangent_sums[key]
-		tangent -= normal * normal.dot(tangent)
-		if tangent.length_squared() <= AREA_EPSILON:
-			tangent = fallback - normal * normal.dot(fallback)
-		if tangent.length_squared() <= AREA_EPSILON:
-			tangent = normal.cross(Vector3.RIGHT)
-		if tangent.length_squared() <= AREA_EPSILON:
-			tangent = normal.cross(Vector3.UP)
 		field.normals[key] = normal
-		field.tangents[key] = tangent.normalized()
 	return field
 
 
-static func _triangle_tangent(chart: Dictionary, triangle: int, positions: PackedVector3Array, indices: PackedInt32Array) -> Vector3:
-	var points: PackedVector2Array = chart.points[triangle]
-	var first := positions[indices[triangle * 3]]
-	var edge_first := positions[indices[triangle * 3 + 1]] - first
-	var edge_second := positions[indices[triangle * 3 + 2]] - first
-	var uv_first := points[1] - points[0]
-	var uv_second := points[2] - points[0]
-	var determinant := uv_first.x * uv_second.y - uv_first.y * uv_second.x
-	if absf(determinant) <= AREA_EPSILON:
-		var fallback := edge_first
-		return fallback.normalized() if fallback.length_squared() > AREA_EPSILON else Vector3.RIGHT
-	var tangent := (edge_first * uv_second.y - edge_second * uv_first.y) / determinant
-	return tangent.normalized() if tangent.length_squared() > AREA_EPSILON else Vector3.RIGHT
 
-
-static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, vertex_ids: PackedInt32Array, triangle_normals: PackedVector3Array, field: Dictionary, material_reference, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field: bool) -> Dictionary:
+static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, atlas: RefCounted, checkpoint: Callable, density: float) -> Dictionary:
 	var init_started := Time.get_ticks_usec()
 	chart.density = density
 	var minimum: Vector2 = chart.min
 	var maximum: Vector2 = chart.max
 	var extent := maximum - minimum
-	var content := Vector2i(maxi(roundi(extent.x * density) + 1, 1), maxi(roundi(extent.y * density) + 1, 1))
-	var size := content + Vector2i(MARGIN * 2, MARGIN * 2)
+	var size := Vector2i(maxi(roundi(extent.x * density) + 1, 1), maxi(roundi(extent.y * density) + 1, 1))
 	if size.x > MAX_PATCH_SIZE or size.y > MAX_PATCH_SIZE:
 		return {}
 	if profile and verbose:
 		print("MEASURE chart_patch_begin: size=%s triangles=%d" % [size, chart.triangles.size()])
 	var image := PackedFloat32Array()
 	image.resize(size.x * size.y * STRIDE)
-	var normal_texels := PackedByteArray()
-	normal_texels.resize(size.x * size.y * 4)
-	for texel in size.x * size.y:
-		normal_texels.encode_u32(texel * 4, FLAT_NORMAL)
 	var filled := PackedByteArray()
 	filled.resize(size.x * size.y)
 	var cell_materials := {}
@@ -497,9 +459,9 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normal
 		if not checkpoint.call(triangle):
 			return {}
 		var points: PackedVector2Array = chart.points[triangle]
-		var point0 := (points[0] - minimum) * density + Vector2(MARGIN, MARGIN)
-		var point1 := (points[1] - minimum) * density + Vector2(MARGIN, MARGIN)
-		var point2 := (points[2] - minimum) * density + Vector2(MARGIN, MARGIN)
+		var point0 := (points[0] - minimum) * density
+		var point1 := (points[1] - minimum) * density
+		var point2 := (points[2] - minimum) * density
 		var edge1 := point1 - point0
 		var edge2 := point2 - point0
 		var determinant := edge1.cross(edge2)
@@ -519,15 +481,6 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normal
 			material0 = corner_materials[triangle * 3] * STRIDE
 			material1 = corner_materials[triangle * 3 + 1] * STRIDE
 			material2 = corner_materials[triangle * 3 + 2] * STRIDE
-		var key0 := _corner_key(vertex_ids[first], points[0])
-		var key1 := _corner_key(vertex_ids[second], points[1])
-		var key2 := _corner_key(vertex_ids[third], points[2])
-		var normal0: Vector3 = field.normals.get(key0, Vector3.UP)
-		var normal1: Vector3 = field.normals.get(key1, Vector3.UP)
-		var normal2: Vector3 = field.normals.get(key2, Vector3.UP)
-		var tangent0: Vector3 = field.tangents.get(key0, Vector3.RIGHT)
-		var tangent1: Vector3 = field.tangents.get(key1, Vector3.RIGHT)
-		var tangent2: Vector3 = field.tangents.get(key2, Vector3.RIGHT)
 		var face_normal := triangle_normals[triangle]
 		for y in range(low_y, high_y + 1):
 			for x in range(low_x, high_x + 1):
@@ -552,28 +505,6 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normal
 					var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells)
 					for component in STRIDE:
 						image[base + component] = material[component]
-				var smooth_normal := (normal0 * first_weight + normal1 * second_weight + normal2 * third_weight).normalized()
-				var tangent := (tangent0 * first_weight + tangent1 * second_weight + tangent2 * third_weight)
-				tangent -= smooth_normal * smooth_normal.dot(tangent)
-				tangent = tangent.normalized() if tangent.length_squared() > AREA_EPSILON else tangent0
-				var bitangent := smooth_normal.cross(tangent)
-				var detail: Vector3 = (normals[first] * first_weight + normals[second] * second_weight + normals[third] * third_weight)
-				if smooth_field:
-					detail = smooth_normal
-				elif detail.length_squared() <= AREA_EPSILON:
-					detail = face_normal
-				else:
-					detail = detail.normalized()
-				var encoded := Vector3(detail.dot(tangent), detail.dot(bitangent), detail.dot(smooth_normal))
-				if encoded.length_squared() > AREA_EPSILON:
-					encoded = encoded.normalized()
-				if encoded.z > 0.999:
-					encoded = Vector3(0.0, 0.0, 1.0)
-				encoded = encoded * 0.5 + Vector3(0.5, 0.5, 0.5)
-				normal_texels[texel * 4] = roundi(clampf(encoded.x * 255.0, 0.0, 255.0))
-				normal_texels[texel * 4 + 1] = roundi(clampf(encoded.y * 255.0, 0.0, 255.0))
-				normal_texels[texel * 4 + 2] = roundi(clampf(encoded.z * 255.0, 0.0, 255.0))
-				normal_texels[texel * 4 + 3] = 255
 				filled[texel] = 1
 				triangle_filled[chart_index] = 1
 	var uncovered := _cover_triangles(chart, filled, size, minimum, density, triangle_filled)
@@ -603,37 +534,6 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normal
 			var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells)
 			for component in STRIDE:
 				image[base + component] = material[component]
-		var key0 := _corner_key(vertex_ids[first], points[0])
-		var key1 := _corner_key(vertex_ids[second], points[1])
-		var key2 := _corner_key(vertex_ids[third], points[2])
-		var normal0: Vector3 = field.normals.get(key0, Vector3.UP)
-		var normal1: Vector3 = field.normals.get(key1, Vector3.UP)
-		var normal2: Vector3 = field.normals.get(key2, Vector3.UP)
-		var tangent0: Vector3 = field.tangents.get(key0, Vector3.RIGHT)
-		var tangent1: Vector3 = field.tangents.get(key1, Vector3.RIGHT)
-		var tangent2: Vector3 = field.tangents.get(key2, Vector3.RIGHT)
-		var smooth_normal := (normal0 * weights.x + normal1 * weights.y + normal2 * weights.z).normalized()
-		var tangent := (tangent0 * weights.x + tangent1 * weights.y + tangent2 * weights.z)
-		tangent -= smooth_normal * smooth_normal.dot(tangent)
-		tangent = tangent.normalized() if tangent.length_squared() > AREA_EPSILON else tangent0
-		var bitangent := smooth_normal.cross(tangent)
-		var detail: Vector3 = (normals[first] * weights.x + normals[second] * weights.y + normals[third] * weights.z)
-		if smooth_field:
-			detail = smooth_normal
-		elif detail.length_squared() <= AREA_EPSILON:
-			detail = triangle_normals[triangle]
-		else:
-			detail = detail.normalized()
-		var encoded := Vector3(detail.dot(tangent), detail.dot(bitangent), detail.dot(smooth_normal))
-		if encoded.length_squared() > AREA_EPSILON:
-			encoded = encoded.normalized()
-		if encoded.z > 0.999:
-			encoded = Vector3(0.0, 0.0, 1.0)
-		encoded = encoded * 0.5 + Vector3(0.5, 0.5, 0.5)
-		normal_texels[texel * 4] = roundi(clampf(encoded.x * 255.0, 0.0, 255.0))
-		normal_texels[texel * 4 + 1] = roundi(clampf(encoded.y * 255.0, 0.0, 255.0))
-		normal_texels[texel * 4 + 2] = roundi(clampf(encoded.z * 255.0, 0.0, 255.0))
-		normal_texels[texel * 4 + 3] = 255
 		filled[texel] = 1
 	_profile_add("patch_raster", raster_started)
 	var reference_started := Time.get_ticks_usec()
@@ -668,13 +568,11 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, normal
 				var source_base := source * STRIDE
 				for component in STRIDE:
 					image[base + component] = image[source_base + component]
-				for component in 4:
-					normal_texels[texel * 4 + component] = normal_texels[source * 4 + component]
 				filled[texel] = 1
 				queue.append(texel)
 	_profile_add("patch_dilate", dilate_started)
 	var patch_started := Time.get_ticks_usec()
-	var patch: int = atlas.add_patch(image, size, checkpoint, normal_texels)
+	var patch: int = atlas.add_patch(image, size, checkpoint)
 	_profile_add("patch_add", patch_started)
 	if patch < 0:
 		return {}
@@ -733,9 +631,9 @@ static func _rasterize_reference(chart: Dictionary, reference, positions: Packed
 		var first_uv := Vector2((first - origin).dot(tangent), (first - origin).dot(bitangent))
 		var second_uv := Vector2((second - origin).dot(tangent), (second - origin).dot(bitangent))
 		var third_uv := Vector2((third - origin).dot(tangent), (third - origin).dot(bitangent))
-		var point0 := (first_uv - minimum) * density + Vector2(MARGIN, MARGIN)
-		var point1 := (second_uv - minimum) * density + Vector2(MARGIN, MARGIN)
-		var point2 := (third_uv - minimum) * density + Vector2(MARGIN, MARGIN)
+		var point0 := (first_uv - minimum) * density
+		var point1 := (second_uv - minimum) * density
+		var point2 := (third_uv - minimum) * density
 		var edge1 := point1 - point0
 		var edge2 := point2 - point0
 		var determinant := edge1.cross(edge2)
@@ -855,7 +753,7 @@ static func _frame_material(frame: VoxelFrame, point: Vector3, face_normal: Vect
 	return material
 
 
-static func _emit_chart(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, field: Dictionary, island: Dictionary, uv_positions: PackedVector3Array, uv_normals: PackedVector3Array, uv_tangents: PackedFloat32Array, uv_indices: PackedInt32Array, patch_ids: PackedInt32Array, local_uvs: PackedVector2Array) -> void:
+static func _emit_chart(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, field: Dictionary, island: Dictionary, uv_positions: PackedVector3Array, uv_normals: PackedVector3Array, uv_indices: PackedInt32Array, patch_ids: PackedInt32Array, local_uvs: PackedVector2Array) -> void:
 	var emitted := {}
 	var minimum: Vector2 = island.min
 	var size: Vector2i = island.size
@@ -872,14 +770,9 @@ static func _emit_chart(chart: Dictionary, positions: PackedVector3Array, indice
 				uv_index = uv_positions.size()
 				emitted[key] = uv_index
 				var normal: Vector3 = field.normals.get(key, Vector3.UP)
-				var tangent: Vector3 = field.tangents.get(key, Vector3.RIGHT)
 				uv_positions.append(positions[source])
 				uv_normals.append(normal)
-				uv_tangents.append(tangent.x)
-				uv_tangents.append(tangent.y)
-				uv_tangents.append(tangent.z)
-				uv_tangents.append(1.0)
 				patch_ids.append(patch)
-				local_uvs.append(((point - minimum) * density + Vector2(MARGIN, MARGIN)) / Vector2(size))
+				local_uvs.append(((point - minimum) * density) / Vector2(size))
 			uv_indices.append(uv_index)
 

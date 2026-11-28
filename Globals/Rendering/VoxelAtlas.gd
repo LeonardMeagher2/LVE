@@ -6,16 +6,16 @@ var patches: Array[Dictionary] = []
 var patch_ids := {}
 var size := Vector2i.ZERO
 var padding := 1
+var compress_uniform := true
 var albedo: Image
 var orm: Image
 var emission: Image
-var normal: Image
 var emission_energy := 1.0
 var has_transparency := false
 
 
-func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable(), normal_texels := PackedByteArray()) -> int:
-	var uniform := normal_texels.is_empty()
+func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable()) -> int:
+	var uniform := compress_uniform
 	if uniform:
 		for base in range(VoxelFrame.MATERIAL_STRIDE, materials.size(), VoxelFrame.MATERIAL_STRIDE):
 			if base % (VoxelFrame.MATERIAL_STRIDE * 4096) == 0 and checkpoint.is_valid() and not checkpoint.call(0):
@@ -29,14 +29,12 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	if uniform:
 		materials = materials.slice(0, VoxelFrame.MATERIAL_STRIDE)
 		dimensions = Vector2i.ONE
-	var key := [dimensions, materials, normal_texels]
+	var key := [dimensions, materials]
 	if patch_ids.has(key):
 		return patch_ids[key]
 	var id := patches.size()
 	patch_ids[key] = id
 	var patch := {"size": dimensions, "materials": materials, "position": Vector2i.ZERO}
-	if not normal_texels.is_empty():
-		patch.normals = normal_texels
 	patches.append(patch)
 	for base in range(0, materials.size(), VoxelFrame.MATERIAL_STRIDE):
 		if base % (VoxelFrame.MATERIAL_STRIDE * 4096) == 0 and checkpoint.is_valid() and not checkpoint.call(0):
@@ -47,23 +45,24 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	return id
 
 
-func _tree_pack(width: int, order: Array) -> int:
+func _tree_pack(width: int, order: Array) -> Vector2i:
 	var root := {"x": 0, "y": 0, "w": width, "h": MAX_SIZE, "used": false}
-	var used_height := 0
+	var used := Vector2i.ZERO
 	var border := padding * 2
 	for patch in order:
 		var padded: Vector2i = patch.size + Vector2i.ONE * border
 		var node := _find_free_node(root, padded)
 		if node.is_empty():
-			return -1
+			return Vector2i.ZERO
 		node.used = true
 		if node.w > padded.x:
 			node.right = {"x": node.x + padded.x, "y": node.y, "w": node.w - padded.x, "h": padded.y, "used": false}
 		if node.h > padded.y:
 			node.bottom = {"x": node.x, "y": node.y + padded.y, "w": node.w, "h": node.h - padded.y, "used": false}
 		patch.position = Vector2i(node.x, node.y) + Vector2i.ONE * padding
-		used_height = maxi(used_height, node.y + padded.y)
-	return used_height
+		used.x = maxi(used.x, node.x + padded.x)
+		used.y = maxi(used.y, node.y + padded.y)
+	return used
 
 
 func _shelf_height(width: int, order: Array) -> int:
@@ -142,37 +141,24 @@ func bake(checkpoint: Callable) -> Error:
 				best_height = height
 	if best_width < 0:
 		return ERR_OUT_OF_MEMORY
-	var packed_height := _tree_pack(best_width, order)
-	if packed_height <= 0:
+	var packed := _tree_pack(best_width, order)
+	if packed.x <= 0 or packed.y <= 0:
 		return ERR_OUT_OF_MEMORY
-	size = Vector2i(best_width, packed_height)
+	size = packed
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	orm = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
 	emission = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
-	var has_normals := false
-	for patch in patches:
-		if patch.has("normals"):
-			has_normals = true
-			break
-	if has_normals:
-		normal = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	var albedo_bytes := PackedByteArray()
 	albedo_bytes.resize(size.x * size.y * 4)
 	var finish_bytes := PackedByteArray()
 	finish_bytes.resize(size.x * size.y * 3)
 	var emission_bytes := PackedByteArray()
 	emission_bytes.resize(size.x * size.y * 3)
-	var normal_bytes := PackedByteArray()
-	if has_normals:
-		normal_bytes.resize(size.x * size.y * 4)
-		for texel in size.x * size.y:
-			normal_bytes.encode_u32(texel * 4, 0xFFFF8080)
 	for patch_index in patches.size():
 		var patch := patches[patch_index]
 		var materials: PackedFloat32Array = patch.materials
 		var patch_size: Vector2i = patch.size
 		var position: Vector2i = patch.position
-		var patch_normals: PackedByteArray = patch.get("normals", PackedByteArray())
 		var content := patch_size.x * patch_size.y
 		var albedo_texels := PackedInt32Array()
 		albedo_texels.resize(content)
@@ -208,39 +194,15 @@ func bake(checkpoint: Callable) -> Error:
 				emission_bytes[offset] = emission_texel & 0xFF
 				emission_bytes[offset + 1] = (emission_texel >> 8) & 0xFF
 				emission_bytes[offset + 2] = (emission_texel >> 16) & 0xFF
-				if has_normals and not patch_normals.is_empty():
-					normal_bytes[texel * 4] = patch_normals[source * 4]
-					normal_bytes[texel * 4 + 1] = patch_normals[source * 4 + 1]
-					normal_bytes[texel * 4 + 2] = patch_normals[source * 4 + 2]
-					normal_bytes[texel * 4 + 3] = patch_normals[source * 4 + 3]
 	albedo.set_data(size.x, size.y, false, Image.FORMAT_RGBA8, albedo_bytes)
 	orm.set_data(size.x, size.y, false, Image.FORMAT_RGB8, finish_bytes)
 	emission.set_data(size.x, size.y, false, Image.FORMAT_RGB8, emission_bytes)
-	if has_normals:
-		var first_normal := normal_bytes.decode_u32(0)
-		var uniform_normal := true
-		for texel in size.x * size.y:
-			if normal_bytes.decode_u32(texel * 4) != first_normal:
-				uniform_normal = false
-				break
-		if uniform_normal:
-			var flat := PackedByteArray()
-			flat.resize(4)
-			flat.encode_u32(0, first_normal)
-			normal = Image.create_empty(1, 1, false, Image.FORMAT_RGBA8)
-			normal.set_data(1, 1, false, Image.FORMAT_RGBA8, flat)
-		else:
-			normal.set_data(size.x, size.y, false, Image.FORMAT_RGBA8, normal_bytes)
 	albedo.flip_y()
 	orm.flip_y()
 	emission.flip_y()
-	if normal != null:
-		normal.flip_y()
 	patch_ids.clear()
 	for patch in patches:
 		patch.materials = PackedFloat32Array()
-		if patch.has("normals"):
-			patch.normals = PackedByteArray()
 	return OK
 
 
@@ -271,10 +233,6 @@ func create_material(template: StandardMaterial3D = null, filter := BaseMaterial
 	material.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 	material.emission_energy_multiplier = emission_energy
 	material.emission_texture = ImageTexture.create_from_image(emission)
-	if normal != null:
-		material.normal_enabled = true
-		material.normal_texture = ImageTexture.create_from_image(normal)
-		material.normal_scale = 1.0
 	if has_transparency:
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	return material

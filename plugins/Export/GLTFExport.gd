@@ -65,6 +65,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				return
 		shared_atlas = ATLAS.new()
 		shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
+		shared_atlas.compress_uniform = mesh_style == 0
 		var completed := 0
 		var min_position := Vector3(INF, INF, INF)
 		var max_position := Vector3(-INF, -INF, -INF)
@@ -547,7 +548,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			uv_vertex_count = maxi(uv_vertex_count, indices[index] + 1)
 		var positions: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array = baked[Mesh.ARRAY_NORMAL]
-		var tangents: PackedFloat32Array = baked[Mesh.ARRAY_TANGENT]
 		var uvs: PackedInt32Array = baked[Mesh.ARRAY_TEX_UV]
 		var local_uvs: PackedVector2Array = baked[Mesh.ARRAY_TEX_UV2]
 		static_chart_cache = {
@@ -555,7 +555,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			"uv_vertices": uv_vertex_count,
 			"positions": positions.slice(0, uv_vertex_count),
 			"normals": normals.slice(0, uv_vertex_count),
-			"tangents": tangents.slice(0, uv_vertex_count * 4),
 			"indices": indices.slice(0, static_index_count),
 			"uvs": uvs.slice(0, uv_vertex_count),
 			"local": local_uvs.slice(0, uv_vertex_count),
@@ -566,32 +565,29 @@ class ExportJob extends VoxelFrame.EditJob:
 		var static_uv_vertices: int = static_cache["uv_vertices"]
 		var positions: PackedVector3Array = static_cache["positions"].duplicate()
 		var normals: PackedVector3Array = static_cache["normals"].duplicate()
-		var tangents: PackedFloat32Array = static_cache["tangents"].duplicate()
 		var indices: PackedInt32Array = static_cache["indices"].duplicate()
 		var uvs: PackedInt32Array = static_cache["uvs"].duplicate()
 		var local_uvs: PackedVector2Array = static_cache["local"].duplicate()
 		if not dynamic_baked.is_empty():
 			var dynamic_positions: PackedVector3Array = dynamic_baked[Mesh.ARRAY_VERTEX]
 			var dynamic_normals: PackedVector3Array = dynamic_baked[Mesh.ARRAY_NORMAL]
-			var dynamic_tangents: PackedFloat32Array = dynamic_baked[Mesh.ARRAY_TANGENT]
 			var dynamic_indices: PackedInt32Array = dynamic_baked[Mesh.ARRAY_INDEX]
 			var dynamic_uvs: PackedInt32Array = dynamic_baked[Mesh.ARRAY_TEX_UV]
-			var dynamic_local: PackedVector2Array = dynamic_baked[Mesh.ARRAY_TEX_UV2]
+			var dynamic_local: Variant = dynamic_baked[Mesh.ARRAY_TEX_UV2]
 			positions.append_array(dynamic_positions)
 			normals.append_array(dynamic_normals)
-			tangents.append_array(dynamic_tangents)
 			for index: int in dynamic_indices:
 				indices.append(static_uv_vertices + index)
 			uvs.append_array(dynamic_uvs)
-			local_uvs.append_array(dynamic_local)
+			if dynamic_local is PackedVector2Array:
+				local_uvs.append_array(dynamic_local)
 		var result := []
 		result.resize(Mesh.ARRAY_MAX)
 		result[Mesh.ARRAY_VERTEX] = positions
 		result[Mesh.ARRAY_NORMAL] = normals
-		result[Mesh.ARRAY_TANGENT] = tangents
 		result[Mesh.ARRAY_INDEX] = indices
 		result[Mesh.ARRAY_TEX_UV] = uvs
-		result[Mesh.ARRAY_TEX_UV2] = local_uvs
+		result[Mesh.ARRAY_TEX_UV2] = local_uvs if not local_uvs.is_empty() else null
 		return result
 
 
@@ -694,22 +690,21 @@ class ExportJob extends VoxelFrame.EditJob:
 				"uv_vertices": 0,
 				"positions": PackedVector3Array(),
 				"normals": PackedVector3Array(),
-				"tangents": PackedFloat32Array(),
 				"indices": PackedInt32Array(),
 				"uvs": PackedInt32Array(),
 				"local": PackedVector2Array(),
 			}
 			return
 		var positions: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
+		var local: Variant = baked[Mesh.ARRAY_TEX_UV2]
 		blocky_chart_cache = {
 			"key": key,
 			"uv_vertices": positions.size(),
 			"positions": positions.duplicate(),
 			"normals": baked[Mesh.ARRAY_NORMAL].duplicate(),
-			"tangents": baked[Mesh.ARRAY_TANGENT].duplicate(),
 			"indices": baked[Mesh.ARRAY_INDEX].duplicate(),
 			"uvs": baked[Mesh.ARRAY_TEX_UV].duplicate(),
-			"local": baked[Mesh.ARRAY_TEX_UV2].duplicate(),
+			"local": local.duplicate() if local is PackedVector2Array else PackedVector2Array(),
 		}
 
 
@@ -994,10 +989,6 @@ func export_gltf(path: String, center_origin := true, tag_index := -1, overrides
 	var error := gltf_document.append_from_scene(_export_root, gltf_state)
 	if error == OK:
 		error = gltf_document.write_to_filesystem(gltf_state, path)
-	if error == OK and job.shared_atlas != null and job.shared_atlas.normal != null:
-		var restored := _restore_normal_texture(path, job.shared_atlas.normal)
-		if restored != OK:
-			push_warning("LVE: the exported normal atlas could not replace the engine copy: %s" % error_string(restored))
 	_finish_export()
 	if error != OK:
 		push_error("LVE: glTF export failed: %s" % error_string(error))
@@ -1076,149 +1067,3 @@ func _add_export_clip(library: AnimationLibrary, clip_name: String, sequence: Ar
 		name_candidate = "%s_%d%s" % [name_base, suffix, loop_suffix]
 		suffix += 1
 	library.add_animation(name_candidate, animation)
-
-
-func _restore_normal_texture(path: String, image: Image) -> Error:
-	var opaque: Image = image.duplicate()
-	opaque.convert(Image.FORMAT_RGB8)
-	match path.get_extension().to_lower():
-		"gltf":
-			return _restore_gltf_normal(path, opaque)
-		"glb":
-			return _restore_glb_normal(path, opaque)
-	return OK
-
-
-func _restore_gltf_normal(path: String, image: Image) -> Error:
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return FileAccess.get_open_error()
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
-	if not parsed is Dictionary:
-		return ERR_PARSE_ERROR
-	var json: Dictionary = parsed
-	var uri := _normal_image_uri(json)
-	if uri.is_empty():
-		return OK
-	return image.save_png(path.get_base_dir().path_join(uri.uri_decode()))
-
-
-func _normal_image_uri(json: Dictionary) -> String:
-	var index := _normal_image_index(json)
-	if index < 0:
-		return ""
-	var images: Array = json.get("images", [])
-	var image: Dictionary = images[index]
-	var uri := str(image.get("uri", ""))
-	if uri.is_empty() or uri.begins_with("data:"):
-		return ""
-	return uri
-
-
-func _normal_image_index(json: Dictionary) -> int:
-	var textures: Array = json.get("textures", [])
-	var images: Array = json.get("images", [])
-	for material: Dictionary in json.get("materials", []):
-		var normal: Dictionary = material.get("normalTexture", {})
-		var texture_index := int(normal.get("index", -1))
-		if texture_index < 0 or texture_index >= textures.size():
-			continue
-		var texture: Dictionary = textures[texture_index]
-		var image_index := int(texture.get("source", -1))
-		if image_index >= 0 and image_index < images.size():
-			return image_index
-	return -1
-
-
-func _restore_glb_normal(path: String, image: Image) -> Error:
-	var bytes := FileAccess.get_file_as_bytes(path)
-	if bytes.size() < 20 or bytes.decode_u32(0) != 0x46546C67:
-		return ERR_INVALID_DATA
-	var json_length := bytes.decode_u32(12)
-	if bytes.decode_u32(16) != 0x4E4F534A or 20 + json_length > bytes.size():
-		return ERR_INVALID_DATA
-	var parsed: Variant = JSON.parse_string(bytes.slice(20, 20 + json_length).get_string_from_utf8())
-	if not parsed is Dictionary:
-		return ERR_PARSE_ERROR
-	var json: Dictionary = parsed
-	var image_index := _normal_image_index(json)
-	if image_index < 0:
-		return OK
-	var images: Array = json.get("images", [])
-	var views: Array = json.get("bufferViews", [])
-	var normal_image: Dictionary = images[image_index]
-	var view_index := int(normal_image.get("bufferView", -1))
-	if view_index < 0 or view_index >= views.size():
-		return OK
-	var bin_start := 20 + json_length
-	if bin_start + 8 > bytes.size():
-		return ERR_INVALID_DATA
-	var bin_length := bytes.decode_u32(bin_start)
-	var bin: PackedByteArray = bytes.slice(bin_start + 8, bin_start + 8 + bin_length)
-	var png := image.save_png_to_buffer()
-	var padding := (4 - bin.size() % 4) % 4
-	bin.resize(bin.size() + padding)
-	var new_offset := bin.size()
-	bin.append_array(png)
-	var view: Dictionary = views[view_index]
-	view.byteOffset = new_offset
-	view.byteLength = png.size()
-	views[view_index] = view
-	json.bufferViews = views
-	var buffers: Array = json.get("buffers", [])
-	if not buffers.is_empty():
-		buffers[0].byteLength = new_offset + png.size()
-		json.buffers = buffers
-	var json_bytes := JSON.stringify(_json_with_integers(json)).to_utf8_buffer()
-	var json_padding := (4 - json_bytes.size() % 4) % 4
-	json_bytes.append_array(_padding_bytes(json_padding, 0x20))
-	var bin_padding := (4 - bin.size() % 4) % 4
-	bin.append_array(_padding_bytes(bin_padding, 0))
-	var output := PackedByteArray()
-	output.resize(12)
-	output.encode_u32(0, 0x46546C67)
-	output.encode_u32(4, 2)
-	output.encode_u32(8, 12 + 8 + json_bytes.size() + 8 + bin.size())
-	output.append_array(_chunk(0x4E4F534A, json_bytes))
-	output.append_array(_chunk(0x004E4942, bin))
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
-		return FileAccess.get_open_error()
-	file.store_buffer(output)
-	file.close()
-	return OK
-
-
-func _chunk(kind: int, data: PackedByteArray) -> PackedByteArray:
-	var header := PackedByteArray()
-	header.resize(8)
-	header.encode_u32(0, data.size())
-	header.encode_u32(4, kind)
-	header.append_array(data)
-	return header
-
-
-func _json_with_integers(value: Variant) -> Variant:
-	if value is Dictionary:
-		var dictionary := {}
-		for key in value:
-			dictionary[key] = _json_with_integers(value[key])
-		return dictionary
-	if value is Array:
-		var list := []
-		for item in value:
-			list.append(_json_with_integers(item))
-		return list
-	if value is float:
-		if is_finite(value) and absf(value) <= 9007199254740992.0 and value == floorf(value):
-			return int(value)
-		return value
-	return value
-
-
-func _padding_bytes(count: int, value: int) -> PackedByteArray:
-	var padding := PackedByteArray()
-	padding.resize(count)
-	padding.fill(value)
-	return padding
