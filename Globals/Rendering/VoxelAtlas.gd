@@ -95,16 +95,20 @@ func bake(checkpoint: Callable) -> Error:
 		return a.size.x > b.size.x
 	)
 	var widest := 0
+	var total_width := 0
 	for patch in order:
-		widest = maxi(widest, patch.size.x + padding * 2)
+		var padded_width: int = patch.size.x + padding * 2
+		widest = maxi(widest, padded_width)
+		total_width += padded_width
 	if widest > MAX_SIZE:
 		return ERR_OUT_OF_MEMORY
+	var width_limit := mini(MAX_SIZE, total_width)
 	var step := maxi(8, ceili(widest * 0.02))
 	var best_width := -1
 	var best_height := 0
 	var best_area := 1 << 60
 	var width := widest
-	while width <= MAX_SIZE:
+	while width <= width_limit:
 		var height := _shelf_height(width, order)
 		if height > 0 and height <= MAX_SIZE:
 			var packed_area := width * height
@@ -112,9 +116,9 @@ func bake(checkpoint: Callable) -> Error:
 				best_area = packed_area
 				best_width = width
 				best_height = height
-		if width == MAX_SIZE:
+		if width == width_limit:
 			break
-		width = mini(MAX_SIZE, width + step)
+		width = mini(width_limit, width + step)
 	if best_width < 0:
 		return ERR_OUT_OF_MEMORY
 	var pack_started := Time.get_ticks_usec()
