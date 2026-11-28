@@ -1,5 +1,5 @@
 class_name LayerHeaderCell
-extends PanelContainer
+extends HBoxContainer
 
 
 signal rename_requested(index: int)

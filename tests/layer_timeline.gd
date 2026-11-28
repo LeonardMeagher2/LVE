@@ -81,6 +81,7 @@ func _default_grid() -> void:
 		expect(_cells().size() == 1, "the grid holds one cel")
 		expect(_frame_headers().size() == 1, "the grid holds one frame header")
 		expect(_headers()[0].get_node("%Name").text == "Layer 1", "the header names the layer")
+		expect(_headers()[0] is HBoxContainer, "the layer row is a plain box")
 		expect(_cells()[0].has_node("%Thumbnail"), "the cel holds a thumbnail")
 	)
 
