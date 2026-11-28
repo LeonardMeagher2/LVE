@@ -28,6 +28,8 @@ func _ready() -> void:
 	test("fill recolors every voxel of the same color when connected is off", _fill_all, "fill_all")
 	test("the wand selects all connected voxels of one color", _wand_select, "wand_select")
 	test("wand selects every voxel of the same color when connected is off", _wand_all, "wand_all")
+	test("the fill tool reads and writes only the active layer", _fill_layer, "fill_layer")
+	test("the wand selects only the active layer", _wand_layer, "wand_layer")
 	test("the slice stops a fill at the floor layer", _slice_fill, "slice_fill")
 
 
@@ -91,6 +93,105 @@ func _empty_screen_pos() -> Vector2:
 			if res.target != VoxelPicking.NONE and res.hit == VoxelPicking.NONE:
 				return Vector2(dx, dy)
 	return Vector2.INF
+
+
+func _wait_for_fill() -> void:
+	var tool: Node = plugin("PaintPlugin")._fill_tool
+	var deadline := Time.get_ticks_msec() + 5000
+	while (tool._fill_running or tool._edit != null) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+
+
+func _composite_screen_pos_of(cell: Vector3i, use_hit := false) -> Vector2:
+	var composite := State.get_composite_voxel_frame(State.current_frame)
+	if composite == null:
+		return Vector2.INF
+	for dy in range(0, int(viewport.size.y), 10):
+		for dx in range(0, int(viewport.size.x), 10):
+			var pos := Vector2(dx, dy)
+			var req := pick_request(pos)
+			var pick := VoxelPicking.start_pick(req.origin, req.direction, composite, req.forward)
+			if (pick.hit if use_hit else pick.target) == cell:
+				return pos
+	return Vector2.INF
+
+
+func _fill_layer() -> void:
+	step("Given two red voxels on the lower layer and a blank active layer", func():
+		_view_setup()
+		select_toolbar_item("paint", "Bucket Fill")
+		State.set_color(Color.BLUE)
+		r1 = aim(center).target
+		r2 = r1 + Vector3i(1, 0, 0)
+		var lower: VoxelFrame = State.document.cel(0, 0)
+		lower.set_cell(r1, VoxelFrame.material(Color.RED))
+		lower.set_cell(r2, VoxelFrame.material(Color.RED))
+		State.add_layer()
+		State.document.invalidate_bounds()
+		sync_viewport()
+	)
+	step("When the user clicks the visible voxel", func():
+		var pos := _composite_screen_pos_of(r1)
+		expect(pos != Vector2.INF, "the lower voxel is visible")
+		_click(pos)
+	)
+	step("Then the blank active layer fills nothing", func():
+		expect(State.document.cel(1, 0).count() == 0, "the active layer stays empty")
+		expect(State.document.cel(0, 0).get_color(r1) == Color.RED, "the lower layer keeps its color")
+	)
+	step("When the lower layer is active and the user clicks again", func():
+		State.set_active_layer(0)
+		sync_viewport()
+		var pos := _composite_screen_pos_of(r1)
+		expect(pos != Vector2.INF, "the lower voxel is still visible")
+		_click(pos)
+	)
+	step("Then only the lower layer fills", func():
+		expect(State.document.cel(0, 0).get_color(r1) == Color.BLUE, "the lower layer fills")
+		expect(State.document.cel(0, 0).get_color(r2) == Color.BLUE, "the connected voxel fills")
+		expect(State.document.cel(1, 0).count() == 0, "the upper layer stays empty")
+	)
+
+
+func _wand_layer() -> void:
+	step("Given two red voxels on the lower layer and a blank active layer", func():
+		_view_setup()
+		activate_tool("selection")
+		select_toolbar_item("selection", "Wand")
+		State.clear_selection()
+		wand_a = aim(center).target
+		wand_b = wand_a + Vector3i(1, 0, 0)
+		var lower: VoxelFrame = State.document.cel(0, 0)
+		lower.set_cell(wand_a, VoxelFrame.material(Color.RED))
+		lower.set_cell(wand_b, VoxelFrame.material(Color.RED))
+		State.add_layer()
+		State.document.invalidate_bounds()
+		sync_viewport()
+	)
+	step("When the user clicks the visible voxel", func():
+		var pos := _composite_screen_pos_of(wand_a, true)
+		expect(pos != Vector2.INF, "the lower voxel is visible")
+		_click(pos)
+	)
+	await get_tree().process_frame
+	step("Then the blank active layer selects nothing", func():
+		expect(State.selection.count() == 0, "the active layer selects nothing")
+	)
+	step("When the lower layer is active and the user clicks again", func():
+		State.set_active_layer(0)
+		sync_viewport()
+		var pos := _composite_screen_pos_of(wand_a, true)
+		expect(pos != Vector2.INF, "the lower voxel is still visible")
+		_click(pos)
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("Then the selection holds only the lower voxels", func():
+		expect(State.selection.count() == 2, "the lower blob is selected")
+		expect(State.selection.contains(wand_a), "the first voxel is selected")
+		expect(State.selection.contains(wand_b), "the second voxel is selected")
+		expect(State.document.cel(1, 0).count() == 0, "the upper layer stays empty")
+	)
 
 
 func _slice_fill() -> void:
@@ -189,7 +290,7 @@ func _fill_all() -> void:
 		expect(_find_option_button("Connected").button_pressed == true, "connected is on by default")
 		_click(_screen_pos_of(r2))
 	)
-
+	await _wait_for_fill()
 	step("Then only that voxel changes color", func():
 		var f: VoxelFrame = State.document.active_layer().frames[State.current_frame]
 		expect(f.get_color(r2) == Color.BLUE, "the clicked voxel takes the brush color")
@@ -201,7 +302,7 @@ func _fill_all() -> void:
 		press_option("Connected")
 		_click(_screen_pos_of(r1))
 	)
-
+	await _wait_for_fill()
 	step("Then every red voxel takes the brush color", func():
 		var f: VoxelFrame = State.document.active_layer().frames[State.current_frame]
 		expect(f.get_color(r1) == Color.BLUE, "the first red voxel takes the brush color")

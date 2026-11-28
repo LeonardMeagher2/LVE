@@ -2,12 +2,14 @@ extends "res://tests/test.gd"
 
 var clipboard: Node
 var frame: VoxelFrame
+var lower_frame: VoxelFrame
 
 
 func _ready() -> void:
 	timeout = 30.0
 	test("clipboard image pixels build a centered plane on the floor axis", _image_plane, "clipboard_image_plane")
 	test("a pasted image commits its voxels and selection with one undo", _image_paste, "clipboard_image_paste")
+	test("an image paste writes only the active layer", _image_paste_layer, "clipboard_image_layer")
 	test("a document change rejects an image paste result", _image_cancel, "clipboard_image_cancel")
 	test("clipboard image data enables Paste", _image_available, "clipboard_image_available")
 
@@ -110,6 +112,37 @@ func _image_paste() -> void:
 		expect(frame.count() == 0, "one undo removes the image paste")
 		expect(State.selection.is_empty(), "undo restores the empty target selection")
 		expect(not State.undo_redo.has_undo(), "the image paste creates one history action")
+	)
+
+
+func _image_paste_layer() -> void:
+	var image := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	image.fill(Color.TRANSPARENT)
+	image.set_pixel(0, 0, Color.RED)
+	image.set_pixel(1, 0, Color.BLUE)
+	step("Given a lower layer with one voxel and a blank active layer", func():
+		State.document.edit_layer = 0
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.GREEN))
+		State.add_layer()
+		lower_frame = State.document.cel(0, 0)
+		frame = State.get_current_voxel_frame()
+		State.document.invalidate_bounds()
+		clipboard._start_image_paste(image)
+	)
+	while clipboard._image_job:
+		await get_tree().process_frame
+	step("When the user commits the paste", func():
+		_place(Vector3i(10, 0, 0))
+	)
+	step("Then only the active layer holds the pasted cells", func():
+		expect(frame.count() == 2, "the active layer holds the image pixels")
+		expect(lower_frame.has(Vector3i.ZERO), "the lower layer keeps its voxel")
+		expect(lower_frame.count() == 1, "the lower layer gains no pixel")
+	)
+	step("Then undo removes only the pasted cells", func():
+		State.undo_redo.undo()
+		expect(frame.count() == 0, "the active layer loses the paste")
+		expect(lower_frame.count() == 1, "the lower layer stays")
 	)
 
 
