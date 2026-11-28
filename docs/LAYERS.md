@@ -15,13 +15,13 @@ A locked layer refuses edits, deletes, merges, and target moves. You can still s
 ## Timeline layout
 
 ```text
-[ layer panel            ] [ playback | frame buttons | tag controls ]
-[ layer toolbar          ] [ tag range row                          ]
-[ layer names            ] [ cel grid                               ]
-[                        ] [ frame delays                           ]
+[ layer toolbar | playback | frame buttons | tag controls ]
+[ layer names   | tag range row                          ]
+[ layer names   | cel grid                               ]
+[               | frame delays                           ]
 ```
 
-- The layer toolbar and layer names sit in a panel on the left.
+- The layer toolbar and layer names sit in a left column. A vertical separator marks the boundary.
 - The layer names stay at the left. The cel grid scrolls right with the frames.
 - The layer names and the cel grid scroll down together.
 - The tag range row sits above the cells.

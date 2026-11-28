@@ -218,9 +218,11 @@ func _cel_thumbnails() -> void:
 
 
 func _visibility_and_lock() -> void:
-	step("Then the eye and lock sit on the row panel", func():
-		expect(_headers()[0].get_node("%Eye").flat, "the eye button is flat")
-		expect(_headers()[0].get_node("%Lock").flat, "the lock button is flat")
+	step("Then the eye and lock are normal toggle buttons", func():
+		expect(_headers()[0].get_node("%Eye").button_pressed, "the visible eye is pressed")
+		expect(not _headers()[0].get_node("%Eye").flat, "the visible eye uses the button background")
+		expect(not _headers()[0].get_node("%Lock").button_pressed, "the unlocked lock is not pressed")
+		expect(not _headers()[0].get_node("%Lock").flat, "the unlocked lock uses the button background")
 	)
 	step("When the user hides the layer", func():
 		_headers()[0].get_node("%Eye").button_pressed = false
@@ -240,6 +242,7 @@ func _visibility_and_lock() -> void:
 	step("Then the layer is locked", func():
 		expect(State.document.layers[0].locked, "the layer is locked")
 		expect(_headers()[0].get_node("%Lock").button_pressed, "the lock shows the locked state")
+		expect(not _headers()[0].get_node("%Lock").flat, "the locked button shows its background")
 	)
 	step("When the user unlocks it", func():
 		State.set_layer_locked(0, false)
@@ -457,14 +460,15 @@ func _toggle_timeline() -> void:
 
 
 func _toolbar_layout() -> void:
-	var layer_panel := main.find_child("LayerPanel", true, false) as Control
-	var layer_header := main.find_child("LayerHeader", true, false) as Control
-	var tag_row := main.find_child("TagRangeRow", true, false) as Control
+	var top_row := main.find_child("TopRow", true, false) as Control
+	var divider := main.find_child("ColumnDivider", true, false) as Control
+	var tag_scroll := main.find_child("TagScroll", true, false) as Control
 	var toolbar := _toolbar()
 	var body := main.find_child("TimelineBody", true, false) as Control
-	step("Then the layer toolbar sits in the layer panel", func():
-		expect(toolbar != null and layer_panel != null and layer_header != null, "the layer panel exists")
-		expect(toolbar.get_parent() == layer_header, "the toolbar sits in the layer header")
+	step("Then the layer toolbar sits in the top row", func():
+		expect(toolbar != null and top_row != null, "the top row exists")
+		expect(toolbar.get_parent() == top_row, "the toolbar sits in the top row")
+		expect(divider != null, "the column separator exists")
 		expect(not toolbar.has_node("Label"), "the toolbar has no label")
 		expect(main.find_child("LayerToolbarRow", true, false) == null, "the separate toolbar row is gone")
 	)
@@ -473,10 +477,12 @@ func _toolbar_layout() -> void:
 		expect(playback != null, "the playback controls exist")
 		if playback != null:
 			expect(playback.get_global_rect().position.x >= _cel_grid().get_global_rect().position.x - 2.0, "the playback buttons start at the cel column")
-		expect(tag_row.get_child_count() > 0 and tag_row.get_child(0).name == "TagScroll", "the tag row starts at the cels")
+		expect(tag_scroll != null and tag_scroll.get_global_rect().position.x >= _cel_grid().get_global_rect().position.x - 2.0, "the tag row starts at the cels")
 	)
 	step("Then the layer names and cels start on the same row", func():
-		expect(absf(_headers()[0].get_global_rect().position.y - _cel_grid().get_global_rect().position.y) <= 2.0, "the layer names align with the cels")
+		var header_y := _headers()[0].get_global_rect().position.y
+		var cel_y := _cel_grid().get_global_rect().position.y
+		expect(absf(header_y - cel_y) <= 2.0, "the layer names align with the cels (%f vs %f)" % [header_y, cel_y])
 	)
 	step("Then the timeline has no drag handles", func():
 		expect(main.find_child("TimelineHandle", true, false) == null, "the timeline handle is gone")

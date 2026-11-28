@@ -14,14 +14,12 @@ theme_override_constants/separation = 4
 unique_name_in_owner = true
 layout_mode = 2
 toggle_mode = true
-flat = true
 icon_alignment = 1
 
 [node name="Lock" type="Button" parent="HBox"]
 unique_name_in_owner = true
 layout_mode = 2
 toggle_mode = true
-flat = true
 icon_alignment = 1
 
 [node name="Name" type="Button" parent="HBox"]
