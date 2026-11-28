@@ -461,13 +461,15 @@ func _toolbar_layout() -> void:
 		var playback_row: Control = toolbar.get_parent() as Control if toolbar != null else null
 		expect(playback_row != null and playback_row.name == "HBoxContainer", "the toolbar sits in the playback row")
 		expect(not toolbar.has_node("Label"), "the toolbar has no label")
-		expect(tag_row.get_child_count() > 0 and tag_row.get_child(0).name == "Spacer", "the tag row starts with a spacer")
+		expect(main.find_child("LayerToolbarRow", true, false) == null, "the separate toolbar row is gone")
+		expect(absf(toolbar.get_global_rect().position.x - _headers()[0].get_global_rect().position.x) <= 2.0, "the layer buttons align with the layer names")
 	)
 	step("Then the playback buttons sit over the cells", func():
 		var playback := main.find_child("Playback", true, false) as Control
 		expect(playback != null, "the playback controls exist")
 		if playback != null:
 			expect(playback.get_global_rect().position.x >= _cel_grid().get_global_rect().position.x - 2.0, "the playback buttons start at the cel column")
+		expect(tag_row.get_child_count() > 0 and tag_row.get_child(0).name == "Spacer", "the tag row starts with a spacer")
 	)
 	step("Then the timeline has no drag handles", func():
 		expect(main.find_child("TimelineHandle", true, false) == null, "the timeline handle is gone")
