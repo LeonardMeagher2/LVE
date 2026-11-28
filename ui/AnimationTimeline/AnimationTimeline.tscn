@@ -106,45 +106,70 @@ script = ExtResource("1_3bvsl")
 [node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=45026943]
 libraries/ = SubResource("AnimationLibrary_3bvsl")
 
-[node name="Rows" type="VBoxContainer" parent="." unique_id=1882226240]
+[node name="Columns" type="HBoxContainer" parent="." unique_id=1882226240]
+unique_name_in_owner = true
+size_flags_vertical = 3
 layout_mode = 2
 
-[node name="TopRow" type="HBoxContainer" parent="Rows" unique_id=1882226241]
+[node name="LayerControls" type="VBoxContainer" parent="Columns" unique_id=1882226241]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 0
+
+[node name="LayerToolbar" parent="Columns/LayerControls" unique_id=1882226199 instance=ExtResource("11_toolbar")]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="LayerToolbar" parent="Rows/TopRow" unique_id=1882226199 instance=ExtResource("11_toolbar")]
+[node name="LayerTagSpacer" type="Control" parent="Columns/LayerControls" unique_id=1882226242]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="TopGap" type="Control" parent="Rows/TopRow" unique_id=1882226242]
-custom_minimum_size = Vector2(4, 0)
+[node name="LayerScroll" type="ScrollContainer" parent="Columns/LayerControls" unique_id=1882226202]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 48)
 layout_mode = 2
-mouse_filter = 2
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 3
 
-[node name="PlaybackBar" type="HBoxContainer" parent="Rows/TopRow" unique_id=1744826518]
+[node name="LayerColumn" type="VBoxContainer" parent="Columns/LayerControls/LayerScroll" unique_id=1882226203]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_constants/separation = 2
 
-[node name="Playback" type="HBoxContainer" parent="Rows/TopRow/PlaybackBar" unique_id=331421757]
+[node name="ColumnDivider" type="VSeparator" parent="Columns" unique_id=1882226194]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="FramePanel" type="VBoxContainer" parent="Columns" unique_id=1882226195]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="PlaybackBar" type="HBoxContainer" parent="Columns/FramePanel" unique_id=1744826518]
+unique_name_in_owner = true
 layout_mode = 2
 
-[node name="ToStart" type="Button" parent="Rows/TopRow/PlaybackBar/Playback" unique_id=1508834326]
+[node name="Playback" type="HBoxContainer" parent="Columns/FramePanel/PlaybackBar" unique_id=331421757]
+layout_mode = 2
+
+[node name="ToStart" type="Button" parent="Columns/FramePanel/PlaybackBar/Playback" unique_id=1508834326]
 layout_mode = 2
 tooltip_text = "Step to start"
 shortcut = SubResource("Shortcut_frame_to_start")
 icon = ExtResource("2_3c7d8")
 icon_alignment = 1
 
-[node name="Prev" type="Button" parent="Rows/TopRow/PlaybackBar/Playback" unique_id=1849203195]
+[node name="Prev" type="Button" parent="Columns/FramePanel/PlaybackBar/Playback" unique_id=1849203195]
 layout_mode = 2
 tooltip_text = "Step back"
 shortcut = SubResource("Shortcut_frame_prev")
 icon = ExtResource("3_ad7bi")
 icon_alignment = 1
 
-[node name="Play" type="Button" parent="Rows/TopRow/PlaybackBar/Playback" unique_id=1338261472]
+[node name="Play" type="Button" parent="Columns/FramePanel/PlaybackBar/Playback" unique_id=1338261472]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "Play"
@@ -153,29 +178,29 @@ toggle_mode = true
 icon = ExtResource("4_vr210")
 icon_alignment = 1
 
-[node name="Next" type="Button" parent="Rows/TopRow/PlaybackBar/Playback" unique_id=1342544756]
+[node name="Next" type="Button" parent="Columns/FramePanel/PlaybackBar/Playback" unique_id=1342544756]
 layout_mode = 2
 tooltip_text = "Step forward"
 shortcut = SubResource("Shortcut_frame_next")
 icon = ExtResource("5_sm24x")
 icon_alignment = 1
 
-[node name="ToEnd" type="Button" parent="Rows/TopRow/PlaybackBar/Playback" unique_id=1180906050]
+[node name="ToEnd" type="Button" parent="Columns/FramePanel/PlaybackBar/Playback" unique_id=1180906050]
 layout_mode = 2
 tooltip_text = "Step to end"
 shortcut = SubResource("Shortcut_frame_to_end")
 icon = ExtResource("6_5wbnp")
 icon_alignment = 1
 
-[node name="VSeparator2" type="Control" parent="Rows/TopRow/PlaybackBar" unique_id=172650669]
+[node name="VSeparator2" type="Control" parent="Columns/FramePanel/PlaybackBar" unique_id=172650669]
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="Frames" type="HBoxContainer" parent="Rows/TopRow/PlaybackBar" unique_id=1946005374]
+[node name="Frames" type="HBoxContainer" parent="Columns/FramePanel/PlaybackBar" unique_id=1946005374]
 layout_mode = 2
 size_flags_horizontal = 0
 
-[node name="Add" type="Button" parent="Rows/TopRow/PlaybackBar/Frames" unique_id=290217125]
+[node name="Add" type="Button" parent="Columns/FramePanel/PlaybackBar/Frames" unique_id=290217125]
 layout_mode = 2
 size_flags_vertical = 4
 tooltip_text = "Add frame"
@@ -183,7 +208,7 @@ shortcut = SubResource("Shortcut_frame_add")
 icon = ExtResource("7_j1idt")
 icon_alignment = 1
 
-[node name="Dup" type="Button" parent="Rows/TopRow/PlaybackBar/Frames" unique_id=825756284]
+[node name="Dup" type="Button" parent="Columns/FramePanel/PlaybackBar/Frames" unique_id=825756284]
 layout_mode = 2
 size_flags_vertical = 4
 tooltip_text = "Duplicate frame"
@@ -191,7 +216,7 @@ shortcut = SubResource("Shortcut_frame_duplicate")
 icon = ExtResource("8_whytp")
 icon_alignment = 1
 
-[node name="Del" type="Button" parent="Rows/TopRow/PlaybackBar/Frames" unique_id=2010203312]
+[node name="Del" type="Button" parent="Columns/FramePanel/PlaybackBar/Frames" unique_id=2010203312]
 layout_mode = 2
 size_flags_vertical = 4
 tooltip_text = "Delete frame"
@@ -199,96 +224,57 @@ shortcut = SubResource("Shortcut_frame_delete")
 icon = ExtResource("9_tjres")
 icon_alignment = 1
 
-[node name="VSeparator" type="VSeparator" parent="Rows/TopRow/PlaybackBar" unique_id=1102859579]
+[node name="VSeparator" type="VSeparator" parent="Columns/FramePanel/PlaybackBar" unique_id=1102859579]
 layout_mode = 2
 
-[node name="TagRow" parent="Rows/TopRow/PlaybackBar" unique_id=1499213220 instance=ExtResource("10_k7z2a")]
+[node name="TagRow" parent="Columns/FramePanel/PlaybackBar" unique_id=1499213220 instance=ExtResource("10_k7z2a")]
 layout_mode = 2
 
-[node name="TagRangeRow" type="HBoxContainer" parent="Rows" unique_id=1882226212]
+[node name="TagRangeRow" type="HBoxContainer" parent="Columns/FramePanel" unique_id=1882226212]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="Spacer" type="Control" parent="Rows/TagRangeRow" unique_id=1882226213]
-custom_minimum_size = Vector2(180, 0)
-layout_mode = 2
-
-[node name="TagGap" type="Control" parent="Rows/TagRangeRow" unique_id=1882226243]
-custom_minimum_size = Vector2(4, 0)
-layout_mode = 2
-mouse_filter = 2
-
-[node name="TagScroll" type="ScrollContainer" parent="Rows/TagRangeRow" unique_id=1882226214]
+[node name="TagScroll" type="ScrollContainer" parent="Columns/FramePanel/TagRangeRow" unique_id=1882226214]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 horizontal_scroll_mode = 3
 vertical_scroll_mode = 0
 
-[node name="TagGrid" type="GridContainer" parent="Rows/TagRangeRow/TagScroll" unique_id=1882226215]
+[node name="TagGrid" type="GridContainer" parent="Columns/FramePanel/TagRangeRow/TagScroll" unique_id=1882226215]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 2
 
-[node name="RightPad" type="Control" parent="Rows/TagRangeRow" unique_id=1882226218]
+[node name="RightPad" type="Control" parent="Columns/FramePanel/TagRangeRow" unique_id=1882226218]
 layout_mode = 2
 mouse_filter = 2
 
-[node name="TimelineBody" type="HBoxContainer" parent="Rows" unique_id=1882226201]
+[node name="TimelineBody" type="HBoxContainer" parent="Columns/FramePanel" unique_id=1882226201]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 
-[node name="LayerScroll" type="ScrollContainer" parent="Rows/TimelineBody" unique_id=1882226202]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(180, 48)
-layout_mode = 2
-horizontal_scroll_mode = 0
-vertical_scroll_mode = 3
-
-[node name="LayerColumn" type="VBoxContainer" parent="Rows/TimelineBody/LayerScroll" unique_id=1882226203]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 2
-
-[node name="ColumnDivider" type="VSeparator" parent="Rows/TimelineBody" unique_id=1882226194]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="CelScroll" type="ScrollContainer" parent="Rows/TimelineBody" unique_id=1882226204]
+[node name="CelScroll" type="ScrollContainer" parent="Columns/FramePanel/TimelineBody" unique_id=1882226204]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 follow_focus = true
 
-[node name="CelGrid" type="GridContainer" parent="Rows/TimelineBody/CelScroll" unique_id=1882226205]
+[node name="CelGrid" type="GridContainer" parent="Columns/FramePanel/TimelineBody/CelScroll" unique_id=1882226205]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 2
 
-[node name="DelayRow" type="HBoxContainer" parent="Rows" unique_id=1882226250]
-layout_mode = 2
-
-[node name="Spacer" type="Control" parent="Rows/DelayRow" unique_id=1882226251]
-custom_minimum_size = Vector2(180, 0)
-layout_mode = 2
-
-[node name="DelayGap" type="Control" parent="Rows/DelayRow" unique_id=1882226252]
-custom_minimum_size = Vector2(4, 0)
-layout_mode = 2
-mouse_filter = 2
-
-[node name="HeaderRow" type="HBoxContainer" parent="Rows/DelayRow" unique_id=1882226253]
+[node name="HeaderRow" type="HBoxContainer" parent="Columns/FramePanel" unique_id=1882226206]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 3
 
-[node name="HeaderScroll" type="ScrollContainer" parent="Rows/DelayRow/HeaderRow" unique_id=1882226254]
+[node name="HeaderScroll" type="ScrollContainer" parent="Columns/FramePanel/HeaderRow" unique_id=1882226208]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -296,14 +282,14 @@ follow_focus = true
 horizontal_scroll_mode = 3
 vertical_scroll_mode = 0
 
-[node name="FrameGrid" type="GridContainer" parent="Rows/DelayRow/HeaderRow/HeaderScroll" unique_id=1882226255]
+[node name="FrameGrid" type="GridContainer" parent="Columns/FramePanel/HeaderRow/HeaderScroll" unique_id=1882226211]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/h_separation = 4
 theme_override_constants/v_separation = 2
 
-[node name="RightPad" type="Control" parent="Rows/DelayRow/HeaderRow" unique_id=1882226256]
+[node name="RightPad" type="Control" parent="Columns/FramePanel/HeaderRow" unique_id=1882226219]
 layout_mode = 2
 mouse_filter = 2
 
@@ -331,11 +317,11 @@ layout_mode = 2
 select_all_on_focus = true
 
 [connection signal="confirmed" from="LayerRenameDialog" to="." method="_on_layer_rename_confirmed"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Playback/ToStart" to="." method="_on_to_start_pressed"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Playback/Prev" to="." method="_on_prev_pressed"]
-[connection signal="toggled" from="Rows/TopRow/PlaybackBar/Playback/Play" to="." method="_on_play_toggled"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Playback/Next" to="." method="_on_next_pressed"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Playback/ToEnd" to="." method="_on_to_end_pressed"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Frames/Add" to="." method="_on_frame_add"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Frames/Dup" to="." method="_on_frame_dup"]
-[connection signal="pressed" from="Rows/TopRow/PlaybackBar/Frames/Del" to="." method="_on_frame_del"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Playback/ToStart" to="." method="_on_to_start_pressed"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Playback/Prev" to="." method="_on_prev_pressed"]
+[connection signal="toggled" from="Columns/FramePanel/PlaybackBar/Playback/Play" to="." method="_on_play_toggled"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Playback/Next" to="." method="_on_next_pressed"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Playback/ToEnd" to="." method="_on_to_end_pressed"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Frames/Add" to="." method="_on_frame_add"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Frames/Dup" to="." method="_on_frame_dup"]
+[connection signal="pressed" from="Columns/FramePanel/PlaybackBar/Frames/Del" to="." method="_on_frame_del"]

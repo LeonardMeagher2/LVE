@@ -461,17 +461,28 @@ func _toggle_timeline() -> void:
 
 
 func _toolbar_layout() -> void:
-	var top_row := main.find_child("TopRow", true, false) as Control
+	var columns := main.find_child("Columns", true, false) as Control
+	var layer_controls := main.find_child("LayerControls", true, false) as Control
 	var divider := main.find_child("ColumnDivider", true, false) as Control
+	var spacer := main.find_child("LayerTagSpacer", true, false) as Control
+	var tag_row := main.find_child("TagRangeRow", true, false) as Control
 	var tag_scroll := main.find_child("TagScroll", true, false) as Control
 	var toolbar := _toolbar()
 	var body := main.find_child("TimelineBody", true, false) as Control
-	step("Then the layer toolbar sits in the top row", func():
-		expect(toolbar != null and top_row != null, "the top row exists")
-		expect(toolbar.get_parent() == top_row, "the toolbar sits in the top row")
-		expect(divider != null, "the column separator exists")
+	step("Then the layer toolbar sits in the layer column", func():
+		expect(toolbar != null and layer_controls != null, "the layer column exists")
+		expect(toolbar.get_parent() == layer_controls, "the toolbar sits in the layer column")
+		expect(divider != null and columns != null, "the column separator exists")
 		expect(not toolbar.has_node("Label"), "the toolbar has no label")
 		expect(main.find_child("LayerToolbarRow", true, false) == null, "the separate toolbar row is gone")
+	)
+	step("Then the separator spans the timeline", func():
+		if divider != null and columns != null:
+			expect(is_equal_approx(divider.size.y, columns.size.y), "the separator spans the columns")
+	)
+	step("Then the layer gap matches the tag row", func():
+		if spacer != null and tag_row != null:
+			expect(is_equal_approx(spacer.size.y, tag_row.size.y), "the layer gap matches the tag row")
 	)
 	step("Then the playback buttons sit over the cells", func():
 		var playback := main.find_child("Playback", true, false) as Control

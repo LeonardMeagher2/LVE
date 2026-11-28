@@ -47,10 +47,13 @@ func _ready() -> void:
 	_rebuild_strip()
 	_on_tag_changed()
 	_sync_header_pads.call_deferred()
+	_sync_layer_tag_spacer()
+	resized.connect(_sync_layer_tag_spacer)
 
 func _place_playback_bottom() -> void:
 	var bar: HBoxContainer = get_node_or_null("%PlaybackBar") as HBoxContainer
-	if bar == null:
+	var frame_panel: VBoxContainer = get_node_or_null("%FramePanel") as VBoxContainer
+	if bar == null or frame_panel == null:
 		return
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	var spacer: Control = bar.get_node("VSeparator2")
@@ -58,7 +61,7 @@ func _place_playback_bottom() -> void:
 	var row := HBoxContainer.new()
 	row.name = "PlaybackRow"
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	add_child(row)
+	frame_panel.add_child(row)
 	bar.get_node("Playback").reparent(row)
 	var playback: Control = row.get_node("Playback")
 	playback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -120,6 +123,7 @@ func _rebuild_strip() -> void:
 	_resize_body()
 	_restore_scroll.call_deferred(horizontal, vertical)
 	_schedule_visible_thumbnails()
+	_sync_layer_tag_spacer()
 
 
 func _resize_body() -> void:
@@ -127,6 +131,14 @@ func _resize_body() -> void:
 	var height := maxf(48.0, rows * 50.0 - 2.0)
 	%TimelineBody.custom_minimum_size.y = height
 	%LayerScroll.custom_minimum_size.y = height
+
+
+func _sync_layer_tag_spacer() -> void:
+	var spacer := get_node_or_null("%LayerTagSpacer") as Control
+	var tag_row := get_node_or_null("%TagRangeRow") as Control
+	if spacer == null or tag_row == null:
+		return
+	spacer.custom_minimum_size.y = tag_row.get_combined_minimum_size().y
 
 
 func _clear_children(container: Node) -> void:
