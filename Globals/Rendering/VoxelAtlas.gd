@@ -259,6 +259,74 @@ func _bitmap_mark(grid: PackedInt64Array, words_per_row: int, x: int, y: int, it
 				grid[base + k + 1] |= value >> (WORD_BITS - shift)
 
 
+func _fill_items_task(index: int, step: int, context: Dictionary) -> void:
+	var items: Array = context["items"]
+	var albedo: PackedByteArray = context["albedo"]
+	var finish: PackedByteArray = context["finish"]
+	var emission: PackedByteArray = context["emission"]
+	var start := index * step
+	var end := mini(start + step, items.size())
+	var convert_us := 0
+	var blit_us := 0
+	for item_index in range(start, end):
+		var item: Dictionary = items[item_index]
+		var patch: Dictionary = item.patch
+		var materials: PackedFloat32Array = patch.materials
+		var patch_size: Vector2i = patch.size
+		var position: Vector2i = patch.position
+		var dilated: PackedByteArray = item.mask
+		var padded_width: int = item.width
+		var content := patch_size.x * patch_size.y
+		var albedo_texels := PackedInt32Array()
+		albedo_texels.resize(content)
+		var finish_texels := PackedInt32Array()
+		finish_texels.resize(content)
+		var emission_texels := PackedInt32Array()
+		emission_texels.resize(content)
+		var convert_started := Time.get_ticks_usec() if profile else 0
+		for texel_index in content:
+			var base := texel_index * VoxelFrame.MATERIAL_STRIDE
+			var red := roundi(clampf(materials[base] * 255.0, 0.0, 255.0))
+			var green := roundi(clampf(materials[base + 1] * 255.0, 0.0, 255.0))
+			var blue := roundi(clampf(materials[base + 2] * 255.0, 0.0, 255.0))
+			var alpha := roundi(clampf(materials[base + 3] * 255.0, 0.0, 255.0))
+			albedo_texels[texel_index] = red | (green << 8) | (blue << 16) | (alpha << 24)
+			finish_texels[texel_index] = 255 | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_ROUGHNESS] * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_METALLIC] * 255.0, 0.0, 255.0)) << 16)
+			var glow := (Color(materials[base + 4], materials[base + 5], materials[base + 6]) / emission_energy).linear_to_srgb()
+			emission_texels[texel_index] = roundi(clampf(glow.r * 255.0, 0.0, 255.0)) | (roundi(clampf(glow.g * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(glow.b * 255.0, 0.0, 255.0)) << 16)
+		var blit_started := Time.get_ticks_usec() if profile else 0
+		if profile:
+			convert_us += blit_started - convert_started
+		for y in range(-padding, patch_size.y + padding):
+			var py := y + padding
+			var mask_row := py * padded_width
+			var content_row := clampi(y, 0, patch_size.y - 1) * patch_size.x
+			var row_start := (position.y + y) * size.x + position.x
+			for x in range(-padding, patch_size.x + padding):
+				var px := x + padding
+				if not dilated.is_empty() and dilated[mask_row + px] == 0:
+					continue
+				var source := content_row + clampi(x, 0, patch_size.x - 1)
+				var texel := row_start + x
+				albedo.encode_u32(texel * 4, albedo_texels[source])
+				var offset := texel * 3
+				var finish_texel := finish_texels[source]
+				var emission_texel := emission_texels[source]
+				finish[offset] = finish_texel & 0xFF
+				finish[offset + 1] = (finish_texel >> 8) & 0xFF
+				finish[offset + 2] = (finish_texel >> 16) & 0xFF
+				emission[offset] = emission_texel & 0xFF
+				emission[offset + 1] = (emission_texel >> 8) & 0xFF
+				emission[offset + 2] = (emission_texel >> 16) & 0xFF
+		if profile:
+			blit_us += Time.get_ticks_usec() - blit_started
+	if profile:
+		context["lock"].lock()
+		context["convert_us"] = int(context["convert_us"]) + convert_us
+		context["blit_us"] = int(context["blit_us"]) + blit_us
+		context["lock"].unlock()
+
+
 func bake(checkpoint: Callable) -> Error:
 	if patches.is_empty():
 		return OK
@@ -383,60 +451,24 @@ func bake(checkpoint: Callable) -> Error:
 	emission_bytes.resize(size.x * size.y * 3)
 	var fill_started := Time.get_ticks_usec()
 	var alloc_us := fill_started - alloc_started
-	var convert_us := 0
-	var blit_us := 0
-	for item_index in items.size():
-		var item: Dictionary = items[item_index]
-		var patch: Dictionary = item.patch
-		var materials: PackedFloat32Array = patch.materials
-		var patch_size: Vector2i = patch.size
-		var position: Vector2i = patch.position
-		var dilated: PackedByteArray = item.mask
-		var padded_width: int = item.width
-		var content := patch_size.x * patch_size.y
-		var albedo_texels := PackedInt32Array()
-		albedo_texels.resize(content)
-		var finish_texels := PackedInt32Array()
-		finish_texels.resize(content)
-		var emission_texels := PackedInt32Array()
-		emission_texels.resize(content)
-		var convert_started := Time.get_ticks_usec()
-		for index in content:
-			var base := index * VoxelFrame.MATERIAL_STRIDE
-			var red := roundi(clampf(materials[base] * 255.0, 0.0, 255.0))
-			var green := roundi(clampf(materials[base + 1] * 255.0, 0.0, 255.0))
-			var blue := roundi(clampf(materials[base + 2] * 255.0, 0.0, 255.0))
-			var alpha := roundi(clampf(materials[base + 3] * 255.0, 0.0, 255.0))
-			albedo_texels[index] = red | (green << 8) | (blue << 16) | (alpha << 24)
-			finish_texels[index] = 255 | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_ROUGHNESS] * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_METALLIC] * 255.0, 0.0, 255.0)) << 16)
-			var glow := (Color(materials[base + 4], materials[base + 5], materials[base + 6]) / emission_energy).linear_to_srgb()
-			emission_texels[index] = roundi(clampf(glow.r * 255.0, 0.0, 255.0)) | (roundi(clampf(glow.g * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(glow.b * 255.0, 0.0, 255.0)) << 16)
-		var blit_started := Time.get_ticks_usec()
-		convert_us += blit_started - convert_started
-		for y in range(-padding, patch_size.y + padding):
-			if not checkpoint.call(item_index):
-				return ERR_UNAVAILABLE
-			var py := y + padding
-			var mask_row := py * padded_width
-			var content_row := clampi(y, 0, patch_size.y - 1) * patch_size.x
-			var row_start := (position.y + y) * size.x + position.x
-			for x in range(-padding, patch_size.x + padding):
-				var px := x + padding
-				if not dilated.is_empty() and dilated[mask_row + px] == 0:
-					continue
-				var source := content_row + clampi(x, 0, patch_size.x - 1)
-				var texel := row_start + x
-				albedo_bytes.encode_u32(texel * 4, albedo_texels[source])
-				var offset := texel * 3
-				var finish_texel := finish_texels[source]
-				var emission_texel := emission_texels[source]
-				finish_bytes[offset] = finish_texel & 0xFF
-				finish_bytes[offset + 1] = (finish_texel >> 8) & 0xFF
-				finish_bytes[offset + 2] = (finish_texel >> 16) & 0xFF
-				emission_bytes[offset] = emission_texel & 0xFF
-				emission_bytes[offset + 1] = (emission_texel >> 8) & 0xFF
-				emission_bytes[offset + 2] = (emission_texel >> 16) & 0xFF
-		blit_us += Time.get_ticks_usec() - blit_started
+	if not checkpoint.call(0):
+		return ERR_UNAVAILABLE
+	var fill_context := {
+		"items": items,
+		"albedo": albedo_bytes,
+		"finish": finish_bytes,
+		"emission": emission_bytes,
+		"lock": Mutex.new(),
+		"convert_us": 0,
+		"blit_us": 0,
+	}
+	var fill_step := maxi(1, ceili(float(items.size()) / 8.0))
+	var fill_group := WorkerThreadPool.add_group_task(_fill_items_task.bind(fill_step, fill_context), ceili(float(items.size()) / float(fill_step)), -1, true, "atlas fill")
+	WorkerThreadPool.wait_for_group_task_completion(fill_group)
+	if not checkpoint.call(items.size()):
+		return ERR_UNAVAILABLE
+	var convert_us: int = fill_context["convert_us"]
+	var blit_us: int = fill_context["blit_us"]
 	albedo.set_data(size.x, size.y, false, Image.FORMAT_RGBA8, albedo_bytes)
 	orm.set_data(size.x, size.y, false, Image.FORMAT_RGB8, finish_bytes)
 	emission.set_data(size.x, size.y, false, Image.FORMAT_RGB8, emission_bytes)
