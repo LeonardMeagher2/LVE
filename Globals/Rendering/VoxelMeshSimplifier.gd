@@ -622,14 +622,17 @@ static func _position_key(point: Vector3) -> Vector3i:
 
 
 func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, angle_degrees := 5.0, plane_limit := 0.2) -> Array:
+	var weld_started := Time.get_ticks_usec() if profile else 0
 	var welded := _weld_positions(positions, normals, colors, materials, indices)
 	positions = welded[0]
 	normals = welded[1]
 	colors = welded[2]
 	materials = welded[3]
 	indices = welded[4]
+	_profile_add("planar_weld", weld_started)
 	if indices.is_empty():
 		return [positions, normals, colors, indices, materials]
+	var setup_started := Time.get_ticks_usec() if profile else 0
 	var triangle_count := indices.size() / 3
 	var triangle_normals := PackedVector3Array()
 	triangle_normals.resize(triangle_count)
@@ -665,6 +668,8 @@ func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3A
 	for triangle in triangle_count:
 		var triangle_key := _triangle_key(indices[triangle * 3], indices[triangle * 3 + 1], indices[triangle * 3 + 2])
 		live_keys[triangle_key] = live_keys.get(triangle_key, 0) + 1
+	_profile_add("planar_setup", setup_started)
+	var grow_started := Time.get_ticks_usec() if profile else 0
 	for seed in triangle_count:
 		if region_of[seed] >= 0 or triangle_normals[seed].length_squared() <= 0.00000000000001:
 			continue
@@ -724,9 +729,13 @@ func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3A
 			var key := _triangle_key(replacement[triangle * 3], replacement[triangle * 3 + 1], replacement[triangle * 3 + 2])
 			live_keys[key] = live_keys.get(key, 0) + 1
 		triangles.append_array(replacement)
+	_profile_add("planar_grow", grow_started)
 	if not merged:
 		return [positions, normals, colors, indices, materials]
-	return _compact_mesh(positions, normals, colors, materials, triangles, removed)
+	var compact_started := Time.get_ticks_usec() if profile else 0
+	var compacted := _compact_mesh(positions, normals, colors, materials, triangles, removed)
+	_profile_add("planar_compact", compact_started)
+	return compacted
 
 
 func _weld_positions(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
