@@ -171,13 +171,24 @@ func _dilate_mask(mask: PackedByteArray, dimensions: Vector2i, border: int) -> P
 	return dilated
 
 
-func _bitmap_pack(side: int, order: Array, commit: bool) -> Vector2i:
+func _pack_side_task(index: int, context: Dictionary) -> void:
+	var positions := []
+	positions.resize(context["order"].size())
+	var used := _bitmap_pack(context["sides"][index], context["order"], positions)
+	context["lock"].lock()
+	context["results"][index] = used
+	context["position_results"][index] = positions
+	context["lock"].unlock()
+
+
+func _bitmap_pack(side: int, order: Array, positions: Array) -> Vector2i:
 	var occupancy_words := ceili(float(side) / float(WORD_BITS)) + 1
 	var grid := PackedInt64Array()
 	grid.resize(side * occupancy_words)
 	var current_row := 0
 	var used := Vector2i.ZERO
-	for item in order:
+	for item_index in order.size():
+		var item: Dictionary = order[item_index]
 		var width: int = item.width
 		var height: int = item.height
 		var item_words: int = item.words
@@ -213,8 +224,7 @@ func _bitmap_pack(side: int, order: Array, commit: bool) -> Vector2i:
 					if not fits:
 						break
 				if fits:
-					if commit:
-						item.patch.position = Vector2i(x, current_row) + Vector2i.ONE * padding
+					positions[item_index] = Vector2i(x, current_row) + Vector2i.ONE * padding
 					_bitmap_mark(grid, occupancy_words, x, current_row, item)
 					used.x = maxi(used.x, x + width)
 					used.y = maxi(used.y, current_row + height)
@@ -295,41 +305,71 @@ func bake(checkpoint: Callable) -> Error:
 	var best_side := -1
 	var best_used := Vector2i.ZERO
 	var attempts := 0
-	while side <= MAX_SIZE:
-		attempts += 1
-		var candidate := _bitmap_pack(side, order, false)
-		if candidate.x > 0:
-			best_side = side
-			best_used = candidate
-			break
-		side += maxi(4, ceili(float(side) * 0.0625))
+	var sides: Array[int] = []
+	var next_side := side
+	while next_side <= MAX_SIZE:
+		sides.append(next_side)
+		next_side += maxi(4, ceili(float(next_side) * 0.0625))
+	var window := 3
+	var first := 0
+	var best_positions: Array = []
+	while first < sides.size() and best_side < 0:
+		var count := mini(window, sides.size() - first)
+		var results := []
+		results.resize(count)
+		var position_results := []
+		position_results.resize(count)
+		var context := {
+			"sides": sides.slice(first, first + count),
+			"order": order,
+			"results": results,
+			"position_results": position_results,
+			"lock": Mutex.new(),
+		}
+		var group := WorkerThreadPool.add_group_task(_pack_side_task.bind(context), count, -1, true, "atlas pack")
+		WorkerThreadPool.wait_for_group_task_completion(group)
+		attempts += count
+		for offset in count:
+			var used: Vector2i = context["results"][offset]
+			if used.x > 0:
+				best_side = sides[first + offset]
+				best_used = used
+				best_positions = context["position_results"][offset]
+				break
+		first += count
 	if best_side < 0:
 		return ERR_OUT_OF_MEMORY
 	var smaller := maxi(widest, maxi(best_used.x, best_used.y))
 	if smaller < best_side:
-		var candidate := _bitmap_pack(smaller, order, false)
+		var smaller_positions := []
+		smaller_positions.resize(order.size())
+		var candidate := _bitmap_pack(smaller, order, smaller_positions)
 		if candidate.x > 0:
 			best_side = smaller
 			best_used = candidate
+			best_positions = smaller_positions
 	var lower_bound := maxi(widest, ceili(sqrt(float(floor))))
 	var step := maxi(2, best_side / 32)
 	var candidate_side := best_side - step
 	while candidate_side >= lower_bound:
-		var candidate_pack := _bitmap_pack(candidate_side, order, false)
+		var shrink_positions := []
+		shrink_positions.resize(order.size())
+		var candidate_pack := _bitmap_pack(candidate_side, order, shrink_positions)
 		if candidate_pack.x <= 0:
 			break
 		best_side = candidate_side
 		best_used = candidate_pack
+		best_positions = shrink_positions
 		candidate_side -= step
 	var pack_started := Time.get_ticks_usec()
-	var packed := _bitmap_pack(best_side, order, true)
-	if packed.x <= 0:
-		return ERR_OUT_OF_MEMORY
+	for item_index in order.size():
+		var item: Dictionary = order[item_index]
+		item.patch.position = best_positions[item_index]
 	size = Vector2i(best_side, best_side)
 	var pack_us := Time.get_ticks_usec() - pack_started
 	var search_us := pack_started - search_started
 	if profile:
-		print("MEASURE atlas_layout: side=%d used=%s attempts=%d item_ms=%d search_ms=%d pack_ms=%d" % [best_side, packed, attempts, item_us / 1000, search_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_layout: side=%d used=%s attempts=%d item_ms=%d search_ms=%d apply_ms=%d" % [best_side, best_used, attempts, item_us / 1000, search_us / 1000, pack_us / 1000])
 		print("MEASURE atlas_masks: masked=%d mask_fill=%.3f dilate_fill=%.3f profile_fill=%.3f floor_fill=%.3f floor=%d" % [masked_patches, float(mask_texels) / float(maxi(1, masked_area)), float(masked_dilated) / float(maxi(1, masked_area)), float(masked_profile) / float(maxi(1, masked_dilated)), float(floor) / float(maxi(1, padded_area)), floor])
 	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
