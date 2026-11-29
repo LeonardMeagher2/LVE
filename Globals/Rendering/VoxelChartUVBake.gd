@@ -10,6 +10,10 @@ const SAT_EPSILON := 0.000001
 const UV_QUANTUM := 1024.0
 const PROJECT_MIN_DOT := 0.95
 const STABLE_PLANE_DOT := 0.9999
+const REFERENCE_NORMAL_DOT := 0.5
+const REFERENCE_MAX_DISTANCE := 1.0
+const REFERENCE_GUTTER_DEPTH := 0.3
+const REFERENCE_TIE_DISTANCE := 0.01
 
 static var profile := false
 static var verbose := false
@@ -187,159 +191,118 @@ static func _edge_triangles(indices: PackedInt32Array, vertex_ids: PackedInt32Ar
 static func _build_charts(positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, edges: Dictionary, density: float, checkpoint: Callable, stable_triangles := PackedByteArray()) -> Array:
 	var triangle_count := indices.size() / 3
 	var stable_mode := stable_triangles.size() == triangle_count
-	var seeds: Array[int] = []
-	if stable_mode:
-		for triangle in triangle_count:
-			if stable_triangles[triangle] != 0:
-				seeds.append(triangle)
+	var triangle_normals := PackedVector3Array()
+	triangle_normals.resize(triangle_count)
 	for triangle in triangle_count:
-		seeds.append(triangle)
-	var chart_of := PackedInt32Array()
-	chart_of.resize(triangle_count)
-	chart_of.fill(-1)
-	var charts: Array = []
-	for seed in seeds:
-		if not checkpoint.call(seed):
+		triangle_normals[triangle] = _triangle_normal(triangle, positions, indices)
+	var parents: Array[int] = []
+	parents.resize(triangle_count)
+	for triangle in triangle_count:
+		parents[triangle] = triangle
+	for triangle in triangle_count:
+		if triangle % 512 == 0 and not checkpoint.call(triangle):
 			return []
-		if chart_of[seed] >= 0:
-			continue
-		var chart := _new_chart(seed, positions, indices)
-		chart.density = density
-		chart.stable = stable_mode and stable_triangles[seed] != 0
-		chart_of[seed] = charts.size()
-		var queue: Array[int] = [seed]
-		var cursor := 0
-		while cursor < queue.size() and chart.triangles.size() < CHART_TRIANGLE_LIMIT:
-			var current: int = queue[cursor]
-			cursor += 1
-			if current % 512 == 0 and not checkpoint.call(current):
-				return []
-			for corner in 3:
-				var first: int = vertex_ids[indices[current * 3 + corner]]
-				var second: int = vertex_ids[indices[current * 3 + (corner + 1) % 3]]
-				var key := Vector2i(mini(first, second), maxi(first, second))
-				for neighbor: int in edges[key]:
-					if neighbor == current or chart_of[neighbor] >= 0:
-						continue
-					if stable_mode and (stable_triangles[neighbor] != 0) != chart.stable:
-						continue
-					var placed := _try_project(chart, neighbor, positions, indices)
-					if not placed:
-						continue
-					chart_of[neighbor] = charts.size()
-					queue.append(neighbor)
-		charts.append(chart)
+		for corner in 3:
+			var first: int = vertex_ids[indices[triangle * 3 + corner]]
+			var second: int = vertex_ids[indices[triangle * 3 + (corner + 1) % 3]]
+			var key := Vector2i(mini(first, second), maxi(first, second))
+			for neighbor: int in edges[key]:
+				if neighbor <= triangle:
+					continue
+				if stable_mode and (stable_triangles[triangle] != 0) != (stable_triangles[neighbor] != 0):
+					continue
+				if triangle_normals[triangle].dot(triangle_normals[neighbor]) < PROJECT_MIN_DOT:
+					continue
+				if stable_mode and stable_triangles[triangle] != 0 and triangle_normals[triangle].dot(triangle_normals[neighbor]) < STABLE_PLANE_DOT:
+					continue
+				_join_charts(parents, triangle, neighbor)
+	var groups := {}
+	for triangle in triangle_count:
+		var root := _chart_root(parents, triangle)
+		if not groups.has(root):
+			groups[root] = []
+		groups[root].append(triangle)
+	var roots: Array = groups.keys()
+	roots.sort()
+	var charts: Array = []
+	for root in roots:
+		var triangles: Array = groups[root]
+		var start := 0
+		while start < triangles.size():
+			var count := mini(CHART_TRIANGLE_LIMIT, triangles.size() - start)
+			var batch: Array = triangles.slice(start, start + count)
+			var stable: bool = stable_mode and stable_triangles[batch[0]] != 0
+			charts.append(_new_component(batch, positions, indices, density, stable))
+			start += count
 	return charts
 
 
-static func _new_chart(seed: int, positions: PackedVector3Array, indices: PackedInt32Array) -> Dictionary:
-	var first := positions[indices[seed * 3]]
-	var second := positions[indices[seed * 3 + 1]]
-	var third := positions[indices[seed * 3 + 2]]
-	var winding := (second - first).cross(third - first)
-	var normal := -winding.normalized() if winding.length_squared() > AREA_EPSILON else Vector3.UP
-	var points := PackedVector2Array()
-	var tangent := _axis_tangent(normal)
-	var bitangent := normal.cross(tangent)
-	for corner in 3:
-		var point := positions[indices[seed * 3 + corner]] - first
-		points.append(Vector2(point.dot(tangent), point.dot(bitangent)))
-	var chart := {"triangles": [seed], "points": {seed: points}, "grid": {}, "cell": maxf((second - first).length(), 0.5), "origin": first, "axis": normal, "tangent": tangent, "bitangent": bitangent, "stable": false, "min": points[0].min(points[1]).min(points[2]), "max": points[0].max(points[1]).max(points[2])}
-	_add_to_grid(chart, seed, points)
-	return chart
-
-
-static func _axis_tangent(normal: Vector3) -> Vector3:
-	var tangent := Vector3.RIGHT - normal * normal.x
-	if tangent.length_squared() <= AREA_EPSILON:
-		tangent = Vector3.UP - normal * normal.y
-	if tangent.length_squared() <= AREA_EPSILON:
-		tangent = Vector3.FORWARD - normal * normal.z
-	return tangent.normalized()
-
-
-static func _try_project(chart: Dictionary, triangle: int, positions: PackedVector3Array, indices: PackedInt32Array) -> bool:
+static func _triangle_normal(triangle: int, positions: PackedVector3Array, indices: PackedInt32Array) -> Vector3:
 	var first := positions[indices[triangle * 3]]
 	var second := positions[indices[triangle * 3 + 1]]
 	var third := positions[indices[triangle * 3 + 2]]
 	var winding := (second - first).cross(third - first)
-	if winding.length_squared() <= AREA_EPSILON:
-		return false
-	var normal := -winding.normalized()
-	if chart.get("stable", false) and normal.dot(chart.axis) < STABLE_PLANE_DOT:
-		return false
-	if normal.dot(chart.axis) <= PROJECT_MIN_DOT:
-		return false
-	var origin: Vector3 = chart.origin
-	var tangent: Vector3 = chart.tangent
-	var bitangent: Vector3 = chart.bitangent
-	var points := PackedVector2Array()
-	for point: Vector3 in [first, second, third]:
-		var offset := point - origin
-		points.append(Vector2(offset.dot(tangent), offset.dot(bitangent)))
-	if _overlaps(chart, triangle, points):
-		return false
-	var minimum: Vector2 = chart.min.min(points[0]).min(points[1]).min(points[2])
-	var maximum: Vector2 = chart.max.max(points[0]).max(points[1]).max(points[2])
-	if maxf(maximum.x - minimum.x, maximum.y - minimum.y) > MAX_PATCH_SIZE / maxf(chart.density, 1.0):
-		return false
-	chart.min = minimum
-	chart.max = maximum
-	chart.triangles.append(triangle)
-	chart.points[triangle] = points
-	_add_to_grid(chart, triangle, points)
-	return true
+	return -winding.normalized() if winding.length_squared() > AREA_EPSILON else Vector3.UP
 
 
-static func _add_to_grid(chart: Dictionary, triangle: int, points: PackedVector2Array) -> void:
-	var cell_size: float = chart.cell
-	var low := Vector2i(floori(minf(points[0].x, minf(points[1].x, points[2].x)) / cell_size), floori(minf(points[0].y, minf(points[1].y, points[2].y)) / cell_size))
-	var high := Vector2i(floori(maxf(points[0].x, maxf(points[1].x, points[2].x)) / cell_size), floori(maxf(points[0].y, maxf(points[1].y, points[2].y)) / cell_size))
-	for y in range(low.y, high.y + 1):
-		for x in range(low.x, high.x + 1):
-			var key := Vector2i(x, y)
-			var bucket: Array = chart.grid.get(key, [])
-			if bucket.is_empty():
-				chart.grid[key] = bucket
-			bucket.append(triangle)
+static func _chart_root(parents: Array[int], index: int) -> int:
+	while parents[index] != index:
+		parents[index] = parents[parents[index]]
+		index = parents[index]
+	return index
 
 
-static func _overlaps(chart: Dictionary, triangle: int, points: PackedVector2Array) -> bool:
-	var cell_size: float = chart.cell
-	var low := Vector2i(floori(minf(points[0].x, minf(points[1].x, points[2].x)) / cell_size), floori(minf(points[0].y, minf(points[1].y, points[2].y)) / cell_size))
-	var high := Vector2i(floori(maxf(points[0].x, maxf(points[1].x, points[2].x)) / cell_size), floori(maxf(points[0].y, maxf(points[1].y, points[2].y)) / cell_size))
-	var tested := {}
-	for y in range(low.y, high.y + 1):
-		for x in range(low.x, high.x + 1):
-			for other: int in chart.grid.get(Vector2i(x, y), []):
-				if other == triangle or tested.has(other):
-					continue
-				tested[other] = true
-				if _triangles_overlap(points, chart.points[other]):
-					return true
-	return false
+static func _join_charts(parents: Array[int], first: int, second: int) -> void:
+	var first_root := _chart_root(parents, first)
+	var second_root := _chart_root(parents, second)
+	if first_root != second_root:
+		parents[second_root] = first_root
 
 
-static func _triangles_overlap(first: PackedVector2Array, second: PackedVector2Array) -> bool:
-	for polygon: PackedVector2Array in [first, second]:
+static func _new_component(triangles: Array, positions: PackedVector3Array, indices: PackedInt32Array, density: float, stable: bool) -> Dictionary:
+	var axis := Vector3.ZERO
+	for triangle: int in triangles:
+		var first := positions[indices[triangle * 3]]
+		var second := positions[indices[triangle * 3 + 1]]
+		var third := positions[indices[triangle * 3 + 2]]
+		axis += -(second - first).cross(third - first)
+	axis = axis.normalized() if axis.length_squared() > AREA_EPSILON else Vector3.UP
+	var origin := positions[indices[triangles[0] * 3]]
+	var tangent := _axis_tangent(axis)
+	var bitangent := axis.cross(tangent)
+	var points := {}
+	var minimum := Vector2(INF, INF)
+	var maximum := Vector2(-INF, -INF)
+	for triangle: int in triangles:
+		var projected := PackedVector2Array()
 		for corner in 3:
-			var edge := polygon[(corner + 1) % 3] - polygon[corner]
-			var axis := Vector2(-edge.y, edge.x)
-			var first_min := INF
-			var first_max := -INF
-			for point: Vector2 in first:
-				var value := point.dot(axis)
-				first_min = minf(first_min, value)
-				first_max = maxf(first_max, value)
-			var second_min := INF
-			var second_max := -INF
-			for point: Vector2 in second:
-				var value := point.dot(axis)
-				second_min = minf(second_min, value)
-				second_max = maxf(second_max, value)
-			if first_max < second_min + SAT_EPSILON or second_max < first_min + SAT_EPSILON:
-				return false
-	return true
+			var offset := positions[indices[triangle * 3 + corner]] - origin
+			projected.append(Vector2(offset.dot(tangent), offset.dot(bitangent)))
+		points[triangle] = projected
+		minimum = minimum.min(projected[0]).min(projected[1]).min(projected[2])
+		maximum = maximum.max(projected[0]).max(projected[1]).max(projected[2])
+	return {"triangles": triangles, "points": points, "origin": origin, "axis": axis, "tangent": tangent, "bitangent": bitangent, "stable": stable, "min": minimum, "max": maximum, "density": density}
+
+
+static func _axis_tangent(normal: Vector3) -> Vector3:
+	var dominant := 0
+	if absf(normal.y) > absf(normal[dominant]):
+		dominant = 1
+	if absf(normal.z) > absf(normal[dominant]):
+		dominant = 2
+	var axis := Vector3.RIGHT
+	if dominant == 0:
+		axis = Vector3.UP * _axis_sign(normal.x)
+	elif dominant == 1:
+		axis = Vector3.FORWARD * _axis_sign(normal.y)
+	else:
+		axis = Vector3.RIGHT * _axis_sign(normal.z)
+	var tangent := axis - normal * normal.dot(axis)
+	return tangent.normalized()
+
+
+static func _axis_sign(value: float) -> float:
+	return -1.0 if value < 0.0 else 1.0
 
 
 static func _cover_triangles(chart: Dictionary, filled: PackedByteArray, size: Vector2i, minimum: Vector2, density: float, triangle_filled: PackedByteArray) -> Array:
@@ -395,6 +358,17 @@ static func _closest_triangle_point(point: Vector2, points: PackedVector2Array) 
 	return closest
 
 
+static func _texel_touches(point0: Vector2, point1: Vector2, point2: Vector2, centre: Vector2, edge1: Vector2, edge2: Vector2, determinant: float) -> bool:
+	for offset in [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(-0.5, 0.5), Vector2(0.5, 0.5)]:
+		var corner: Vector2 = centre + offset
+		var delta := corner - point0
+		var second := delta.cross(edge2) / determinant
+		var third := edge1.cross(delta) / determinant
+		if second >= -BARY_EPSILON and third >= -BARY_EPSILON and 1.0 - second - third >= -BARY_EPSILON:
+			return true
+	return false
+
+
 static func _triangle_weights(points: PackedVector2Array, point: Vector2) -> Vector3:
 	var edge_first := points[1] - points[0]
 	var edge_second := points[2] - points[0]
@@ -405,6 +379,48 @@ static func _triangle_weights(points: PackedVector2Array, point: Vector2) -> Vec
 	var second_weight := offset.cross(edge_second) / determinant
 	var third_weight := edge_first.cross(offset) / determinant
 	return Vector3(1.0 - second_weight - third_weight, second_weight, third_weight)
+
+
+static func _closest_triangle_3d(point: Vector3, first: Vector3, second: Vector3, third: Vector3) -> Vector4:
+	var edge_first := second - first
+	var edge_second := third - first
+	var offset := point - first
+	var dot_first := edge_first.dot(offset)
+	var dot_second := edge_second.dot(offset)
+	if dot_first <= 0.0 and dot_second <= 0.0:
+		return Vector4(1.0, 0.0, 0.0, point.distance_squared_to(first))
+	var second_offset := point - second
+	var dot_third := edge_first.dot(second_offset)
+	var dot_fourth := edge_second.dot(second_offset)
+	if dot_third >= 0.0 and dot_fourth <= dot_third:
+		return Vector4(0.0, 1.0, 0.0, point.distance_squared_to(second))
+	var third_edge := dot_first * dot_fourth - dot_third * dot_second
+	if third_edge <= 0.0 and dot_first >= 0.0 and dot_third <= 0.0:
+		var weight := dot_first / (dot_first - dot_third)
+		var closest := first + edge_first * weight
+		return Vector4(1.0 - weight, weight, 0.0, point.distance_squared_to(closest))
+	var third_offset := point - third
+	var dot_fifth := edge_first.dot(third_offset)
+	var dot_sixth := edge_second.dot(third_offset)
+	if dot_sixth >= 0.0 and dot_fifth <= dot_sixth:
+		return Vector4(0.0, 0.0, 1.0, point.distance_squared_to(third))
+	var second_edge := dot_fifth * dot_second - dot_first * dot_sixth
+	if second_edge <= 0.0 and dot_second >= 0.0 and dot_sixth <= 0.0:
+		var weight := dot_second / (dot_second - dot_sixth)
+		var closest := first + edge_second * weight
+		return Vector4(1.0 - weight, 0.0, weight, point.distance_squared_to(closest))
+	var first_edge := dot_third * dot_sixth - dot_fifth * dot_fourth
+	if first_edge <= 0.0 and dot_fourth - dot_third >= 0.0 and dot_fifth - dot_sixth >= 0.0:
+		var weight := (dot_fourth - dot_third) / ((dot_fourth - dot_third) + (dot_fifth - dot_sixth))
+		var closest := second + (third - second) * weight
+		return Vector4(0.0, 1.0 - weight, weight, point.distance_squared_to(closest))
+	var denominator := first_edge + second_edge + third_edge
+	if absf(denominator) <= AREA_EPSILON:
+		return Vector4(1.0, 0.0, 0.0, point.distance_squared_to(first))
+	var second_weight := second_edge / denominator
+	var third_weight := third_edge / denominator
+	var closest := first + edge_first * second_weight + edge_second * third_weight
+	return Vector4(1.0 - second_weight - third_weight, second_weight, third_weight, point.distance_squared_to(closest))
 
 
 static func _corner_key(vertex_id: int, point: Vector2) -> Vector3i:
@@ -452,10 +468,12 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, indice
 static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, checkpoint: Callable, density: float) -> Dictionary:
 	var init_started := Time.get_ticks_usec()
 	chart.density = density
-	var minimum: Vector2 = chart.min
-	var maximum: Vector2 = chart.max
-	var extent := maximum - minimum
-	var size := Vector2i(maxi(roundi(extent.x * density) + 1, 1), maxi(roundi(extent.y * density) + 1, 1))
+	var lattice_phase := 0.5 if int(density) % 2 == 0 else 0.0
+	var projected_origin := Vector2(chart.origin.dot(chart.tangent), chart.origin.dot(chart.bitangent))
+	var first_texel := Vector2i(floori((projected_origin.x + chart.min.x) * density - lattice_phase + 0.5), floori((projected_origin.y + chart.min.y) * density - lattice_phase + 0.5))
+	var patch_start := (Vector2(first_texel) + Vector2(lattice_phase, lattice_phase) - Vector2(0.5, 0.5)) / density
+	var size := Vector2i(maxi(ceili((projected_origin.x + chart.max.x) * density - first_texel.x - lattice_phase + 0.5) + 1, 1), maxi(ceili((projected_origin.y + chart.max.y) * density - first_texel.y - lattice_phase + 0.5) + 1, 1))
+	var minimum := patch_start - projected_origin
 	if size.x > MAX_PATCH_SIZE or size.y > MAX_PATCH_SIZE:
 		return {}
 	if profile and verbose:
@@ -469,13 +487,10 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 	var triangle_filled := PackedByteArray()
 	triangle_filled.resize(chart.triangles.size())
 	var use_reference_raster: bool = material_reference != null
-	var shape_depth := PackedFloat32Array()
 	var shape_points := PackedVector3Array()
 	var shape_triangles := PackedInt32Array()
 	var material_written := PackedByteArray()
 	if use_reference_raster:
-		shape_depth.resize(size.x * size.y)
-		shape_depth.fill(INF)
 		shape_points.resize(size.x * size.y)
 		shape_triangles.resize(size.x * size.y)
 		material_written.resize(size.x * size.y)
@@ -494,10 +509,10 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 		var determinant := edge1.cross(edge2)
 		if absf(determinant) <= AREA_EPSILON:
 			continue
-		var low_x := maxi(0, floori(minf(minf(point0.x, point1.x), point2.x)))
-		var high_x := mini(size.x - 1, ceili(maxf(maxf(point0.x, point1.x), point2.x)))
-		var low_y := maxi(0, floori(minf(minf(point0.y, point1.y), point2.y)))
-		var high_y := mini(size.y - 1, ceili(maxf(maxf(point0.y, point1.y), point2.y)))
+		var low_x := maxi(0, floori(minf(minf(point0.x, point1.x), point2.x)) - (1 if use_reference_raster else 0))
+		var high_x := mini(size.x - 1, ceili(maxf(maxf(point0.x, point1.x), point2.x)) + (1 if use_reference_raster else 0))
+		var low_y := maxi(0, floori(minf(minf(point0.y, point1.y), point2.y)) - (1 if use_reference_raster else 0))
+		var high_y := mini(size.y - 1, ceili(maxf(maxf(point0.y, point1.y), point2.y)) + (1 if use_reference_raster else 0))
 		var first := indices[triangle * 3]
 		var second := indices[triangle * 3 + 1]
 		var third := indices[triangle * 3 + 2]
@@ -516,14 +531,14 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 				var third_weight := edge1.cross(offset) / determinant
 				var first_weight := 1.0 - second_weight - third_weight
 				if first_weight < -BARY_EPSILON or second_weight < -BARY_EPSILON or third_weight < -BARY_EPSILON:
-					continue
+					if not use_reference_raster or not _texel_touches(point0, point1, point2, Vector2(x + 0.5, y + 0.5), edge1, edge2, determinant):
+						continue
 				var texel := y * size.x + x
 				var base := texel * STRIDE
 				var point := positions[first] * first_weight + positions[second] * second_weight + positions[third] * third_weight
 				if use_reference_raster:
 					shape_points[texel] = point
 					shape_triangles[texel] = triangle
-					shape_depth[texel] = (point - chart.origin).dot(chart.axis)
 				elif frame == null and material_reference == null:
 					for component in STRIDE:
 						image[base + component] = material_table[material0 + component] * first_weight + material_table[material1 + component] * second_weight + material_table[material2 + component] * third_weight
@@ -548,7 +563,6 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 		if use_reference_raster:
 			shape_points[texel] = point
 			shape_triangles[texel] = triangle
-			shape_depth[texel] = (point - chart.origin).dot(chart.axis)
 		elif frame == null and material_reference == null:
 			var corner0 := corner_materials[triangle * 3] * STRIDE
 			var corner1 := corner_materials[triangle * 3 + 1] * STRIDE
@@ -563,11 +577,11 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 				image[base + component] = material[component]
 		filled[texel] = 1
 	_profile_add("patch_raster", raster_started)
+	var mask := filled.duplicate()
 	var reference_started := Time.get_ticks_usec()
 	if use_reference_raster:
-		_rasterize_reference(chart, material_reference, positions, indices, triangle_normals, frame, density, minimum, size, filled, shape_depth, shape_points, shape_triangles, image, material_written, cell_materials, uniform_cells)
+		_rasterize_reference(chart, material_reference, positions, indices, triangle_normals, frame, density, minimum, size, filled, shape_points, shape_triangles, image, material_written, cell_materials, uniform_cells)
 	_profile_add("patch_reference", reference_started)
-	var mask := filled.duplicate()
 	var dilate_started := Time.get_ticks_usec()
 	var queue: Array[int] = []
 	for texel in filled.size():
@@ -661,99 +675,43 @@ static func _bake_chart_task(index: int, context: Dictionary) -> void:
 	context["lock"].unlock()
 
 
-static func _rasterize_reference(chart: Dictionary, reference, positions: PackedVector3Array, indices: PackedInt32Array, triangle_normals: PackedVector3Array, frame: VoxelFrame, density: float, minimum: Vector2, size: Vector2i, filled: PackedByteArray, shape_depth: PackedFloat32Array, shape_points: PackedVector3Array, shape_triangles: PackedInt32Array, image: PackedFloat32Array, material_written: PackedByteArray, cell_materials: Dictionary, uniform_cells: Dictionary) -> void:
-	var tangent: Vector3 = chart.tangent
-	var bitangent: Vector3 = chart.bitangent
-	var origin: Vector3 = chart.origin
-	var depth_min := INF
-	var depth_max := -INF
-	var world_minimum := Vector3(INF, INF, INF)
-	var world_maximum := Vector3(-INF, -INF, -INF)
-	for triangle: int in chart.triangles:
-		for corner in 3:
-			var point := positions[indices[triangle * 3 + corner]]
-			var depth := (point - origin).dot(chart.axis)
-			depth_min = minf(depth_min, depth)
-			depth_max = maxf(depth_max, depth)
-			world_minimum = world_minimum.min(point)
-			world_maximum = world_maximum.max(point)
-	depth_min -= 1.0
-	depth_max += 1.0
-	var found := {}
+static func _rasterize_reference(chart: Dictionary, reference, positions: PackedVector3Array, indices: PackedInt32Array, triangle_normals: PackedVector3Array, frame: VoxelFrame, density: float, minimum: Vector2, size: Vector2i, filled: PackedByteArray, shape_points: PackedVector3Array, shape_triangles: PackedInt32Array, image: PackedFloat32Array, material_written: PackedByteArray, cell_materials: Dictionary, uniform_cells: Dictionary) -> void:
 	var collect_started := Time.get_ticks_usec()
-	for query_axis in 3:
-		var query_column := (query_axis + 1) % 3
-		var query_row := (query_axis + 2) % 3
-		var query_bounds := Rect2(Vector2(world_minimum[query_column], world_minimum[query_row]), Vector2(world_maximum[query_column] - world_minimum[query_column], world_maximum[query_row] - world_minimum[query_row])).grow(1.0)
-		var query_depth_min := world_minimum[query_axis] - 1.0
-		var query_depth_max := world_maximum[query_axis] + 1.0
-		for query_sign in [-1, 1]:
-			reference.collect_triangles_on_plane(Vector2i(query_axis, query_sign), query_bounds, query_depth_min, query_depth_max, found)
+	var bounds := _chart_reference_bounds(chart, positions, indices)
+	var candidates := _collect_reference_candidates(reference, bounds)
 	_profile_add("reference_collect", collect_started)
-	var candidates: Array = found.keys()
+	var best_distance := PackedFloat32Array()
+	best_distance.resize(size.x * size.y)
+	best_distance.fill(INF)
+	var inside := filled.duplicate()
+	var best_frame := PackedByteArray()
+	best_frame.resize(size.x * size.y)
+	var context := {
+		"reference": reference,
+		"frame": frame,
+		"cell_materials": cell_materials,
+		"triangle_normals": triangle_normals,
+		"axis": chart.axis,
+		"tangent": chart.tangent,
+		"bitangent": chart.bitangent,
+		"origin": chart.origin,
+		"depth_min": bounds["depth_min"],
+		"depth_max": bounds["depth_max"],
+		"density": density,
+		"minimum": minimum,
+		"size": size,
+		"filled": filled,
+		"inside": inside,
+		"shape_points": shape_points,
+		"shape_triangles": shape_triangles,
+		"image": image,
+		"material_written": material_written,
+		"best_distance": best_distance,
+		"best_frame": best_frame,
+	}
 	var raster_started := Time.get_ticks_usec()
-	var best_error := PackedFloat32Array()
-	best_error.resize(size.x * size.y)
-	best_error.fill(INF)
-	var reference_indices: PackedInt32Array = reference.indices
-	var reference_positions: PackedVector3Array = reference.positions
-	var reference_values: PackedFloat32Array = reference.values
 	for triangle: int in candidates:
-		var first_index := reference_indices[triangle * 3]
-		var second_index := reference_indices[triangle * 3 + 1]
-		var third_index := reference_indices[triangle * 3 + 2]
-		var first := reference_positions[first_index]
-		var second := reference_positions[second_index]
-		var third := reference_positions[third_index]
-		var first_depth := (first - origin).dot(chart.axis)
-		var second_depth := (second - origin).dot(chart.axis)
-		var third_depth := (third - origin).dot(chart.axis)
-		if maxf(first_depth, maxf(second_depth, third_depth)) < depth_min or minf(first_depth, minf(second_depth, third_depth)) > depth_max:
-			continue
-		var first_uv := Vector2((first - origin).dot(tangent), (first - origin).dot(bitangent))
-		var second_uv := Vector2((second - origin).dot(tangent), (second - origin).dot(bitangent))
-		var third_uv := Vector2((third - origin).dot(tangent), (third - origin).dot(bitangent))
-		var point0 := (first_uv - minimum) * density
-		var point1 := (second_uv - minimum) * density
-		var point2 := (third_uv - minimum) * density
-		var edge1 := point1 - point0
-		var edge2 := point2 - point0
-		var determinant := edge1.cross(edge2)
-		if absf(determinant) <= AREA_EPSILON:
-			continue
-		var low_x := maxi(0, floori(minf(minf(point0.x, point1.x), point2.x)))
-		var high_x := mini(size.x - 1, ceili(maxf(maxf(point0.x, point1.x), point2.x)))
-		var low_y := maxi(0, floori(minf(minf(point0.y, point1.y), point2.y)))
-		var high_y := mini(size.y - 1, ceili(maxf(maxf(point0.y, point1.y), point2.y)))
-		var first_base := first_index * STRIDE
-		var second_base := second_index * STRIDE
-		var third_base := third_index * STRIDE
-		for y in range(low_y, high_y + 1):
-			for x in range(low_x, high_x + 1):
-				var texel := y * size.x + x
-				if filled[texel] == 0:
-					continue
-				var offset := Vector2(x + 0.5, y + 0.5) - point0
-				var second_weight := offset.cross(edge2) / determinant
-				var third_weight := edge1.cross(offset) / determinant
-				var first_weight := 1.0 - second_weight - third_weight
-				if first_weight < -BARY_EPSILON or second_weight < -BARY_EPSILON or third_weight < -BARY_EPSILON:
-					continue
-				var reference_depth := first_depth * first_weight + second_depth * second_weight + third_depth * third_weight
-				var error := absf(reference_depth - shape_depth[texel])
-				if error >= best_error[texel]:
-					continue
-				best_error[texel] = error
-				material_written[texel] = 1
-				var base := texel * STRIDE
-				for component in STRIDE:
-					var first_value := reference_values[first_base + component]
-					var second_value := reference_values[second_base + component]
-					var third_value := reference_values[third_base + component]
-					if first_value == second_value and first_value == third_value:
-						image[base + component] = first_value
-					else:
-						image[base + component] = first_value * first_weight + second_value * second_weight + third_value * third_weight
+		_rasterize_reference_triangle(triangle, context)
 	_profile_add("reference_candidates", raster_started)
 	var fallback_started := Time.get_ticks_usec()
 	for texel in size.x * size.y:
@@ -768,6 +726,200 @@ static func _rasterize_reference(chart: Dictionary, reference, positions: Packed
 		for component in STRIDE:
 			image[base + component] = material[component]
 	_profile_add("reference_fallback", fallback_started)
+
+
+static func _chart_reference_bounds(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array) -> Dictionary:
+	var origin: Vector3 = chart.origin
+	var axis: Vector3 = chart.axis
+	var depth_min := INF
+	var depth_max := -INF
+	var world_minimum := Vector3(INF, INF, INF)
+	var world_maximum := Vector3(-INF, -INF, -INF)
+	for triangle: int in chart.triangles:
+		for corner in 3:
+			var point := positions[indices[triangle * 3 + corner]]
+			var depth := (point - origin).dot(axis)
+			depth_min = minf(depth_min, depth)
+			depth_max = maxf(depth_max, depth)
+			world_minimum = world_minimum.min(point)
+			world_maximum = world_maximum.max(point)
+	return {
+		"depth_min": depth_min - 1.0,
+		"depth_max": depth_max + 1.0,
+		"minimum": world_minimum - Vector3.ONE,
+		"maximum": world_maximum + Vector3.ONE,
+	}
+
+
+static func _collect_reference_candidates(reference, bounds: Dictionary) -> Array:
+	var world_minimum: Vector3 = bounds["minimum"]
+	var world_maximum: Vector3 = bounds["maximum"]
+	var found := {}
+	for query_axis in 3:
+		var query_column := (query_axis + 1) % 3
+		var query_row := (query_axis + 2) % 3
+		var query_bounds := Rect2(Vector2(world_minimum[query_column], world_minimum[query_row]), Vector2(world_maximum[query_column] - world_minimum[query_column], world_maximum[query_row] - world_minimum[query_row]))
+		var query_depth_min := world_minimum[query_axis]
+		var query_depth_max := world_maximum[query_axis]
+		for query_sign in [-1, 1]:
+			reference.collect_triangles_on_plane(Vector2i(query_axis, query_sign), query_bounds, query_depth_min, query_depth_max, found)
+	return found.keys()
+
+
+static func _rasterize_reference_triangle(triangle: int, context: Dictionary) -> void:
+	var reference = context["reference"]
+	var first_index: int = reference.indices[triangle * 3]
+	var second_index: int = reference.indices[triangle * 3 + 1]
+	var third_index: int = reference.indices[triangle * 3 + 2]
+	var first: Vector3 = reference.positions[first_index]
+	var second: Vector3 = reference.positions[second_index]
+	var third: Vector3 = reference.positions[third_index]
+	var normal := (second - first).cross(third - first)
+	if normal.length_squared() <= AREA_EPSILON:
+		return
+	var surface := {
+		"first": first,
+		"second": second,
+		"third": third,
+		"normal": -normal.normalized(),
+		"first_base": first_index * STRIDE,
+		"second_base": second_index * STRIDE,
+		"third_base": third_index * STRIDE,
+	}
+	if not _reference_triangle_reaches(context, surface):
+		return
+	var rectangle := _reference_triangle_rectangle(context, surface)
+	var stride: int = context["size"].x
+	for y in range(rectangle.position.y, rectangle.end.y):
+		for x in range(rectangle.position.x, rectangle.end.x):
+			_write_reference_texel(y * stride + x, surface, context)
+
+
+static func _reference_triangle_reaches(context: Dictionary, surface: Dictionary) -> bool:
+	var origin: Vector3 = context["origin"]
+	var axis: Vector3 = context["axis"]
+	var first: Vector3 = surface["first"]
+	var second: Vector3 = surface["second"]
+	var third: Vector3 = surface["third"]
+	var first_depth := (first - origin).dot(axis)
+	var second_depth := (second - origin).dot(axis)
+	var third_depth := (third - origin).dot(axis)
+	if maxf(first_depth, maxf(second_depth, third_depth)) < context["depth_min"]:
+		return false
+	return minf(first_depth, minf(second_depth, third_depth)) <= context["depth_max"]
+
+
+static func _reference_triangle_rectangle(context: Dictionary, surface: Dictionary) -> Rect2i:
+	var origin: Vector3 = context["origin"]
+	var tangent: Vector3 = context["tangent"]
+	var bitangent: Vector3 = context["bitangent"]
+	var density: float = context["density"]
+	var minimum: Vector2 = context["minimum"]
+	var size: Vector2i = context["size"]
+	var first_uv := Vector2((surface["first"] - origin).dot(tangent), (surface["first"] - origin).dot(bitangent))
+	var second_uv := Vector2((surface["second"] - origin).dot(tangent), (surface["second"] - origin).dot(bitangent))
+	var third_uv := Vector2((surface["third"] - origin).dot(tangent), (surface["third"] - origin).dot(bitangent))
+	var point0 := (first_uv - minimum) * density
+	var point1 := (second_uv - minimum) * density
+	var point2 := (third_uv - minimum) * density
+	if absf((point1 - point0).cross(point2 - point0)) <= AREA_EPSILON:
+		return Rect2i()
+	var margin := ceili(REFERENCE_MAX_DISTANCE * density)
+	var low := Vector2i(
+		maxi(0, floori(minf(minf(point0.x, point1.x), point2.x)) - margin),
+		maxi(0, floori(minf(minf(point0.y, point1.y), point2.y)) - margin)
+	)
+	var high := Vector2i(
+		mini(size.x - 1, ceili(maxf(maxf(point0.x, point1.x), point2.x)) + margin),
+		mini(size.y - 1, ceili(maxf(maxf(point0.y, point1.y), point2.y)) + margin)
+	)
+	if high.x < low.x or high.y < low.y:
+		return Rect2i()
+	return Rect2i(low, high - low + Vector2i.ONE)
+
+
+static func _write_reference_texel(texel: int, surface: Dictionary, context: Dictionary) -> void:
+	var size: Vector2i = context["size"]
+	var inside: bool = context["inside"][texel] != 0
+	var point := _texel_chart_point(texel % size.x, texel / size.x, context)
+	if inside:
+		point = context["shape_points"][texel]
+	var shape_normal: Vector3 = context["axis"]
+	if inside:
+		shape_normal = context["triangle_normals"][context["shape_triangles"][texel]]
+	if shape_normal.dot(surface["normal"]) < REFERENCE_NORMAL_DOT:
+		return
+	var sample := _closest_triangle_3d(point, surface["first"], surface["second"], surface["third"])
+	if sample.w > REFERENCE_MAX_DISTANCE * REFERENCE_MAX_DISTANCE:
+		return
+	var best_distance: float = context["best_distance"][texel]
+	if sample.w > best_distance + REFERENCE_TIE_DISTANCE:
+		return
+	var frame_matches := _reference_matches_frame(surface, point, texel, context)
+	if sample.w > best_distance - REFERENCE_TIE_DISTANCE:
+		if not frame_matches or context["best_frame"][texel] != 0:
+			return
+	var closest: Vector3 = surface["first"] * sample.x + surface["second"] * sample.y + surface["third"] * sample.z
+	if not inside:
+		var origin: Vector3 = context["origin"]
+		var axis: Vector3 = context["axis"]
+		if absf((closest - origin).dot(axis)) > REFERENCE_GUTTER_DEPTH:
+			return
+	context["best_distance"][texel] = sample.w
+	context["best_frame"][texel] = 1 if frame_matches else 0
+	context["material_written"][texel] = 1
+	context["filled"][texel] = 1
+	_write_reference_material(texel, Vector3(sample.x, sample.y, sample.z), surface, context)
+
+
+static func _reference_matches_frame(surface: Dictionary, point: Vector3, texel: int, context: Dictionary) -> bool:
+	var frame: VoxelFrame = context["frame"]
+	if frame == null:
+		return false
+	var values: PackedFloat32Array = context["reference"].values
+	var first_base: int = surface["first_base"]
+	var second_base: int = surface["second_base"]
+	var third_base: int = surface["third_base"]
+	for component in STRIDE:
+		if values[first_base + component] != values[second_base + component] or values[first_base + component] != values[third_base + component]:
+			return false
+	var inside: bool = context["inside"][texel] != 0
+	var normal: Vector3 = context["axis"]
+	if inside:
+		normal = context["triangle_normals"][context["shape_triangles"][texel]]
+	var cell := Vector3i((point - normal * 0.5).round())
+	var material := _frame_material(frame, point, normal, cell, context["cell_materials"])
+	for component in STRIDE:
+		if absf(values[first_base + component] - material[component]) > 0.0001:
+			return false
+	return true
+
+
+static func _texel_chart_point(x: int, y: int, context: Dictionary) -> Vector3:
+	var origin: Vector3 = context["origin"]
+	var tangent: Vector3 = context["tangent"]
+	var bitangent: Vector3 = context["bitangent"]
+	var minimum: Vector2 = context["minimum"]
+	var density: float = context["density"]
+	var offset := minimum + Vector2(x + 0.5, y + 0.5) / density
+	return origin + tangent * offset.x + bitangent * offset.y
+
+
+static func _write_reference_material(texel: int, weights: Vector3, surface: Dictionary, context: Dictionary) -> void:
+	var values: PackedFloat32Array = context["reference"].values
+	var image: PackedFloat32Array = context["image"]
+	var base := texel * STRIDE
+	var first_base: int = surface["first_base"]
+	var second_base: int = surface["second_base"]
+	var third_base: int = surface["third_base"]
+	for component in STRIDE:
+		var first_value := values[first_base + component]
+		var second_value := values[second_base + component]
+		var third_value := values[third_base + component]
+		if first_value == second_value and first_value == third_value:
+			image[base + component] = first_value
+		else:
+			image[base + component] = first_value * weights.x + second_value * weights.y + third_value * weights.z
 
 
 static func _texel_material(frame: VoxelFrame, material_reference, point: Vector3, face_normal: Vector3, cell: Vector3i, cache: Dictionary, uniform_cache: Dictionary) -> PackedFloat32Array:

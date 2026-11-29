@@ -27,6 +27,7 @@ func _ready() -> void:
 	test("the chart projection preserves texel density and face orientation", _texel_density, "texel_density")
 	test("a thin triangle bleeds its own material into the atlas margin", _triangle_bleed, "triangle_bleed")
 	test("a chart edge keeps its own material in the gutter", _cover_edge_material, "cover_edge_material")
+	test("mirrored charts keep mirrored texels", _mirror_charts, "mirror_charts")
 	test("the atlas pads every patch for interpolation", _atlas_padding, "atlas_padding")
 	test("masked atlas patches nest inside each other's empty corners", _atlas_mask_packing, "atlas_mask_packing")
 
@@ -475,6 +476,43 @@ func _cover_edge_material() -> void:
 			var texel := Vector2i(uv * Vector2(atlas.size))
 			var colour: Color = atlas.albedo.get_pixelv(texel)
 			expect(_near_color(colour, Color.RED, 0.02), "the edge texel keeps the red cell material")
+	)
+
+
+func _mirror_charts() -> void:
+	var mirror_frame := VoxelFrame.new()
+	for y in 2:
+		for x in range(-2, 2):
+			mirror_frame.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED if x == 0 else Color.BLUE))
+	var positions := PackedVector3Array([
+		Vector3(0.1, 0.0, 0.5), Vector3(0.1, 1.0, 0.5), Vector3(1.5, 0.0, 0.5),
+		Vector3(1.5, 0.0, 0.5), Vector3(0.1, 1.0, 0.5), Vector3(1.5, 1.0, 0.5),
+		Vector3(-0.1, 0.0, 0.5), Vector3(-1.5, 0.0, 0.5), Vector3(-0.1, 1.0, 0.5),
+		Vector3(-1.5, 0.0, 0.5), Vector3(-1.5, 1.0, 0.5), Vector3(-0.1, 1.0, 0.5),
+	])
+	var normals := PackedVector3Array()
+	for index in positions.size():
+		normals.append(Vector3.BACK)
+	var indices := PackedInt32Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+	var atlas := ATLAS.new()
+	var arrays := CHART.build(positions, normals, indices, PackedInt32Array(), PackedFloat32Array(), mirror_frame, atlas, func(_progress): return true, 4.0, false)
+	step("Given two mirrored charts over a material boundary", func():
+		expect(not arrays.is_empty(), "both mirrored charts build")
+		expect(atlas.bake(func(_progress): return true) == OK, "the mirrored atlas bakes")
+		expect(SURFACE.finish_shared_uvs(arrays, atlas, func(_progress): return true), "the mirrored UVs finish")
+	)
+	step("Then both charts sample the same material at mirrored points", func():
+		var positive_uv: Variant = MESH_SAMPLES.uv_at(arrays, Vector3(0.525, 0.5, 0.5), Vector3.BACK)
+		var negative_uv: Variant = MESH_SAMPLES.uv_at(arrays, Vector3(-0.525, 0.5, 0.5), Vector3.BACK)
+		expect(positive_uv != null and negative_uv != null, "both mirrored points sample their charts")
+		if positive_uv != null and negative_uv != null:
+			var positive_texel := Vector2i((positive_uv as Vector2) * Vector2(atlas.size))
+			var negative_texel := Vector2i((negative_uv as Vector2) * Vector2(atlas.size))
+			var positive_colour: Color = atlas.albedo.get_pixelv(positive_texel)
+			var negative_colour: Color = atlas.albedo.get_pixelv(negative_texel)
+			print("MEASURE mirror_charts: atlas=%s positive=%s/%s negative=%s/%s" % [atlas.size, positive_texel, positive_colour, negative_texel, negative_colour])
+			expect(_near_color(positive_colour, Color.BLUE, 0.02), "the positive chart keeps the far cell material")
+			expect(_near_color(negative_colour, Color.BLUE, 0.02), "the negative chart keeps the far cell material")
 	)
 
 
