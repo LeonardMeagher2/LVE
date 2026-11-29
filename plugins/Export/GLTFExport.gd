@@ -128,8 +128,14 @@ class ExportJob extends VoxelFrame.EditJob:
 				if error != OK:
 					return
 			_simplify_pending_frames(pending)
-			for prepared: Dictionary in pending:
-				var bounds := _finish_marching_frame(prepared)
+			for payload: Dictionary in pending:
+				_merge_marching_frame(payload)
+				_prepare_chart_frame(payload)
+				if error != OK:
+					return
+			_bake_chart_frames(pending)
+			for payload: Dictionary in pending:
+				var bounds := _commit_chart_frame(payload)
 				if error != OK:
 					return
 				min_position = min_position.min(bounds[0])
@@ -386,41 +392,34 @@ class ExportJob extends VoxelFrame.EditJob:
 		payload["dynamic_input"] = [positions, normals, colors, vertex_materials, indices]
 
 
-	func _finish_marching_frame(payload: Dictionary) -> Array:
-		var frame: VoxelFrame = payload["frame"]
+	func _merge_marching_frame(payload: Dictionary) -> void:
 		var frame_index: int = payload["frame_index"]
 		var split: Array = payload["split"]
 		var dynamic_mesh: Array = payload["dynamic"]
 		var reference_positions: PackedVector3Array = payload["reference_positions"]
-		var reference_indices: PackedInt32Array = payload["reference_indices"]
-		var reference_values: PackedFloat32Array = payload["reference_values"]
 		var positions: PackedVector3Array = dynamic_mesh[0]
 		var normals: PackedVector3Array = dynamic_mesh[1]
-		var colors: PackedColorArray = dynamic_mesh[2]
-		var vertex_materials: PackedInt32Array = dynamic_mesh[3]
 		var indices: PackedInt32Array = dynamic_mesh[4]
 		var stable_triangles := PackedByteArray()
 		var static_mesh: Array = []
-		var use_cached_charts := false
+		payload["use_cached_charts"] = false
 		if frame_diff != null:
 			var static_started := Time.get_ticks_usec()
 			static_mesh = _stable_marching(split[0], frame_index)
 			_profile_add("static", static_started)
-			use_cached_charts = not static_chart_cache.is_empty() and static_chart_cache.get("key") == static_cache.get("key")
+			payload["use_cached_charts"] = not static_chart_cache.is_empty() and static_chart_cache.get("key") == static_cache.get("key")
 			var combine_started := Time.get_ticks_usec()
 			var combined := _combine_marching(static_mesh, dynamic_mesh)
 			_profile_add("combine", combine_started)
 			positions = combined[0]
 			normals = combined[1]
-			colors = combined[2]
-			vertex_materials = combined[3]
 			indices = combined[4]
 			stable_triangles = combined[5]
 		var reference_started := Time.get_ticks_usec()
 		var material_reference = null
 		if not reference_positions.is_empty():
 			material_reference = MATERIAL_REFERENCE.new()
-			material_reference.build(reference_positions, reference_indices, reference_values)
+			material_reference.build(reference_positions, payload["reference_indices"], payload["reference_values"])
 			MATERIAL_REFERENCE.material_at_calls = 0
 		_profile_add("reference", reference_started)
 		var min_position := Vector3(INF, INF, INF)
@@ -428,31 +427,77 @@ class ExportJob extends VoxelFrame.EditJob:
 		for position: Vector3 in positions:
 			min_position = min_position.min(position)
 			max_position = max_position.max(position)
-		var chart_started := Time.get_ticks_usec()
+		payload["positions"] = positions
+		payload["normals"] = normals
+		payload["indices"] = indices
+		payload["stable_triangles"] = stable_triangles
+		payload["material_reference"] = material_reference
+		payload["static_triangles"] = static_mesh[4].size() / 3 if not static_mesh.is_empty() else 0
+		payload["min"] = min_position
+		payload["max"] = max_position
+
+
+	func _prepare_chart_frame(payload: Dictionary) -> void:
+		if payload["use_cached_charts"]:
+			return
 		CHART.set_profile(profile and chart_profile, chart_verbose)
+		var job := CHART.prepare_job(payload["positions"], payload["normals"], payload["indices"], PackedInt32Array(), PackedFloat32Array(), payload["frame"], checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], payload["stable_triangles"])
+		if job.is_empty():
+			error = ERR_UNAVAILABLE
+			return
+		payload["chart_job"] = job
+
+
+	func _bake_chart_frames(pending: Array) -> void:
+		var work: Array = []
+		var jobs: Array = []
+		for payload: Dictionary in pending:
+			if not payload.has("chart_job"):
+				continue
+			var job: Dictionary = payload["chart_job"]
+			jobs.append(job)
+			for index in job["charts"].size():
+				work.append([jobs.size() - 1, index])
+		if work.is_empty():
+			return
+		var started := Time.get_ticks_usec()
+		if work.size() > 1:
+			var group := WorkerThreadPool.add_group_task(_bake_chart_work.bind(jobs, work), work.size(), -1, true, "bake charts")
+			WorkerThreadPool.wait_for_group_task_completion(group)
+		else:
+			_bake_chart_work(0, jobs, work)
+		_profile_add("chart", started)
+
+
+	func _bake_chart_work(index: int, jobs: Array, work: Array) -> void:
+		var item: Array = work[index]
+		CHART.bake_chart_at(item[1], jobs[item[0]])
+
+
+	func _commit_chart_frame(payload: Dictionary) -> Array:
+		var chart_started := Time.get_ticks_usec()
 		var baked: Array = []
-		if use_cached_charts:
+		if payload["use_cached_charts"]:
+			var dynamic_mesh: Array = payload["dynamic"]
 			var dynamic_baked: Array = []
 			var dynamic_indices: PackedInt32Array = dynamic_mesh[4]
 			if not dynamic_indices.is_empty():
 				var dynamic_positions: PackedVector3Array = dynamic_mesh[0]
 				var dynamic_normals: PackedVector3Array = dynamic_mesh[1]
-				dynamic_baked = CHART.build(dynamic_positions, dynamic_normals, dynamic_indices, PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, material_reference)
+				dynamic_baked = CHART.build(dynamic_positions, dynamic_normals, dynamic_indices, PackedInt32Array(), PackedFloat32Array(), payload["frame"], shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"])
 			baked = _combine_chart_arrays(static_chart_cache, dynamic_baked)
 		else:
-			baked = CHART.build(positions, normals, indices, PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, material_reference, stable_triangles)
-			if frame_diff != null:
-				_cache_static_charts(baked, static_mesh[4].size() / 3)
-		_profile_add("chart", chart_started)
+			baked = CHART.commit_job(payload["chart_job"], shared_atlas, checkpoint)
+			if not baked.is_empty() and frame_diff != null:
+				_cache_static_charts(baked, int(payload["static_triangles"]))
+		_profile_add("chart_commit", chart_started)
 		if profile:
 			print("MEASURE reference_queries: calls=%d" % MATERIAL_REFERENCE.material_at_calls)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE
 			return [Vector3.ZERO, Vector3.ZERO, 0]
 		frame_surfaces.append(baked)
-		if profile:
-			print("MEASURE export_frame: index=%d done" % frame_index)
-		return [min_position, max_position, baked[Mesh.ARRAY_VERTEX].size()]
+		return [payload["min"], payload["max"], baked[Mesh.ARRAY_VERTEX].size()]
 
 
 	func _is_point_stable(point: Vector3) -> bool:

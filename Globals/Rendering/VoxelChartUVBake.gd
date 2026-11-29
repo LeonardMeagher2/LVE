@@ -26,12 +26,19 @@ static func set_profile(value: bool, verbose_value := false) -> void:
 
 
 static func build(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field := false, material_reference = null, stable_triangles := PackedByteArray()) -> Array:
+	var job := prepare_job(positions, normals, indices, corner_materials, material_table, frame, checkpoint, density, smooth_field, material_reference, stable_triangles)
+	if job.is_empty():
+		return []
+	bake_job(job)
+	return commit_job(job, atlas, checkpoint)
+
+
+static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, checkpoint: Callable, density: float, smooth_field: bool, material_reference, stable_triangles: PackedByteArray) -> Dictionary:
 	var triangle_count := indices.size() / 3
 	if triangle_count == 0 or positions.is_empty():
-		return []
+		return {}
 	if not checkpoint.call(0):
-		return []
-	var total_started := Time.get_ticks_usec()
+		return {}
 	if profile:
 		profile_us.clear()
 	var setup_started := Time.get_ticks_usec()
@@ -66,34 +73,80 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 	if profile:
 		print("MEASURE chart_partition: charts=%d charts_ms=%d" % [charts.size(), int(profile_us.get("charts", 0)) / 1000])
 	if charts.is_empty():
-		return []
+		return {}
+	return {
+		"positions": positions,
+		"indices": indices,
+		"vertex_ids": vertex_ids,
+		"charts": charts,
+		"context": {
+			"positions": positions,
+			"indices": indices,
+			"corner_materials": corner_materials,
+			"material_table": material_table,
+			"frame": frame,
+			"triangle_normals": triangle_normals,
+			"triangle_areas": triangle_areas,
+			"vertex_ids": vertex_ids,
+			"global_normals": global_normals,
+			"stable_global_normals": stable_global_normals,
+			"smooth_field": smooth_field,
+			"material_reference": material_reference,
+			"density": density,
+			"charts": charts,
+			"results": {},
+			"lock": Mutex.new(),
+			"checkpoint": checkpoint if charts.size() <= 1 else Callable(),
+			"task_sum": 0,
+			"task_max": 0,
+			"task_count": 0,
+		},
+	}
+
+
+static func bake_job(job: Dictionary) -> void:
+	var charts: Array = job["charts"]
+	var context: Dictionary = job["context"]
+	if charts.size() > 1:
+		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), charts.size(), -1, true, "bake charts")
+		WorkerThreadPool.wait_for_group_task_completion(group)
+		return
+	_bake_chart_task(0, context)
+
+
+static func bake_chart_at(index: int, job: Dictionary) -> void:
+	_bake_chart_task(index, job["context"])
+
+
+static func commit_job(job: Dictionary, atlas: RefCounted, checkpoint: Callable) -> Array:
+	var context: Dictionary = job["context"]
+	var charts: Array = job["charts"]
+	var positions: PackedVector3Array = job["positions"]
+	var indices: PackedInt32Array = job["indices"]
+	var vertex_ids: PackedInt32Array = job["vertex_ids"]
 	var uv_positions := PackedVector3Array()
 	var uv_normals := PackedVector3Array()
 	var uv_indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var local_uvs := PackedVector2Array()
-	var chart_loop_started := Time.get_ticks_usec()
-	if charts.size() > 1:
-		if not _bake_charts_parallel(charts, positions, indices, corner_materials, material_table, frame, triangle_normals, triangle_areas, vertex_ids, global_normals, stable_global_normals, smooth_field, material_reference, atlas, density, checkpoint, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs):
+	var commit_started := Time.get_ticks_usec()
+	for chart_index in charts.size():
+		if not checkpoint.call(uv_positions.size()):
 			return []
-	else:
-		var chart_processed := 0
-		for chart: Dictionary in charts:
-			if not checkpoint.call(uv_positions.size()):
-				return []
-			var chart_started := Time.get_ticks_usec()
-			var chart_globals := global_normals
-			if chart.get("stable", false) and not stable_global_normals.is_empty():
-				chart_globals = stable_global_normals
-			var field := _smooth_field(chart, indices, vertex_ids, triangle_normals, triangle_areas, chart_globals, smooth_field)
-			var island := _bake_chart(chart, positions, indices, corner_materials, material_table, frame, triangle_normals, material_reference, atlas, checkpoint, density)
-			if island.is_empty():
-				return []
-			_emit_chart(chart, positions, indices, vertex_ids, field, island, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs)
-			_profile_add("chart_bake", chart_started)
-			chart_processed += 1
-			if profile and verbose and (chart_processed % 8 == 0 or Time.get_ticks_usec() - chart_started > 1000000):
-				print("MEASURE chart_progress: chart=%d/%d triangles=%d chart_ms=%d total_ms=%d" % [chart_processed, charts.size(), chart.triangles.size(), (Time.get_ticks_usec() - chart_started) / 1000, (Time.get_ticks_usec() - chart_loop_started) / 1000])
+		var chart: Dictionary = charts[chart_index]
+		var result: Array = context["results"][chart_index]
+		var island: Dictionary = result[0]
+		if island.is_empty():
+			return []
+		var patch: int = atlas.add_patch(island.image, island.size, checkpoint, island.get("mask", PackedByteArray()))
+		if patch < 0:
+			return []
+		island.patch = patch
+		_emit_chart(chart, positions, indices, vertex_ids, result[1], island, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs)
+	_profile_add("chart_commit", commit_started)
+	if profile:
+		print("MEASURE chart_tasks: count=%d sum_ms=%d max_ms=%d" % [int(context["task_count"]), int(context["task_sum"]) / 1000, int(context["task_max"]) / 1000])
+		print("MEASURE chart_profile: charts=%d %s" % [charts.size(), _profile_line()])
 	var result := []
 	result.resize(Mesh.ARRAY_MAX)
 	result[Mesh.ARRAY_VERTEX] = uv_positions
@@ -101,9 +154,6 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 	result[Mesh.ARRAY_INDEX] = uv_indices
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
 	result[Mesh.ARRAY_TEX_UV2] = local_uvs
-	if profile:
-		profile_us["total"] = Time.get_ticks_usec() - total_started
-		print("MEASURE chart_profile: triangles=%d charts=%d %s" % [triangle_count, charts.size(), _profile_line()])
 	return result
 
 
@@ -413,19 +463,6 @@ static func _smooth_field(chart: Dictionary, indices: PackedInt32Array, vertex_i
 
 
 
-static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, atlas: RefCounted, checkpoint: Callable, density: float) -> Dictionary:
-	var island := _bake_chart_image(chart, positions, indices, corner_materials, material_table, frame, triangle_normals, material_reference, checkpoint, density)
-	if island.is_empty():
-		return {}
-	var patch_started := Time.get_ticks_usec()
-	var patch: int = atlas.add_patch(island.image, island.size, checkpoint, island.get("mask", PackedByteArray()))
-	_profile_add("patch_add", patch_started)
-	if patch < 0:
-		return {}
-	island.patch = patch
-	return island
-
-
 static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, checkpoint: Callable, density: float) -> Dictionary:
 	var init_started := Time.get_ticks_usec()
 	var lattice_phase := 0.5 if int(density) % 2 == 0 else 0.0
@@ -577,57 +614,6 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 	return {"image": image, "min": minimum, "size": size, "density": density, "mask": mask}
 
 
-static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, triangle_areas: PackedFloat32Array, vertex_ids: PackedInt32Array, global_normals: Dictionary, stable_global_normals: Dictionary, smooth_field: bool, material_reference, atlas: RefCounted, density: float, checkpoint: Callable, uv_positions: PackedVector3Array, uv_normals: PackedVector3Array, uv_indices: PackedInt32Array, patch_ids: PackedInt32Array, local_uvs: PackedVector2Array) -> bool:
-	var context := {
-		"positions": positions,
-		"indices": indices,
-		"corner_materials": corner_materials,
-		"material_table": material_table,
-		"frame": frame,
-		"triangle_normals": triangle_normals,
-		"triangle_areas": triangle_areas,
-		"vertex_ids": vertex_ids,
-		"global_normals": global_normals,
-		"stable_global_normals": stable_global_normals,
-		"smooth_field": smooth_field,
-		"material_reference": material_reference,
-		"density": density,
-		"charts": [],
-		"results": {},
-		"lock": Mutex.new(),
-		"task_sum": 0,
-		"task_max": 0,
-		"task_count": 0,
-	}
-	var batch_size := 512
-	var start := 0
-	while start < charts.size():
-		var end := mini(start + batch_size, charts.size())
-		context["charts"] = charts.slice(start, end)
-		context["results"] = {}
-		var batch_charts: Array = context["charts"]
-		var group_started := Time.get_ticks_usec()
-		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), batch_charts.size(), -1, true, "bake charts")
-		WorkerThreadPool.wait_for_group_task_completion(group)
-		for offset in batch_charts.size():
-			if not checkpoint.call(uv_positions.size()):
-				return false
-			var chart: Dictionary = batch_charts[offset]
-			var result: Array = context["results"][offset]
-			var island: Dictionary = result[0]
-			if island.is_empty():
-				return false
-			var patch: int = atlas.add_patch(island.image, island.size, checkpoint, island.get("mask", PackedByteArray()))
-			if patch < 0:
-				return false
-			island.patch = patch
-			_emit_chart(chart, positions, indices, vertex_ids, result[1], island, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs)
-		if profile:
-			print("MEASURE chart_tasks: count=%d sum_ms=%d max_ms=%d wall_ms=%d" % [int(context["task_count"]), int(context["task_sum"]) / 1000, int(context["task_max"]) / 1000, (Time.get_ticks_usec() - group_started) / 1000])
-		start = end
-	return true
-
-
 static func _bake_chart_task(index: int, context: Dictionary) -> void:
 	var task_started := Time.get_ticks_usec() if profile else 0
 	var chart: Dictionary = context["charts"][index]
@@ -635,7 +621,7 @@ static func _bake_chart_task(index: int, context: Dictionary) -> void:
 	if chart.get("stable", false) and not context["stable_global_normals"].is_empty():
 		chart_globals = context["stable_global_normals"]
 	var field := _smooth_field(chart, context["indices"], context["vertex_ids"], context["triangle_normals"], context["triangle_areas"], chart_globals, context["smooth_field"])
-	var island := _bake_chart_image(chart, context["positions"], context["indices"], context["corner_materials"], context["material_table"], context["frame"], context["triangle_normals"], context["material_reference"], Callable(), context["density"])
+	var island := _bake_chart_image(chart, context["positions"], context["indices"], context["corner_materials"], context["material_table"], context["frame"], context["triangle_normals"], context["material_reference"], context["checkpoint"], context["density"])
 	context["lock"].lock()
 	context["results"][index] = [island, field]
 	if profile:
