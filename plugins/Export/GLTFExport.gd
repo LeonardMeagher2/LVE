@@ -49,9 +49,6 @@ class ExportJob extends VoxelFrame.EditJob:
 	var chart_profile := false
 	var chart_verbose := false
 	var profile_us := {}
-	var _task_frame: VoxelFrame
-	var _task_entries: Array = []
-	var _task_results: Dictionary = {}
 	var _task_lock := Mutex.new()
 	var _profile_lock := Mutex.new()
 	var _blocky_task_frame: VoxelFrame
@@ -86,10 +83,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		for frame_index in frames.size():
 			var frame := frames[frame_index]
 			if mesh_style == 1:
-				var prepared := _prepare_marching_frame(frame, frame_index)
-				if error != OK:
-					return
-				pending.append(prepared)
+				pending.append({"frame": frame, "frame_index": frame_index, "entries": _marching_entries(frame)})
 				completed += frame.chunks.size()
 				continue
 			if frame_diff != null:
@@ -128,6 +122,11 @@ class ExportJob extends VoxelFrame.EditJob:
 			frame_surfaces.append(blocky_mesh)
 			completed += frame.chunks.size()
 		if not pending.is_empty():
+			_build_marching_chunks(pending)
+			for payload: Dictionary in pending:
+				_prepare_marching_frame(payload)
+				if error != OK:
+					return
 			_simplify_pending_frames(pending)
 			for prepared: Dictionary in pending:
 				var bounds := _finish_marching_frame(prepared)
@@ -244,9 +243,57 @@ class ExportJob extends VoxelFrame.EditJob:
 		_task_lock.unlock()
 
 
-	func _prepare_marching_frame(frame: VoxelFrame, frame_index: int) -> Dictionary:
-		if profile:
-			print("MEASURE export_frame: index=%d begin" % frame_index)
+	func _marching_entries(frame: VoxelFrame) -> Array:
+		var entries: Array = []
+		for chunk_location: Vector3i in frame.chunks.keys():
+			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
+			var needs_shape := not (chunk_stable and chunk_shape_cache.has(chunk_location))
+			var needs_reference := not (chunk_stable and chunk_reference_cache.has(chunk_location))
+			if needs_shape or needs_reference:
+				entries.append([chunk_location, needs_shape, needs_reference])
+		return entries
+
+
+	func _build_marching_chunks(pending: Array) -> void:
+		var work: Array = []
+		for payload: Dictionary in pending:
+			var entries: Array = payload["entries"]
+			payload["results"] = {}
+			for index in entries.size():
+				work.append([payload, index])
+		var started := Time.get_ticks_usec()
+		if work.size() > 1:
+			var group := WorkerThreadPool.add_group_task(_build_marching_chunk.bind(work), work.size(), -1, true, "export chunks")
+			WorkerThreadPool.wait_for_group_task_completion(group)
+		else:
+			for index in work.size():
+				_build_marching_chunk(index, work)
+		_profile_add("raw", started)
+
+
+	func _build_marching_chunk(index: int, work: Array) -> void:
+		var item: Array = work[index]
+		var payload: Dictionary = item[0]
+		var entry_index: int = item[1]
+		var frame: VoxelFrame = payload["frame"]
+		var entry: Array = payload["entries"][entry_index]
+		var location: Vector3i = entry[0]
+		var started := Time.get_ticks_usec() if profile else 0
+		var shape: Array = _build_chunk_shape(frame, location) if entry[1] else chunk_shape_cache[location]
+		var shape_us := Time.get_ticks_usec() - started if profile else 0
+		var reference_started := Time.get_ticks_usec() if profile else 0
+		var reference: Array = _build_chunk_reference(frame, location, Vector3(location * VoxelFrame.CHUNK_SIZE)) if entry[2] else chunk_reference_cache[location]
+		var reference_us := Time.get_ticks_usec() - reference_started if profile else 0
+		_task_lock.lock()
+		payload["results"][entry_index] = [shape, reference, shape_us, reference_us]
+		_task_lock.unlock()
+
+
+	func _prepare_marching_frame(payload: Dictionary) -> void:
+		var frame: VoxelFrame = payload["frame"]
+		var frame_index: int = payload["frame_index"]
+		var entries: Array = payload["entries"]
+		var results: Dictionary = payload["results"]
 		var positions := PackedVector3Array()
 		var normals := PackedVector3Array()
 		var colors := PackedColorArray()
@@ -256,39 +303,17 @@ class ExportJob extends VoxelFrame.EditJob:
 		var reference_indices := PackedInt32Array()
 		var reference_values := PackedFloat32Array()
 		var completed := 0
-		var raw_started := Time.get_ticks_usec()
+		var assemble_started := Time.get_ticks_usec()
 		var shape_us_total := 0
 		var reference_us_total := 0
 		var locations: Array = frame.chunks.keys()
-		var entries: Array = []
-		for chunk_location: Vector3i in locations:
-			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
-			var needs_shape := not (chunk_stable and chunk_shape_cache.has(chunk_location))
-			var needs_reference := not (chunk_stable and chunk_reference_cache.has(chunk_location))
-			if needs_shape or needs_reference:
-				entries.append([chunk_location, needs_shape, needs_reference])
-		if not checkpoint(completed):
-			error = ERR_UNAVAILABLE
-			return {}
-		_task_frame = frame
-		_task_entries = entries
-		_task_results = {}
-		if entries.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_build_chunk_pair, entries.size(), -1, true, "export chunks")
-			WorkerThreadPool.wait_for_group_task_completion(group)
-		else:
-			for index in entries.size():
-				_build_chunk_pair(index)
-		_task_frame = null
-		_task_entries = []
 		var built := {}
 		for index in entries.size():
-			built[entries[index][0]] = _task_results[index]
-		_task_results = {}
+			built[entries[index][0]] = results[index]
 		for chunk_location: Vector3i in locations:
 			if not checkpoint(completed):
 				error = ERR_UNAVAILABLE
-				return {}
+				return
 			var origin := Vector3(chunk_location * VoxelFrame.CHUNK_SIZE)
 			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
 			var pair: Array = built.get(chunk_location, [])
@@ -330,49 +355,35 @@ class ExportJob extends VoxelFrame.EditJob:
 			completed += 1
 			if profile and completed % 16 == 0:
 				print("MEASURE export_raw: chunks=%d" % completed)
-		_profile_add("raw", raw_started)
+		_profile_add("raw_assemble", assemble_started)
 		if profile:
 			print("MEASURE export_chunks: shape_ms=%d reference_ms=%d chunks=%d" % [shape_us_total / 1000, reference_us_total / 1000, completed])
 		vertex_materials.resize(positions.size())
 		if indices.is_empty():
-			return {}
+			return
 		var weld_started := Time.get_ticks_usec()
 		var welded := _weld_marching(positions, normals, colors, vertex_materials, indices)
 		_profile_add("weld", weld_started)
 		if welded.is_empty():
 			error = ERR_UNAVAILABLE
-			return {}
+			return
 		positions = welded[0]
 		normals = welded[1]
 		colors = welded[2]
 		vertex_materials = welded[3]
 		indices = welded[4]
-		var stable_triangles := PackedByteArray()
-		var static_mesh: Array = []
-		var dynamic_mesh: Array = []
-		var use_cached_charts := false
+		payload["reference_positions"] = reference_positions
+		payload["reference_indices"] = reference_indices
+		payload["reference_values"] = reference_values
 		if frame_diff != null:
 			var split_started := Time.get_ticks_usec()
 			var split := _split_marching(positions, normals, colors, vertex_materials, indices)
 			_profile_add("split", split_started)
-			return {
-				"frame": frame,
-				"frame_index": frame_index,
-				"split": split,
-				"dynamic_input": split[1],
-				"reference_positions": reference_positions,
-				"reference_indices": reference_indices,
-				"reference_values": reference_values,
-			}
-		return {
-			"frame": frame,
-			"frame_index": frame_index,
-			"split": [],
-			"dynamic_input": [positions, normals, colors, vertex_materials, indices],
-			"reference_positions": reference_positions,
-			"reference_indices": reference_indices,
-			"reference_values": reference_values,
-		}
+			payload["split"] = split
+			payload["dynamic_input"] = split[1]
+			return
+		payload["split"] = []
+		payload["dynamic_input"] = [positions, normals, colors, vertex_materials, indices]
 
 
 	func _finish_marching_frame(payload: Dictionary) -> Array:
@@ -871,20 +882,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			"uvs": baked[Mesh.ARRAY_TEX_UV].duplicate(),
 			"local": local.duplicate() if local is PackedVector2Array else PackedVector2Array(),
 		}
-
-
-	func _build_chunk_pair(index: int) -> void:
-		var entry: Array = _task_entries[index]
-		var location: Vector3i = entry[0]
-		var shape_started := Time.get_ticks_usec() if profile else 0
-		var shape: Array = _build_chunk_shape(_task_frame, location) if entry[1] else chunk_shape_cache[location]
-		var shape_us := Time.get_ticks_usec() - shape_started if profile else 0
-		var reference_started := Time.get_ticks_usec() if profile else 0
-		var reference: Array = _build_chunk_reference(_task_frame, location, Vector3(location * VoxelFrame.CHUNK_SIZE)) if entry[2] else chunk_reference_cache[location]
-		var reference_us := Time.get_ticks_usec() - reference_started if profile else 0
-		_task_lock.lock()
-		_task_results[index] = [shape, reference, shape_us, reference_us]
-		_task_lock.unlock()
 
 
 	func _build_chunk_shape(frame: VoxelFrame, chunk_location: Vector3i) -> Array:
