@@ -202,6 +202,16 @@ func _bitmap_pack(side: int, order: Array, positions: Array) -> Vector2i:
 		var item_bits: PackedInt64Array = item.bits
 		if width > side:
 			return Vector2i.ZERO
+		var compact_offsets := PackedInt32Array()
+		var compact_values := PackedInt64Array()
+		for r in height:
+			var item_base := r * item_words
+			for k in item_words:
+				var packed_value := item_bits[item_base + k]
+				if packed_value != 0:
+					compact_offsets.append(r * occupancy_words + k)
+					compact_values.append(packed_value)
+		var compact_count := compact_values.size()
 		var placed := false
 		while current_row + height <= side:
 			var x := 0
@@ -209,27 +219,23 @@ func _bitmap_pack(side: int, order: Array, positions: Array) -> Vector2i:
 				var word_index := x / WORD_BITS
 				var shift := x % WORD_BITS
 				var fits := true
-				for r in height:
-					var base := (current_row + r) * occupancy_words + word_index
-					var item_base := r * item_words
-					for k in item_words:
-						var value := item_bits[item_base + k]
-						if value == 0:
-							continue
-						if shift == 0:
-							if grid[base + k] & value != 0:
-								fits = false
-								break
-						else:
-							if grid[base + k] & ((value << shift) & WORD_MASK) != 0:
-								fits = false
-								break
-							var high := value >> (WORD_BITS - shift)
-							if high != 0 and grid[base + k + 1] & high != 0:
-								fits = false
-								break
-					if not fits:
-						break
+				var base := current_row * occupancy_words + word_index
+				if shift == 0:
+					for packed_index in compact_count:
+						if grid[base + compact_offsets[packed_index]] & compact_values[packed_index] != 0:
+							fits = false
+							break
+				else:
+					for packed_index in compact_count:
+						var value := compact_values[packed_index]
+						var at := base + compact_offsets[packed_index]
+						if grid[at] & ((value << shift) & WORD_MASK) != 0:
+							fits = false
+							break
+						var high := value >> (WORD_BITS - shift)
+						if high != 0 and grid[at + 1] & high != 0:
+							fits = false
+							break
 				if fits:
 					positions[item_index] = Vector2i(x, current_row) + Vector2i.ONE * padding
 					_bitmap_mark(grid, occupancy_words, x, current_row, item)
