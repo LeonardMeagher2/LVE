@@ -25,15 +25,15 @@ static func set_profile(value: bool, verbose_value := false) -> void:
 	verbose = verbose_value
 
 
-static func build(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field := false, material_reference = null, stable_triangles := PackedByteArray()) -> Array:
-	var job := prepare_job(positions, normals, indices, corner_materials, material_table, frame, checkpoint, density, smooth_field, material_reference, stable_triangles)
+static func build(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field := false, material_reference = null, stable_triangles := PackedByteArray(), surface_materials: Dictionary = {}) -> Array:
+	var job := prepare_job(positions, normals, indices, corner_materials, material_table, frame, checkpoint, density, smooth_field, material_reference, stable_triangles, surface_materials)
 	if job.is_empty():
 		return []
 	bake_job(job)
 	return commit_job(job, atlas, checkpoint)
 
 
-static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, checkpoint: Callable, density: float, smooth_field: bool, material_reference, stable_triangles: PackedByteArray) -> Dictionary:
+static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, checkpoint: Callable, density: float, smooth_field: bool, material_reference, stable_triangles: PackedByteArray, surface_materials: Dictionary = {}) -> Dictionary:
 	var triangle_count := indices.size() / 3
 	if triangle_count == 0 or positions.is_empty():
 		return {}
@@ -92,6 +92,7 @@ static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Arr
 			"stable_global_normals": stable_global_normals,
 			"smooth_field": smooth_field,
 			"material_reference": material_reference,
+			"surface_materials": surface_materials,
 			"density": density,
 			"charts": charts,
 			"results": {},
@@ -463,7 +464,7 @@ static func _smooth_field(chart: Dictionary, indices: PackedInt32Array, vertex_i
 
 
 
-static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, checkpoint: Callable, density: float) -> Dictionary:
+static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, checkpoint: Callable, density: float, surface_materials: Dictionary = {}) -> Dictionary:
 	var init_started := Time.get_ticks_usec()
 	var lattice_phase := 0.5 if int(density) % 2 == 0 else 0.0
 	var projected_origin := Vector2(chart.origin.dot(chart.tangent), chart.origin.dot(chart.bitangent))
@@ -541,7 +542,7 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 						image[base + component] = material_table[material0 + component] * first_weight + material_table[material1 + component] * second_weight + material_table[material2 + component] * third_weight
 				else:
 					var cell := Vector3i((point - face_normal * 0.5).round())
-					var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells)
+					var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells, surface_materials)
 					for component in STRIDE:
 						image[base + component] = material[component]
 				filled[texel] = 1
@@ -568,7 +569,7 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 		else:
 			var face_normal := triangle_normals[triangle]
 			var cell := Vector3i((point - face_normal * 0.5).round())
-			var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells)
+			var material := _texel_material(frame, material_reference, point, face_normal, cell, cell_materials, uniform_cells, surface_materials)
 			for component in STRIDE:
 				image[base + component] = material[component]
 		filled[texel] = 1
@@ -621,7 +622,7 @@ static func _bake_chart_task(index: int, context: Dictionary) -> void:
 	if chart.get("stable", false) and not context["stable_global_normals"].is_empty():
 		chart_globals = context["stable_global_normals"]
 	var field := _smooth_field(chart, context["indices"], context["vertex_ids"], context["triangle_normals"], context["triangle_areas"], chart_globals, context["smooth_field"])
-	var island := _bake_chart_image(chart, context["positions"], context["indices"], context["corner_materials"], context["material_table"], context["frame"], context["triangle_normals"], context["material_reference"], context["checkpoint"], context["density"])
+	var island := _bake_chart_image(chart, context["positions"], context["indices"], context["corner_materials"], context["material_table"], context["frame"], context["triangle_normals"], context["material_reference"], context["checkpoint"], context["density"], context["surface_materials"])
 	context["lock"].lock()
 	context["results"][index] = [island, field]
 	if profile:
@@ -943,7 +944,11 @@ static func _write_reference_material(texel: int, weights: Vector3, surface: Dic
 			image[base + component] = first_value * weights.x + second_value * weights.y + third_value * weights.z
 
 
-static func _texel_material(frame: VoxelFrame, material_reference, point: Vector3, face_normal: Vector3, cell: Vector3i, cache: Dictionary, uniform_cache: Dictionary) -> PackedFloat32Array:
+static func _texel_material(frame: VoxelFrame, material_reference, point: Vector3, face_normal: Vector3, cell: Vector3i, cache: Dictionary, uniform_cache: Dictionary, surface_materials: Dictionary = {}) -> PackedFloat32Array:
+	if not surface_materials.is_empty():
+		var shared: Variant = surface_materials.get(cell)
+		if shared is PackedFloat32Array:
+			return shared
 	if frame != null:
 		var cached: Variant = uniform_cache.get(cell, null)
 		if cached is PackedFloat32Array:

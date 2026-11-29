@@ -825,7 +825,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if geometry[Mesh.ARRAY_VERTEX].is_empty():
 			return []
 		var chart_started := Time.get_ticks_usec()
-		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals)
+		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals, null, PackedByteArray(), surface.cell_materials)
 		_profile_add("blocky_chart", chart_started)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE

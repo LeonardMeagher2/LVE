@@ -8,6 +8,7 @@ const CORNER_RANGE := VoxelFrame.CHUNK_SIZE + 1
 var arrays: Array = []
 var atlas: RefCounted
 var error: Error = OK
+var cell_materials := {}
 
 
 func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false) -> void:
@@ -45,7 +46,8 @@ func build_projected(source_arrays: Array, frame: VoxelFrame, shared_atlas: RefC
 	error = OK
 	var raw := checkpoint
 	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _build(source_arrays, frame, Vector3.ZERO, atlas, checkpoint, raw, smooth_normals, true)
+	cell_materials = {}
+	arrays = _build(source_arrays, frame, Vector3.ZERO, atlas, checkpoint, raw, smooth_normals, true, cell_materials)
 	if arrays.is_empty():
 		error = ERR_UNAVAILABLE
 
@@ -74,16 +76,16 @@ static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 		return not state.cancelled
 
 
-static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false) -> Array:
+static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Array:
 	if not checkpoint.call(0):
 		return []
-	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected)
+	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected, cell_materials)
 	if groups == null:
 		return []
 	return _finish(groups, frame, world_origin, bake, checkpoint, raw, smooth_normals, null, projected)
 
 
-static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, checkpoint: Callable, smooth_normals: bool, projected := false) -> Variant:
+static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, checkpoint: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Variant:
 	var use_corner_normals := smooth_normals and frame != null
 	var groups := {}
 	if not source_arrays.is_empty():
@@ -124,6 +126,8 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 						cell = Vector3i(sample.round())
 						var chunk: VoxelFrame.Chunk = frame.chunks[VoxelFrame.chunk_position(cell)]
 						material = chunk.get_material(cell)
+						if cell_materials != null:
+							cell_materials[cell] = material
 					else:
 						material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
 					if projected:
