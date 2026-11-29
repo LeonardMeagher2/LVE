@@ -18,6 +18,7 @@ const REFERENCE_TIE_DISTANCE := 0.01
 static var profile := false
 static var verbose := false
 static var profile_us := {}
+static var profile_lock := Mutex.new()
 
 
 static func set_profile(value: bool, verbose_value := false) -> void:
@@ -73,7 +74,7 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 	var patch_ids := PackedInt32Array()
 	var local_uvs := PackedVector2Array()
 	var chart_loop_started := Time.get_ticks_usec()
-	if charts.size() > 1 and not profile:
+	if charts.size() > 1:
 		if not _bake_charts_parallel(charts, positions, indices, corner_materials, material_table, frame, triangle_normals, triangle_areas, vertex_ids, global_normals, stable_global_normals, smooth_field, material_reference, atlas, density, checkpoint, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs):
 			return []
 	else:
@@ -108,11 +109,14 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 
 
 static func _profile_add(key: String, started: int) -> void:
-	if profile:
-		var elapsed := Time.get_ticks_usec() - started
-		profile_us[key] = int(profile_us.get(key, 0)) + elapsed
-		if verbose:
-			print("MEASURE chart_stage: %s_ms=%d" % [key, elapsed / 1000])
+	if not profile:
+		return
+	var elapsed := Time.get_ticks_usec() - started
+	profile_lock.lock()
+	profile_us[key] = int(profile_us.get(key, 0)) + elapsed
+	profile_lock.unlock()
+	if verbose:
+		print("MEASURE chart_stage: %s_ms=%d" % [key, elapsed / 1000])
 
 
 static func _profile_line() -> String:
@@ -636,6 +640,9 @@ static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, 
 		"charts": [],
 		"results": {},
 		"lock": Mutex.new(),
+		"task_sum": 0,
+		"task_max": 0,
+		"task_count": 0,
 	}
 	var batch_size := 512
 	var start := 0
@@ -644,7 +651,8 @@ static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, 
 		context["charts"] = charts.slice(start, end)
 		context["results"] = {}
 		var batch_charts: Array = context["charts"]
-		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), batch_charts.size(), -1, false, "bake charts")
+		var group_started := Time.get_ticks_usec()
+		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), batch_charts.size(), -1, true, "bake charts")
 		WorkerThreadPool.wait_for_group_task_completion(group)
 		for offset in batch_charts.size():
 			if not checkpoint.call(uv_positions.size()):
@@ -659,11 +667,14 @@ static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, 
 				return false
 			island.patch = patch
 			_emit_chart(chart, positions, indices, vertex_ids, result[1], island, uv_positions, uv_normals, uv_indices, patch_ids, local_uvs)
+		if profile:
+			print("MEASURE chart_tasks: count=%d sum_ms=%d max_ms=%d wall_ms=%d" % [int(context["task_count"]), int(context["task_sum"]) / 1000, int(context["task_max"]) / 1000, (Time.get_ticks_usec() - group_started) / 1000])
 		start = end
 	return true
 
 
 static func _bake_chart_task(index: int, context: Dictionary) -> void:
+	var task_started := Time.get_ticks_usec() if profile else 0
 	var chart: Dictionary = context["charts"][index]
 	var chart_globals: Dictionary = context["global_normals"]
 	if chart.get("stable", false) and not context["stable_global_normals"].is_empty():
@@ -672,6 +683,11 @@ static func _bake_chart_task(index: int, context: Dictionary) -> void:
 	var island := _bake_chart_image(chart, context["positions"], context["indices"], context["corner_materials"], context["material_table"], context["frame"], context["triangle_normals"], context["material_reference"], Callable(), context["density"])
 	context["lock"].lock()
 	context["results"][index] = [island, field]
+	if profile:
+		var task_us := Time.get_ticks_usec() - task_started
+		context["task_sum"] = int(context["task_sum"]) + task_us
+		context["task_max"] = maxi(int(context["task_max"]), task_us)
+		context["task_count"] = int(context["task_count"]) + 1
 	context["lock"].unlock()
 
 
@@ -684,6 +700,23 @@ static func _rasterize_reference(chart: Dictionary, reference, positions: Packed
 	best_distance.resize(size.x * size.y)
 	best_distance.fill(INF)
 	var inside := filled.duplicate()
+	var sample_points := PackedVector3Array()
+	var sample_normals := PackedVector3Array()
+	sample_points.resize(size.x * size.y)
+	sample_normals.resize(size.x * size.y)
+	var chart_origin: Vector3 = chart.origin
+	var chart_tangent: Vector3 = chart.tangent
+	var chart_bitangent: Vector3 = chart.bitangent
+	for y in size.y:
+		for x in size.x:
+			var texel := y * size.x + x
+			var offset := minimum + Vector2(x + 0.5, y + 0.5) / density
+			sample_points[texel] = chart_origin + chart_tangent * offset.x + chart_bitangent * offset.y
+			sample_normals[texel] = chart.axis
+	for texel in size.x * size.y:
+		if inside[texel] != 0:
+			sample_points[texel] = shape_points[texel]
+			sample_normals[texel] = triangle_normals[shape_triangles[texel]]
 	var best_frame := PackedByteArray()
 	best_frame.resize(size.x * size.y)
 	var context := {
@@ -702,6 +735,8 @@ static func _rasterize_reference(chart: Dictionary, reference, positions: Packed
 		"size": size,
 		"filled": filled,
 		"inside": inside,
+		"sample_points": sample_points,
+		"sample_normals": sample_normals,
 		"shape_points": shape_points,
 		"shape_triangles": shape_triangles,
 		"image": image,
@@ -768,9 +803,10 @@ static func _collect_reference_candidates(reference, bounds: Dictionary) -> Arra
 
 static func _rasterize_reference_triangle(triangle: int, context: Dictionary) -> void:
 	var reference = context["reference"]
-	var first_index: int = reference.indices[triangle * 3]
-	var second_index: int = reference.indices[triangle * 3 + 1]
-	var third_index: int = reference.indices[triangle * 3 + 2]
+	var indices: PackedInt32Array = reference.indices
+	var first_index: int = indices[triangle * 3]
+	var second_index: int = indices[triangle * 3 + 1]
+	var third_index: int = indices[triangle * 3 + 2]
 	var first: Vector3 = reference.positions[first_index]
 	var second: Vector3 = reference.positions[second_index]
 	var third: Vector3 = reference.positions[third_index]
@@ -790,9 +826,42 @@ static func _rasterize_reference_triangle(triangle: int, context: Dictionary) ->
 		return
 	var rectangle := _reference_triangle_rectangle(context, surface)
 	var stride: int = context["size"].x
+	var inside: PackedByteArray = context["inside"]
+	var sample_points: PackedVector3Array = context["sample_points"]
+	var sample_normals: PackedVector3Array = context["sample_normals"]
+	var best_distance: PackedFloat32Array = context["best_distance"]
+	var best_frame: PackedByteArray = context["best_frame"]
+	var material_written: PackedByteArray = context["material_written"]
+	var filled: PackedByteArray = context["filled"]
+	var origin: Vector3 = context["origin"]
+	var axis: Vector3 = context["axis"]
+	var surface_normal: Vector3 = surface["normal"]
+	var distance_limit := REFERENCE_MAX_DISTANCE * REFERENCE_MAX_DISTANCE
 	for y in range(rectangle.position.y, rectangle.end.y):
+		var row := y * stride
 		for x in range(rectangle.position.x, rectangle.end.x):
-			_write_reference_texel(y * stride + x, surface, context)
+			var texel := row + x
+			var point := sample_points[texel]
+			if sample_normals[texel].dot(surface_normal) < REFERENCE_NORMAL_DOT:
+				continue
+			var sample := _closest_triangle_3d(point, first, second, third)
+			if sample.w > distance_limit:
+				continue
+			var best: float = best_distance[texel]
+			if sample.w > best + REFERENCE_TIE_DISTANCE:
+				continue
+			var frame_matches := _reference_matches_frame(surface, point, texel, context)
+			if sample.w > best - REFERENCE_TIE_DISTANCE:
+				if not frame_matches or best_frame[texel] != 0:
+					continue
+			var closest := first * sample.x + second * sample.y + third * sample.z
+			if inside[texel] == 0 and absf((closest - origin).dot(axis)) > REFERENCE_GUTTER_DEPTH:
+				continue
+			best_distance[texel] = sample.w
+			best_frame[texel] = 1 if frame_matches else 0
+			material_written[texel] = 1
+			filled[texel] = 1
+			_write_reference_material(texel, Vector3(sample.x, sample.y, sample.z), surface, context)
 
 
 static func _reference_triangle_reaches(context: Dictionary, surface: Dictionary) -> bool:
@@ -838,40 +907,6 @@ static func _reference_triangle_rectangle(context: Dictionary, surface: Dictiona
 	return Rect2i(low, high - low + Vector2i.ONE)
 
 
-static func _write_reference_texel(texel: int, surface: Dictionary, context: Dictionary) -> void:
-	var size: Vector2i = context["size"]
-	var inside: bool = context["inside"][texel] != 0
-	var point := _texel_chart_point(texel % size.x, texel / size.x, context)
-	if inside:
-		point = context["shape_points"][texel]
-	var shape_normal: Vector3 = context["axis"]
-	if inside:
-		shape_normal = context["triangle_normals"][context["shape_triangles"][texel]]
-	if shape_normal.dot(surface["normal"]) < REFERENCE_NORMAL_DOT:
-		return
-	var sample := _closest_triangle_3d(point, surface["first"], surface["second"], surface["third"])
-	if sample.w > REFERENCE_MAX_DISTANCE * REFERENCE_MAX_DISTANCE:
-		return
-	var best_distance: float = context["best_distance"][texel]
-	if sample.w > best_distance + REFERENCE_TIE_DISTANCE:
-		return
-	var frame_matches := _reference_matches_frame(surface, point, texel, context)
-	if sample.w > best_distance - REFERENCE_TIE_DISTANCE:
-		if not frame_matches or context["best_frame"][texel] != 0:
-			return
-	var closest: Vector3 = surface["first"] * sample.x + surface["second"] * sample.y + surface["third"] * sample.z
-	if not inside:
-		var origin: Vector3 = context["origin"]
-		var axis: Vector3 = context["axis"]
-		if absf((closest - origin).dot(axis)) > REFERENCE_GUTTER_DEPTH:
-			return
-	context["best_distance"][texel] = sample.w
-	context["best_frame"][texel] = 1 if frame_matches else 0
-	context["material_written"][texel] = 1
-	context["filled"][texel] = 1
-	_write_reference_material(texel, Vector3(sample.x, sample.y, sample.z), surface, context)
-
-
 static func _reference_matches_frame(surface: Dictionary, point: Vector3, texel: int, context: Dictionary) -> bool:
 	var frame: VoxelFrame = context["frame"]
 	if frame == null:
@@ -883,26 +918,13 @@ static func _reference_matches_frame(surface: Dictionary, point: Vector3, texel:
 	for component in STRIDE:
 		if values[first_base + component] != values[second_base + component] or values[first_base + component] != values[third_base + component]:
 			return false
-	var inside: bool = context["inside"][texel] != 0
-	var normal: Vector3 = context["axis"]
-	if inside:
-		normal = context["triangle_normals"][context["shape_triangles"][texel]]
+	var normal: Vector3 = context["sample_normals"][texel]
 	var cell := Vector3i((point - normal * 0.5).round())
 	var material := _frame_material(frame, point, normal, cell, context["cell_materials"])
 	for component in STRIDE:
 		if absf(values[first_base + component] - material[component]) > 0.0001:
 			return false
 	return true
-
-
-static func _texel_chart_point(x: int, y: int, context: Dictionary) -> Vector3:
-	var origin: Vector3 = context["origin"]
-	var tangent: Vector3 = context["tangent"]
-	var bitangent: Vector3 = context["bitangent"]
-	var minimum: Vector2 = context["minimum"]
-	var density: float = context["density"]
-	var offset := minimum + Vector2(x + 0.5, y + 0.5) / density
-	return origin + tangent * offset.x + bitangent * offset.y
 
 
 static func _write_reference_material(texel: int, weights: Vector3, surface: Dictionary, context: Dictionary) -> void:

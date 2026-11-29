@@ -173,27 +173,49 @@ func _dilate_mask(mask: PackedByteArray, dimensions: Vector2i, border: int) -> P
 
 func _bitmap_pack(side: int, order: Array, commit: bool) -> Vector2i:
 	var occupancy_words := ceili(float(side) / float(WORD_BITS)) + 1
-	var rows: Array[PackedInt64Array] = []
-	rows.resize(side)
-	for y in side:
-		var row := PackedInt64Array()
-		row.resize(occupancy_words)
-		rows[y] = row
+	var grid := PackedInt64Array()
+	grid.resize(side * occupancy_words)
 	var current_row := 0
 	var used := Vector2i.ZERO
 	for item in order:
 		var width: int = item.width
 		var height: int = item.height
+		var item_words: int = item.words
+		var item_bits: PackedInt64Array = item.bits
 		if width > side:
 			return Vector2i.ZERO
 		var placed := false
 		while current_row + height <= side:
 			var x := 0
 			while x + width <= side:
-				if _bitmap_fits(rows, x, current_row, item):
+				var word_index := x / WORD_BITS
+				var shift := x % WORD_BITS
+				var fits := true
+				for r in height:
+					var base := (current_row + r) * occupancy_words + word_index
+					var item_base := r * item_words
+					for k in item_words:
+						var value := item_bits[item_base + k]
+						if value == 0:
+							continue
+						if shift == 0:
+							if grid[base + k] & value != 0:
+								fits = false
+								break
+						else:
+							if grid[base + k] & ((value << shift) & WORD_MASK) != 0:
+								fits = false
+								break
+							var high := value >> (WORD_BITS - shift)
+							if high != 0 and grid[base + k + 1] & high != 0:
+								fits = false
+								break
+					if not fits:
+						break
+				if fits:
 					if commit:
 						item.patch.position = Vector2i(x, current_row) + Vector2i.ONE * padding
-					_bitmap_mark(rows, x, current_row, item)
+					_bitmap_mark(grid, occupancy_words, x, current_row, item)
 					used.x = maxi(used.x, x + width)
 					used.y = maxi(used.y, current_row + height)
 					placed = true
@@ -207,48 +229,24 @@ func _bitmap_pack(side: int, order: Array, commit: bool) -> Vector2i:
 	return used
 
 
-func _bitmap_fits(rows: Array[PackedInt64Array], x: int, y: int, item: Dictionary) -> bool:
+func _bitmap_mark(grid: PackedInt64Array, words_per_row: int, x: int, y: int, item: Dictionary) -> void:
 	var words: int = item.words
 	var bits: PackedInt64Array = item.bits
 	var height: int = item.height
 	var word_index := x / WORD_BITS
 	var shift := x % WORD_BITS
 	for r in height:
-		var base := r * words
+		var base := (y + r) * words_per_row + word_index
+		var item_base := r * words
 		for k in words:
-			var value := bits[base + k]
+			var value := bits[item_base + k]
 			if value == 0:
 				continue
 			if shift == 0:
-				if rows[y + r][word_index + k] & value != 0:
-					return false
+				grid[base + k] |= value
 			else:
-				var low := (value << shift) & WORD_MASK
-				var high := value >> (WORD_BITS - shift)
-				if rows[y + r][word_index + k] & low != 0:
-					return false
-				if high != 0 and rows[y + r][word_index + k + 1] & high != 0:
-					return false
-	return true
-
-
-func _bitmap_mark(rows: Array[PackedInt64Array], x: int, y: int, item: Dictionary) -> void:
-	var words: int = item.words
-	var bits: PackedInt64Array = item.bits
-	var height: int = item.height
-	var word_index := x / WORD_BITS
-	var shift := x % WORD_BITS
-	for r in height:
-		var base := r * words
-		for k in words:
-			var value := bits[base + k]
-			if value == 0:
-				continue
-			if shift == 0:
-				rows[y + r][word_index + k] |= value
-			else:
-				rows[y + r][word_index + k] |= (value << shift) & WORD_MASK
-				rows[y + r][word_index + k + 1] |= value >> (WORD_BITS - shift)
+				grid[base + k] |= (value << shift) & WORD_MASK
+				grid[base + k + 1] |= value >> (WORD_BITS - shift)
 
 
 func bake(checkpoint: Callable) -> Error:
@@ -280,6 +278,8 @@ func bake(checkpoint: Callable) -> Error:
 			mask_texels += item.mask_texels
 			masked_dilated += item.dilated_texels
 			masked_profile += item.profile_texels
+	var item_us := Time.get_ticks_usec() - order_started
+	var search_started := Time.get_ticks_usec()
 	var order := items.duplicate()
 	var use_area := items.size() > 256
 	order.sort_custom(func(a, b):
@@ -328,9 +328,9 @@ func bake(checkpoint: Callable) -> Error:
 		return ERR_OUT_OF_MEMORY
 	size = Vector2i(best_side, best_side)
 	var pack_us := Time.get_ticks_usec() - pack_started
-	var order_us := pack_started - order_started
+	var search_us := pack_started - search_started
 	if profile:
-		print("MEASURE atlas_layout: side=%d used=%s attempts=%d layout_ms=%d pack_ms=%d" % [best_side, packed, attempts, order_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_layout: side=%d used=%s attempts=%d item_ms=%d search_ms=%d pack_ms=%d" % [best_side, packed, attempts, item_us / 1000, search_us / 1000, pack_us / 1000])
 		print("MEASURE atlas_masks: masked=%d mask_fill=%.3f dilate_fill=%.3f profile_fill=%.3f floor_fill=%.3f floor=%d" % [masked_patches, float(mask_texels) / float(maxi(1, masked_area)), float(masked_dilated) / float(maxi(1, masked_area)), float(masked_profile) / float(maxi(1, masked_dilated)), float(floor) / float(maxi(1, padded_area)), floor])
 	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
@@ -401,7 +401,7 @@ func bake(checkpoint: Callable) -> Error:
 	emission.flip_y()
 	var flip_us := Time.get_ticks_usec() - fill_started - fill_us
 	if profile:
-		print("MEASURE atlas_bake: size=%s patches=%d order_ms=%d alloc_ms=%d fill_ms=%d flip_ms=%d" % [size, patches.size(), order_us / 1000, alloc_us / 1000, fill_us / 1000, flip_us / 1000])
+		print("MEASURE atlas_bake: size=%s patches=%d item_ms=%d search_ms=%d alloc_ms=%d fill_ms=%d flip_ms=%d" % [size, patches.size(), item_us / 1000, search_us / 1000, alloc_us / 1000, fill_us / 1000, flip_us / 1000])
 	patch_ids.clear()
 	for patch in patches:
 		patch.materials = PackedFloat32Array()

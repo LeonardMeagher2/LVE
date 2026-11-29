@@ -237,7 +237,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		_task_entries = entries
 		_task_results = {}
 		if entries.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_build_chunk_pair, entries.size(), -1, false, "export chunks")
+			var group := WorkerThreadPool.add_group_task(_build_chunk_pair, entries.size(), -1, true, "export chunks")
 			WorkerThreadPool.wait_for_group_task_completion(group)
 		else:
 			for index in entries.size():
