@@ -93,6 +93,8 @@ var profile := false
 var sample_us := 0
 var field_us := 0
 var cells_us := 0
+var cells_seen := 0
+var cells_active := 0
 var drop_us := 0
 var normals_us := 0
 var merge_us := 0
@@ -488,6 +490,8 @@ func _build_surfaces(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 	if profile:
 		field_us += Time.get_ticks_usec() - field_started
 	var cells_started := Time.get_ticks_usec() if profile else 0
+	cells_seen = 0
+	cells_active = 0
 	var corner_steps := PackedInt32Array()
 	corner_steps.resize(8)
 	for corner in 8:
@@ -495,6 +499,8 @@ func _build_surfaces(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 	for z in range(-MESH_PADDING, CHUNK_SIZE + 1):
 		for y in range(-MESH_PADDING, CHUNK_SIZE + 1):
 			for x in range(-MESH_PADDING, CHUNK_SIZE + 1):
+				if profile:
+					cells_seen += 1
 				var origin := (x + SAMPLE_PADDING) + SAMPLE_SIZE * ((y + SAMPLE_PADDING) + SAMPLE_SIZE * (z + SAMPLE_PADDING))
 				var bits := 0
 				var cell_material := -1
@@ -511,6 +517,8 @@ func _build_surfaces(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 						cell_mixed = true
 				if bits == 0 or bits == 255:
 					continue
+				if profile:
+					cells_active += 1
 				var cell := Vector3i(x, y, z)
 				var state_x := 0 if x <= 0 else (2 if x >= CHUNK_SIZE - 2 else 1)
 				var state_y := 0 if y <= 0 else (2 if y >= CHUNK_SIZE - 2 else 1)

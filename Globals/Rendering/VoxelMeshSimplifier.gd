@@ -114,7 +114,9 @@ func _dissolve_smooth_vertices(positions: PackedVector3Array, normals: PackedVec
 				incident.resize(write)
 		if incident.size() < 3:
 			continue
+		var vertex_started := Time.get_ticks_usec() if profile else 0
 		var added := _dissolve_vertex(vertex, triangles, positions, normals, colors, materials, triangle_normals, vertex_triangles, removed)
+		_profile_add("vertex_total", vertex_started)
 		if added.is_empty():
 			continue
 		for triangle_index: int in incident:
@@ -301,7 +303,9 @@ func _dissolve_vertex(vertex: int, triangles: PackedInt32Array, positions: Packe
 	_dissolve_removed_normal = normals[vertex]
 	_dissolve_removed_colour = colors[vertex]
 	_dissolve_removed_position = removed_position
+	var triangulate_started := Time.get_ticks_usec() if profile else 0
 	var list := _dissolve_triangulate(count)
+	_profile_add("vertex_triangulate", triangulate_started)
 	if list.is_empty():
 		return PackedInt32Array()
 	var diagonal_keys := PackedInt64Array()
@@ -319,11 +323,13 @@ func _dissolve_vertex(vertex: int, triangles: PackedInt32Array, positions: Packe
 				return PackedInt32Array()
 			diagonal_keys.append(key)
 	var covered := false
+	var check_started := Time.get_ticks_usec() if profile else 0
 	for index in range(0, list.size(), 3):
 		if not _dissolve_triangle_check(list[index], list[index + 1], list[index + 2]):
 			return PackedInt32Array()
 		if _triangle_covers:
 			covered = true
+	_profile_add("vertex_check", check_started)
 	if not covered:
 		return PackedInt32Array()
 	for key: int in diagonal_keys:

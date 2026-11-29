@@ -838,7 +838,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		mesh_job.ignore_materials = true
 		mesh_job.run()
 		if profile:
-			print("MEASURE chunk_shape: sample=%d field=%d cells=%d drop=%d normals=%d merge=%d dissolve=%d" % [mesh_job.sample_us, mesh_job.field_us, mesh_job.cells_us, mesh_job.drop_us, mesh_job.normals_us, mesh_job.merge_us, mesh_job.dissolve_us])
+			print("MEASURE chunk_shape: sample=%d field=%d cells=%d seen=%d active=%d drop=%d normals=%d merge=%d dissolve=%d" % [mesh_job.sample_us, mesh_job.field_us, mesh_job.cells_us, mesh_job.cells_seen, mesh_job.cells_active, mesh_job.drop_us, mesh_job.normals_us, mesh_job.merge_us, mesh_job.dissolve_us])
 		var positions: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_NORMAL]
 		var colors: PackedColorArray = mesh_job.surface_arrays[Mesh.ARRAY_COLOR]
