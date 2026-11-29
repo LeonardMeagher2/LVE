@@ -92,8 +92,6 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 		var source_positions: PackedVector3Array = source_arrays[Mesh.ARRAY_VERTEX]
 		var source_normals: PackedVector3Array = source_arrays[Mesh.ARRAY_NORMAL]
 		var source_indices: PackedInt32Array = source_arrays[Mesh.ARRAY_INDEX]
-		var chunk_materials := {}
-		var chunk_materials_chunk: VoxelFrame.Chunk = null
 		for offset in range(0, source_indices.size(), 6):
 			if not checkpoint.call(offset / 6):
 				return null
@@ -119,34 +117,29 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 				if not groups.has(plane_key):
 					groups[plane_key] = {"plane": plane, "cells": {}, "materials": [], "material_ids": {}, "normals": {}}
 				plane_group = groups[plane_key]
+			var quad_material: PackedFloat32Array
+			if frame:
+				var anchor := origin + world_origin
+				anchor[axis] -= plane.y * 0.5
+				anchor[column_axis] += 0.5
+				anchor[row_axis] += 0.5
+				var anchor_cell := Vector3i(anchor.round())
+				var anchor_chunk: VoxelFrame.Chunk = frame.chunks[VoxelFrame.chunk_position(anchor_cell)]
+				quad_material = anchor_chunk.get_material(anchor_cell)
+			else:
+				quad_material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
 			for y in height:
 				if not checkpoint.call(offset / 6):
 					return null
 				for x in width:
 					var point := start + Vector2i(x, y)
-					var material: PackedFloat32Array
-					var cell := Vector3i.ZERO
-					if frame:
+					var material := quad_material
+					if frame and cell_materials != null:
 						var sample := origin + world_origin
 						sample[axis] -= plane.y * 0.5
 						sample[column_axis] += x + 0.5
 						sample[row_axis] += y + 0.5
-						cell = Vector3i(sample.round())
-						var chunk: VoxelFrame.Chunk = frame.chunks[VoxelFrame.chunk_position(cell)]
-						if chunk != chunk_materials_chunk:
-							chunk_materials_chunk = chunk
-							chunk_materials = {}
-						var cell_material_id := chunk.material_id(cell)
-						var cached_material: Variant = chunk_materials.get(cell_material_id)
-						if cached_material is PackedFloat32Array:
-							material = cached_material
-						else:
-							material = chunk.get_material(cell)
-							chunk_materials[cell_material_id] = material
-						if cell_materials != null:
-							cell_materials[cell] = material
-					else:
-						material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
+						cell_materials[Vector3i(sample.round())] = material
 					if projected:
 						var material_id: int = plane_group.material_ids.get(material, -1)
 						if material_id < 0:
