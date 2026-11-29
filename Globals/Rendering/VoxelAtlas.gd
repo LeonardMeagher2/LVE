@@ -255,7 +255,6 @@ func bake(checkpoint: Callable) -> Error:
 	var order_started := Time.get_ticks_usec()
 	var items: Array[Dictionary] = []
 	var widest := 0
-	var total_width := 0
 	var padded_area := 0
 	var masked_patches := 0
 	var masked_area := 0

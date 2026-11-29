@@ -345,7 +345,6 @@ static func _plane_uv(group: Dictionary, point: Vector2) -> Vector2:
 	return (point - Vector2(origin)) / Vector2(texel_size)
 
 
-static var EMPTY_DICT := {}
 static var profile := false
 
 

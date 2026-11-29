@@ -6,7 +6,6 @@ const MAX_PATCH_SIZE := 4096
 const CHART_TRIANGLE_LIMIT := 65536
 const AREA_EPSILON := 0.00000000000001
 const BARY_EPSILON := 0.00001
-const SAT_EPSILON := 0.000001
 const UV_QUANTUM := 1024.0
 const PROJECT_MIN_DOT := 0.95
 const STABLE_PLANE_DOT := 0.9999
@@ -62,7 +61,7 @@ static func build(positions: PackedVector3Array, normals: PackedVector3Array, in
 	var edges := _edge_triangles(indices, vertex_ids)
 	_profile_add("edges", edges_started)
 	var charts_started := Time.get_ticks_usec()
-	var charts := _build_charts(positions, indices, vertex_ids, edges, density, checkpoint, stable_triangles)
+	var charts := _build_charts(positions, indices, vertex_ids, edges, checkpoint, stable_triangles)
 	_profile_add("charts", charts_started)
 	if profile:
 		print("MEASURE chart_partition: charts=%d charts_ms=%d" % [charts.size(), int(profile_us.get("charts", 0)) / 1000])
@@ -192,7 +191,7 @@ static func _edge_triangles(indices: PackedInt32Array, vertex_ids: PackedInt32Ar
 	return edges
 
 
-static func _build_charts(positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, edges: Dictionary, density: float, checkpoint: Callable, stable_triangles := PackedByteArray()) -> Array:
+static func _build_charts(positions: PackedVector3Array, indices: PackedInt32Array, vertex_ids: PackedInt32Array, edges: Dictionary, checkpoint: Callable, stable_triangles := PackedByteArray()) -> Array:
 	var triangle_count := indices.size() / 3
 	var stable_mode := stable_triangles.size() == triangle_count
 	var triangle_normals := PackedVector3Array()
@@ -236,7 +235,7 @@ static func _build_charts(positions: PackedVector3Array, indices: PackedInt32Arr
 			var count := mini(CHART_TRIANGLE_LIMIT, triangles.size() - start)
 			var batch: Array = triangles.slice(start, start + count)
 			var stable: bool = stable_mode and stable_triangles[batch[0]] != 0
-			charts.append(_new_component(batch, positions, indices, density, stable))
+			charts.append(_new_component(batch, positions, indices, stable))
 			start += count
 	return charts
 
@@ -263,7 +262,7 @@ static func _join_charts(parents: Array[int], first: int, second: int) -> void:
 		parents[second_root] = first_root
 
 
-static func _new_component(triangles: Array, positions: PackedVector3Array, indices: PackedInt32Array, density: float, stable: bool) -> Dictionary:
+static func _new_component(triangles: Array, positions: PackedVector3Array, indices: PackedInt32Array, stable: bool) -> Dictionary:
 	var axis := Vector3.ZERO
 	for triangle: int in triangles:
 		var first := positions[indices[triangle * 3]]
@@ -285,7 +284,7 @@ static func _new_component(triangles: Array, positions: PackedVector3Array, indi
 		points[triangle] = projected
 		minimum = minimum.min(projected[0]).min(projected[1]).min(projected[2])
 		maximum = maximum.max(projected[0]).max(projected[1]).max(projected[2])
-	return {"triangles": triangles, "points": points, "origin": origin, "axis": axis, "tangent": tangent, "bitangent": bitangent, "stable": stable, "min": minimum, "max": maximum, "density": density}
+	return {"triangles": triangles, "points": points, "origin": origin, "axis": axis, "tangent": tangent, "bitangent": bitangent, "stable": stable, "min": minimum, "max": maximum}
 
 
 static func _axis_tangent(normal: Vector3) -> Vector3:
@@ -471,7 +470,6 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, indice
 
 static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, material_reference, checkpoint: Callable, density: float) -> Dictionary:
 	var init_started := Time.get_ticks_usec()
-	chart.density = density
 	var lattice_phase := 0.5 if int(density) % 2 == 0 else 0.0
 	var projected_origin := Vector2(chart.origin.dot(chart.tangent), chart.origin.dot(chart.bitangent))
 	var first_texel := Vector2i(floori((projected_origin.x + chart.min.x) * density - lattice_phase + 0.5), floori((projected_origin.y + chart.min.y) * density - lattice_phase + 0.5))
@@ -558,7 +556,6 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 		var texel: int = fill.texel
 		var triangle: int = fill.triangle
 		var weights: Vector3 = fill.weights
-		var points: PackedVector2Array = chart.points[triangle]
 		var first := indices[triangle * 3]
 		var second := indices[triangle * 3 + 1]
 		var third := indices[triangle * 3 + 2]
