@@ -15,6 +15,7 @@ var emission: Image
 var emission_energy := 1.0
 var has_transparency := false
 var profile := false
+var thread_budget := 0
 var pack_side_us := 0
 var pack_side_max_us := 0
 
@@ -380,6 +381,12 @@ func _fill_items_task(index: int, step: int, context: Dictionary) -> void:
 		context["lock"].unlock()
 
 
+func _task_count(elements: int) -> int:
+	if thread_budget <= 0:
+		return -1
+	return clampi(elements, 1, thread_budget)
+
+
 func bake(checkpoint: Callable) -> Error:
 	if patches.is_empty():
 		return OK
@@ -400,7 +407,8 @@ func bake(checkpoint: Callable) -> Error:
 		"full_floor": 0,
 	}
 	var pack_step := maxi(1, ceili(float(patches.size()) / 8.0))
-	var item_group := WorkerThreadPool.add_group_task(_pack_items_task.bind(pack_step, pack_context), ceili(float(patches.size()) / float(pack_step)), -1, true, "atlas pack items")
+	var item_tasks := ceili(float(patches.size()) / float(pack_step))
+	var item_group := WorkerThreadPool.add_group_task(_pack_items_task.bind(pack_step, pack_context), item_tasks, _task_count(item_tasks), true, "atlas pack items")
 	WorkerThreadPool.wait_for_group_task_completion(item_group)
 	var widest: int = pack_context["widest"]
 	var padded_area: int = pack_context["padded_area"]
@@ -460,7 +468,7 @@ func bake(checkpoint: Callable) -> Error:
 			"position_results": position_results,
 			"lock": Mutex.new(),
 		}
-		var group := WorkerThreadPool.add_group_task(_pack_side_task.bind(context), batch.size(), -1, true, "atlas pack")
+		var group := WorkerThreadPool.add_group_task(_pack_side_task.bind(context), batch.size(), _task_count(batch.size()), true, "atlas pack")
 		WorkerThreadPool.wait_for_group_task_completion(group)
 		attempts += batch.size()
 		for offset in count:
@@ -540,7 +548,8 @@ func bake(checkpoint: Callable) -> Error:
 		"blit_us": 0,
 	}
 	var fill_step := maxi(1, ceili(float(items.size()) / 8.0))
-	var fill_group := WorkerThreadPool.add_group_task(_fill_items_task.bind(fill_step, fill_context), ceili(float(items.size()) / float(fill_step)), -1, true, "atlas fill")
+	var fill_tasks := ceili(float(items.size()) / float(fill_step))
+	var fill_group := WorkerThreadPool.add_group_task(_fill_items_task.bind(fill_step, fill_context), fill_tasks, _task_count(fill_tasks), true, "atlas fill")
 	WorkerThreadPool.wait_for_group_task_completion(fill_group)
 	if not checkpoint.call(items.size()):
 		return ERR_UNAVAILABLE

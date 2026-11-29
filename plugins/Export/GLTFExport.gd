@@ -47,6 +47,7 @@ class ExportJob extends VoxelFrame.EditJob:
 	var static_mesh_reuses := 0
 	var profile := false
 	var chart_profile := false
+	var thread_budget := 0
 	var chart_verbose := false
 	var profile_us := {}
 	var _task_lock := Mutex.new()
@@ -73,6 +74,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				return
 		shared_atlas = ATLAS.new()
 		shared_atlas.profile = profile
+		shared_atlas.thread_budget = thread_budget
 		shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
 		shared_atlas.compress_uniform = mesh_style == 0
 		var completed := 0
@@ -217,6 +219,11 @@ class ExportJob extends VoxelFrame.EditJob:
 				parts.append("%s_ms=%d" % [key, int(profile_us.get(key, 0)) / 1000])
 			print("MEASURE export_profile: %s" % ", ".join(parts))
 
+	func _task_count(elements: int) -> int:
+		if thread_budget <= 0:
+			return -1
+		return clampi(elements, 1, thread_budget)
+
 	func _profile_add(key: String, started: int) -> void:
 		if not profile:
 			return
@@ -233,7 +240,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				print("MEASURE dynamic_key: index=%d hash=%d vertices=%d triangles=%d" % [payload["frame_index"], hash(_stable_key(input[0], input[4])), input[0].size(), input[4].size() / 3])
 		var started := Time.get_ticks_usec()
 		if pending.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_simplify_pending_task.bind(pending), pending.size(), -1, true, "simplify frames")
+			var group := WorkerThreadPool.add_group_task(_simplify_pending_task.bind(pending), pending.size(), _task_count(pending.size()), true, "simplify frames")
 			WorkerThreadPool.wait_for_group_task_completion(group)
 		else:
 			for index in pending.size():
@@ -272,7 +279,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				work.append([payload, index])
 		var started := Time.get_ticks_usec()
 		if work.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_build_marching_chunk.bind(work), work.size(), -1, true, "export chunks")
+			var group := WorkerThreadPool.add_group_task(_build_marching_chunk.bind(work), work.size(), _task_count(work.size()), true, "export chunks")
 			WorkerThreadPool.wait_for_group_task_completion(group)
 		else:
 			for index in work.size():
@@ -465,7 +472,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			return
 		var started := Time.get_ticks_usec()
 		if work.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_bake_chart_work.bind(jobs, work), work.size(), -1, true, "bake charts")
+			var group := WorkerThreadPool.add_group_task(_bake_chart_work.bind(jobs, work), work.size(), _task_count(work.size()), true, "bake charts")
 			WorkerThreadPool.wait_for_group_task_completion(group)
 		else:
 			_bake_chart_work(0, jobs, work)
@@ -1122,6 +1129,11 @@ class ExportJob extends VoxelFrame.EditJob:
 		return SURFACE.merge(arrays, checkpoint)
 
 
+static func interactive_thread_budget() -> int:
+	var cores := OS.get_processor_count()
+	return maxi(1, cores - maxi(2, cores / 4))
+
+
 func cancel() -> void:
 	if _export_job and _export_job.worker_task_id >= 0:
 		_export_job.cancel()
@@ -1134,6 +1146,7 @@ func export_gltf(path: String, center_origin := true, tag_index := -1, overrides
 		return ERR_BUSY
 	State.stop()
 	var job := ExportJob.new()
+	job.thread_budget = interactive_thread_budget()
 	job.center_origin = center_origin
 	job.smooth_normals = bool(overrides.get("smooth_normals", State.document.smooth_normals))
 	job.unlit = bool(overrides.get("unlit", false))
