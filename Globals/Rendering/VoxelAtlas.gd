@@ -259,6 +259,46 @@ func _bitmap_mark(grid: PackedInt64Array, words_per_row: int, x: int, y: int, it
 				grid[base + k + 1] |= value >> (WORD_BITS - shift)
 
 
+func _pack_items_task(index: int, step: int, context: Dictionary) -> void:
+	var patches: Array = context["patches"]
+	var items: Array = context["items"]
+	var start := index * step
+	var end := mini(start + step, patches.size())
+	var widest := 0
+	var padded_area := 0
+	var masked_patches := 0
+	var masked_area := 0
+	var mask_texels := 0
+	var masked_dilated := 0
+	var masked_profile := 0
+	var full_floor := 0
+	for item_index in range(start, end):
+		var item := _pack_item(patches[item_index])
+		items[item_index] = item
+		var item_width: int = item.width
+		widest = maxi(widest, item_width)
+		var box_area: int = item_width * item.height
+		padded_area += box_area
+		if item.mask.is_empty():
+			full_floor += box_area
+		else:
+			masked_patches += 1
+			masked_area += box_area
+			mask_texels += item.mask_texels
+			masked_dilated += item.dilated_texels
+			masked_profile += item.profile_texels
+	context["lock"].lock()
+	context["widest"] = maxi(int(context["widest"]), widest)
+	context["padded_area"] = int(context["padded_area"]) + padded_area
+	context["masked_patches"] = int(context["masked_patches"]) + masked_patches
+	context["masked_area"] = int(context["masked_area"]) + masked_area
+	context["mask_texels"] = int(context["mask_texels"]) + mask_texels
+	context["masked_dilated"] = int(context["masked_dilated"]) + masked_dilated
+	context["masked_profile"] = int(context["masked_profile"]) + masked_profile
+	context["full_floor"] = int(context["full_floor"]) + full_floor
+	context["lock"].unlock()
+
+
 func _fill_items_task(index: int, step: int, context: Dictionary) -> void:
 	var items: Array = context["items"]
 	var albedo: PackedByteArray = context["albedo"]
@@ -331,30 +371,32 @@ func bake(checkpoint: Callable) -> Error:
 	if patches.is_empty():
 		return OK
 	var order_started := Time.get_ticks_usec()
-	var items: Array[Dictionary] = []
-	var widest := 0
-	var padded_area := 0
-	var masked_patches := 0
-	var masked_area := 0
-	var mask_texels := 0
-	var masked_dilated := 0
-	var masked_profile := 0
-	var full_floor := 0
-	for patch in patches:
-		var item := _pack_item(patch)
-		items.append(item)
-		var item_width: int = item.width
-		widest = maxi(widest, item_width)
-		var box_area: int = item_width * item.height
-		padded_area += box_area
-		if item.mask.is_empty():
-			full_floor += box_area
-		else:
-			masked_patches += 1
-			masked_area += box_area
-			mask_texels += item.mask_texels
-			masked_dilated += item.dilated_texels
-			masked_profile += item.profile_texels
+	var items: Array = []
+	items.resize(patches.size())
+	var pack_context := {
+		"patches": patches,
+		"items": items,
+		"lock": Mutex.new(),
+		"widest": 0,
+		"padded_area": 0,
+		"masked_patches": 0,
+		"masked_area": 0,
+		"mask_texels": 0,
+		"masked_dilated": 0,
+		"masked_profile": 0,
+		"full_floor": 0,
+	}
+	var pack_step := maxi(1, ceili(float(patches.size()) / 8.0))
+	var item_group := WorkerThreadPool.add_group_task(_pack_items_task.bind(pack_step, pack_context), ceili(float(patches.size()) / float(pack_step)), -1, true, "atlas pack items")
+	WorkerThreadPool.wait_for_group_task_completion(item_group)
+	var widest: int = pack_context["widest"]
+	var padded_area: int = pack_context["padded_area"]
+	var masked_patches: int = pack_context["masked_patches"]
+	var masked_area: int = pack_context["masked_area"]
+	var mask_texels: int = pack_context["mask_texels"]
+	var masked_dilated: int = pack_context["masked_dilated"]
+	var masked_profile: int = pack_context["masked_profile"]
+	var full_floor: int = pack_context["full_floor"]
 	var item_us := Time.get_ticks_usec() - order_started
 	var search_started := Time.get_ticks_usec()
 	var order := items.duplicate()
@@ -381,29 +423,45 @@ func bake(checkpoint: Callable) -> Error:
 	var window := 3
 	var first := 0
 	var best_positions: Array = []
+	var speculative := {}
+	var lower_bound := maxi(widest, ceili(sqrt(float(floor))))
 	while first < sides.size() and best_side < 0:
 		var count := mini(window, sides.size() - first)
+		var batch: Array[int] = []
+		var grow_positions: Array[int] = []
+		for offset in count:
+			var grow_side: int = sides[first + offset]
+			grow_positions.append(batch.size())
+			batch.append(grow_side)
+			var shrink_side: int = grow_side - maxi(2, grow_side / 32)
+			if shrink_side >= lower_bound and not batch.has(shrink_side):
+				batch.append(shrink_side)
 		var results := []
-		results.resize(count)
+		results.resize(batch.size())
 		var position_results := []
-		position_results.resize(count)
+		position_results.resize(batch.size())
 		var context := {
-			"sides": sides.slice(first, first + count),
+			"sides": batch,
 			"order": order,
 			"results": results,
 			"position_results": position_results,
 			"lock": Mutex.new(),
 		}
-		var group := WorkerThreadPool.add_group_task(_pack_side_task.bind(context), count, -1, true, "atlas pack")
+		var group := WorkerThreadPool.add_group_task(_pack_side_task.bind(context), batch.size(), -1, true, "atlas pack")
 		WorkerThreadPool.wait_for_group_task_completion(group)
-		attempts += count
+		attempts += batch.size()
 		for offset in count:
-			var used: Vector2i = context["results"][offset]
+			var position: int = grow_positions[offset]
+			var used: Vector2i = context["results"][position]
 			if used.x > 0:
 				best_side = sides[first + offset]
 				best_used = used
-				best_positions = context["position_results"][offset]
+				best_positions = context["position_results"][position]
 				break
+		for position in batch.size():
+			if grow_positions.has(position):
+				continue
+			speculative[batch[position]] = [context["results"][position], context["position_results"][position]]
 		first += count
 	if best_side < 0:
 		return ERR_OUT_OF_MEMORY
@@ -416,13 +474,19 @@ func bake(checkpoint: Callable) -> Error:
 			best_side = smaller
 			best_used = candidate
 			best_positions = smaller_positions
-	var lower_bound := maxi(widest, ceili(sqrt(float(floor))))
 	var step := maxi(2, best_side / 32)
 	var candidate_side := best_side - step
 	while candidate_side >= lower_bound:
-		var shrink_positions := []
-		shrink_positions.resize(order.size())
-		var candidate_pack := _bitmap_pack(candidate_side, order, shrink_positions)
+		var candidate_pack: Vector2i
+		var shrink_positions: Array
+		if speculative.has(candidate_side):
+			var known: Array = speculative[candidate_side]
+			candidate_pack = known[0]
+			shrink_positions = known[1]
+		else:
+			shrink_positions = []
+			shrink_positions.resize(order.size())
+			candidate_pack = _bitmap_pack(candidate_side, order, shrink_positions)
 		if candidate_pack.x <= 0:
 			break
 		best_side = candidate_side
