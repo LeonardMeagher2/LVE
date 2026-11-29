@@ -181,7 +181,6 @@ Export settings support these keys.
 Older files can also hold `sprite_ortho`, `unlit`, and `ao`.
 The editor accepts these keys and ignores them.
 The sprite projection follows the export camera.
-Ambient occlusion strength is a document setting.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 

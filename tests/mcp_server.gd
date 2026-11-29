@@ -35,7 +35,7 @@ func _ready() -> void:
 	test("documents save and open", _save_open, "save_open")
 	test("new_document opens a new tab", _new_tab, "new_document")
 	test("frames and tags can be driven", _frames, "frames")
-	test("document settings set normals, AO, and size in one undo", _document_settings, "document_settings")
+	test("document settings set normals and size in one undo", _document_settings, "document_settings")
 	test("frames can be inserted, moved, and removed", _edit_frames, "edit_frames")
 	test("frame blocks add, move, and remove in one action", _batch_frames, "batch_frames")
 	test("tags can be added, renamed, ranged, looped, and removed", _edit_tags, "edit_tags")
