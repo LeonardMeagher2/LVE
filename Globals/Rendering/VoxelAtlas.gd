@@ -46,42 +46,66 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	return id
 
 
-func _shelf_pack(width: int, order: Array) -> Vector2i:
+func _skyline_pack(width: int, order: Array, commit: bool) -> Vector2i:
 	var border := padding * 2
-	var x := 0
-	var y := 0
-	var row_height := 0
-	var used_x := 0
+	var segments: Array[Vector3i] = [Vector3i(0, 0, width)]
+	var used := Vector2i.ZERO
 	for patch in order:
-		var padded: Vector2i = patch.size + Vector2i.ONE * border
-		if x + padded.x > width:
-			used_x = maxi(used_x, x)
-			y += row_height
-			x = 0
-			row_height = 0
-		patch.position = Vector2i(x, y) + Vector2i.ONE * padding
-		x += padded.x
-		row_height = maxi(row_height, padded.y)
-	used_x = maxi(used_x, x)
-	return Vector2i(used_x, y + row_height)
+		var rect: Vector2i = patch.size + Vector2i.ONE * border
+		if rect.x > width:
+			return Vector2i.ZERO
+		var best_x := -1
+		var best_y := 0
+		var best_top := 1 << 30
+		for segment in segments:
+			if segment.x + rect.x > width:
+				continue
+			var top := segment.y
+			for other in segments:
+				if other.x >= segment.x + rect.x:
+					break
+				if other.x >= segment.x:
+					top = maxi(top, other.y)
+			var candidate := top + rect.y
+			if candidate < best_top or (candidate == best_top and segment.x < best_x):
+				best_top = candidate
+				best_x = segment.x
+				best_y = top
+		if best_x < 0 or best_top > MAX_SIZE:
+			return Vector2i.ZERO
+		if commit:
+			patch.position = Vector2i(best_x, best_y) + Vector2i.ONE * padding
+		_skyline_raise(segments, best_x, rect.x, best_top)
+		used.x = maxi(used.x, best_x + rect.x)
+		used.y = maxi(used.y, best_top)
+	return used
 
 
-func _shelf_height(width: int, order: Array) -> int:
-	var border := padding * 2
-	var x := 0
-	var y := 0
-	var row_height := 0
-	for patch in order:
-		var padded: Vector2i = patch.size + Vector2i.ONE * border
-		if padded.x > width:
-			return -1
-		if x + padded.x > width:
-			y += row_height
-			x = 0
-			row_height = 0
-		x += padded.x
-		row_height = maxi(row_height, padded.y)
-	return y + row_height
+func _skyline_raise(segments: Array[Vector3i], x: int, rect_width: int, top: int) -> void:
+	var end := x + rect_width
+	var updated: Array[Vector3i] = []
+	var raised := false
+	for segment in segments:
+		var segment_end := segment.x + segment.z
+		if segment_end <= x or segment.x >= end:
+			updated.append(segment)
+			continue
+		if segment.x < x:
+			updated.append(Vector3i(segment.x, segment.y, x - segment.x))
+		if not raised:
+			updated.append(Vector3i(x, top, rect_width))
+			raised = true
+		if segment_end > end:
+			updated.append(Vector3i(end, segment.y, segment_end - end))
+	var merged: Array[Vector3i] = []
+	for segment in updated:
+		if not merged.is_empty():
+			var previous: Vector3i = merged[merged.size() - 1]
+			if previous.y == segment.y and previous.x + previous.z == segment.x:
+				merged[merged.size() - 1] = Vector3i(previous.x, previous.y, previous.z + segment.z)
+				continue
+		merged.append(segment)
+	segments.assign(merged)
 
 
 func bake(checkpoint: Callable) -> Error:
@@ -96,40 +120,59 @@ func bake(checkpoint: Callable) -> Error:
 	)
 	var widest := 0
 	var total_width := 0
+	var padded_area := 0
 	for patch in order:
 		var padded_width: int = patch.size.x + padding * 2
 		widest = maxi(widest, padded_width)
 		total_width += padded_width
+		padded_area += padded_width * (patch.size.y + padding * 2)
 	if widest > MAX_SIZE:
 		return ERR_OUT_OF_MEMORY
 	var width_limit := mini(MAX_SIZE, total_width)
-	var step := maxi(8, ceili(widest * 0.02))
-	var best_width := -1
-	var best_height := 0
+	var lower := mini(maxi(widest, ceili(sqrt(float(padded_area)))), width_limit)
+	var coarse_step := maxi(4, ceili(float(width_limit - lower) / 12.0))
+	var best_width := lower
+	var best_size := Vector2i.ZERO
 	var best_area := 1 << 60
-	var width := widest
-	while width <= width_limit:
-		var height := _shelf_height(width, order)
-		if height > 0 and height <= MAX_SIZE:
-			var packed_area := width * height
-			if packed_area < best_area:
-				best_area = packed_area
+	var width := lower
+	while true:
+		var candidate := _skyline_pack(width, order, false)
+		if candidate.x > 0:
+			var candidate_area := candidate.x * candidate.y
+			if candidate_area < best_area:
+				best_area = candidate_area
 				best_width = width
-				best_height = height
+				best_size = candidate
 		if width == width_limit:
 			break
-		width = mini(width_limit, width + step)
-	if best_width < 0:
+		width = mini(width_limit, width + coarse_step)
+	var refine_step := maxi(1, coarse_step / 8)
+	var refine_from := maxi(lower, best_width - coarse_step)
+	var refine_to := mini(width_limit, best_width + coarse_step)
+	width = refine_from
+	while width <= refine_to:
+		if width != best_width:
+			var candidate := _skyline_pack(width, order, false)
+			if candidate.x > 0:
+				var candidate_area := candidate.x * candidate.y
+				if candidate_area < best_area:
+					best_area = candidate_area
+					best_width = width
+					best_size = candidate
+		if width == refine_to:
+			break
+		width = mini(refine_to, width + refine_step)
+	if best_size.x <= 0:
 		return ERR_OUT_OF_MEMORY
 	var pack_started := Time.get_ticks_usec()
-	var packed := _shelf_pack(best_width, order)
+	var packed := _skyline_pack(best_width, order, true)
 	if packed.x <= 0 or packed.y <= 0:
 		return ERR_OUT_OF_MEMORY
 	size = packed
 	var pack_us := Time.get_ticks_usec() - pack_started
 	var order_us := pack_started - order_started
 	if profile:
-		print("MEASURE atlas_layout: width=%d shelf_height=%d packed=%s layout_ms=%d pack_ms=%d" % [best_width, best_height, packed, order_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_layout: width=%d scan_height=%d packed=%s layout_ms=%d pack_ms=%d" % [best_width, best_size.y, packed, order_us / 1000, pack_us / 1000])
 	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	orm = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
