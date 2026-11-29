@@ -143,8 +143,10 @@ static func triangulate(cells: Dictionary, protected: Dictionary = {}, checkpoin
 			var below_box: Cells = null
 			var above_box: Cells = null
 			if mask_box == null:
+				var split_count := 0
 				for cell: Vector2i in mask:
-					if live and not check.call(below.size() + above.size()):
+					split_count += 1
+					if live and (split_count & 4095) == 0 and not check.call(below.size() + above.size()):
 						return []
 					if cell.y < cut:
 						below[cell] = true
@@ -395,13 +397,18 @@ static func _contours(cells: Dictionary, protected: Dictionary, live: bool, chec
 	var edges := {}
 	var order := _ordered_cells(cells)
 	var starts: Array[Vector3i] = []
+	var neighbours := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+	var cell_count := 0
 	for cell: Vector2i in order:
-		if live and not check.call(starts.size()):
+		cell_count += 1
+		if live and (cell_count & 4095) == 0 and not check.call(starts.size()):
 			return []
-		var corners := [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
-		var neighbors := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+		var right := cell + Vector2i.RIGHT
+		var one := cell + Vector2i.ONE
+		var down := cell + Vector2i.DOWN
+		var corners := [cell, right, one, down]
 		for side in 4:
-			if not cells.has(cell + neighbors[side]):
+			if not cells.has(cell + neighbours[side]):
 				var start: Vector2i = corners[side]
 				var edge := Vector3i(start.x, start.y, side)
 				edges[edge] = true
