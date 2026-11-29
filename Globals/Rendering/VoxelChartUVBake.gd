@@ -366,8 +366,18 @@ static func _cover_triangles(chart: Dictionary, filled: PackedByteArray, size: V
 				if point.distance_squared_to(closest) > radius * radius:
 					continue
 				filled[texel] = 1
-				result.append({"texel": texel, "triangle": triangle, "weights": _triangle_weights(points, closest)})
+				var sample := _inside_sample(closest, points, density)
+				result.append({"texel": texel, "triangle": triangle, "weights": _triangle_weights(points, sample)})
 	return result
+
+
+static func _inside_sample(closest: Vector2, points: PackedVector2Array, density: float) -> Vector2:
+	var centroid := (points[0] + points[1] + points[2]) / 3.0
+	var offset := centroid - closest
+	var length := offset.length()
+	if length <= 0.0:
+		return closest
+	return closest + offset * minf(0.1, (0.25 / density) / length)
 
 
 static func _closest_triangle_point(point: Vector2, points: PackedVector2Array) -> Vector2:
@@ -575,6 +585,8 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 				continue
 			for offset_x in range(-1, 2):
 				if offset_x == 0 and offset_y == 0:
+					continue
+				if offset_x != 0 and offset_y != 0:
 					continue
 				var neighbor_x := source_x + offset_x
 				if neighbor_x < 0 or neighbor_x >= size.x:

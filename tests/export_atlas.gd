@@ -26,6 +26,7 @@ func _ready() -> void:
 	test("static blocky voxels keep their atlas UVs across animation frames", _stable_blocky_uvs, "stable_blocky_uvs", {"timeout": 30.0})
 	test("the chart projection preserves texel density and face orientation", _texel_density, "texel_density")
 	test("a thin triangle bleeds its own material into the atlas margin", _triangle_bleed, "triangle_bleed")
+	test("a chart edge keeps its own material in the gutter", _cover_edge_material, "cover_edge_material")
 	test("the atlas pads every patch for interpolation", _atlas_padding, "atlas_padding")
 	test("masked atlas patches nest inside each other's empty corners", _atlas_mask_packing, "atlas_mask_packing")
 
@@ -448,6 +449,32 @@ func _triangle_bleed() -> void:
 			var texel := Vector2i(uv * Vector2(atlas.size))
 			var color: Color = atlas.albedo.get_pixelv(texel)
 			expect(_near_color(color, Color.BLUE, 0.02), "the thin triangle keeps its own material")
+	)
+
+
+func _cover_edge_material() -> void:
+	var frame := VoxelFrame.new()
+	frame.set_cell(Vector3i.ZERO, VoxelFrame.material(Color.RED))
+	frame.set_cell(Vector3i.RIGHT, VoxelFrame.material(Color.BLUE))
+	var positions := PackedVector3Array([
+		Vector3(0.5, 0.5, -0.5), Vector3(0.5, 0.5, 0.5), Vector3(0.3, 0.5, 0.5),
+	])
+	var normals := PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	var indices := PackedInt32Array([0, 1, 2])
+	var atlas := ATLAS.new()
+	var arrays := CHART.build(positions, normals, indices, PackedInt32Array(), PackedFloat32Array(), frame, atlas, func(_progress): return true, 1.0, false)
+	step("Given a thin chart on a cell edge next to another material", func():
+		expect(not arrays.is_empty(), "the chart builds")
+		expect(atlas.bake(func(_progress): return true) == OK, "the atlas bakes")
+		expect(SURFACE.finish_shared_uvs(arrays, atlas, func(_progress): return true), "the UVs finish")
+	)
+	step("Then the cover texel at the chart edge keeps the chart material", func():
+		var uv: Variant = MESH_SAMPLES.uv_at(arrays, Vector3(0.4, 0.5, 0.2), Vector3.UP)
+		expect(uv != null, "the thin chart samples its UV")
+		if uv != null:
+			var texel := Vector2i(uv * Vector2(atlas.size))
+			var colour: Color = atlas.albedo.get_pixelv(texel)
+			expect(_near_color(colour, Color.RED, 0.02), "the edge texel keeps the red cell material")
 	)
 
 
