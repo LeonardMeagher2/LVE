@@ -326,6 +326,8 @@ class ExportJob extends VoxelFrame.EditJob:
 			var dynamic_started := Time.get_ticks_usec()
 			dynamic_mesh = _simplify_marching(split[1])
 			_profile_add("dynamic", dynamic_started)
+			if profile:
+				print("MEASURE dynamic_key: index=%d hash=%d vertices=%d triangles=%d" % [frame_index, hash(_stable_key(split[1][0], split[1][4])), split[1][0].size(), split[1][4].size() / 3])
 			use_cached_charts = not static_chart_cache.is_empty() and static_chart_cache.get("key") == static_cache.get("key")
 			var combine_started := Time.get_ticks_usec()
 			var combined := _combine_marching(static_mesh, dynamic_mesh)
