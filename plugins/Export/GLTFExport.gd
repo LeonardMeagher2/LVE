@@ -827,6 +827,7 @@ class ExportJob extends VoxelFrame.EditJob:
 
 	func _build_chunk_shape(frame: VoxelFrame, chunk_location: Vector3i) -> Array:
 		var mesh_job := VoxelMarchingMeshBuilder.new()
+		mesh_job.profile = profile
 		mesh_job.source_frame = frame
 		mesh_job.chunk_location = chunk_location
 		mesh_job.smooth_normals = smooth_normals
@@ -834,6 +835,8 @@ class ExportJob extends VoxelFrame.EditJob:
 		mesh_job.dissolve_limited = false
 		mesh_job.ignore_materials = true
 		mesh_job.run()
+		if profile:
+			print("MEASURE chunk_shape: sample=%d field=%d cells=%d drop=%d normals=%d merge=%d dissolve=%d" % [mesh_job.sample_us, mesh_job.field_us, mesh_job.cells_us, mesh_job.drop_us, mesh_job.normals_us, mesh_job.merge_us, mesh_job.dissolve_us])
 		var positions: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_NORMAL]
 		var colors: PackedColorArray = mesh_job.surface_arrays[Mesh.ARRAY_COLOR]
@@ -843,12 +846,15 @@ class ExportJob extends VoxelFrame.EditJob:
 
 	func _build_chunk_reference(frame: VoxelFrame, chunk_location: Vector3i, origin: Vector3) -> Array:
 		var reference_job := VoxelMarchingMeshBuilder.new()
+		reference_job.profile = profile
 		reference_job.source_frame = frame
 		reference_job.chunk_location = chunk_location
 		reference_job.skip_atlas = true
 		reference_job.skip_normals = true
 		reference_job.dissolve_limited = false
 		reference_job.run()
+		if profile:
+			print("MEASURE chunk_reference: sample=%d field=%d cells=%d drop=%d normals=%d merge=%d dissolve=%d" % [reference_job.sample_us, reference_job.field_us, reference_job.cells_us, reference_job.drop_us, reference_job.normals_us, reference_job.merge_us, reference_job.dissolve_us])
 		var source_positions: PackedVector3Array = reference_job.surface_arrays[Mesh.ARRAY_VERTEX]
 		var material_ids := reference_job.vertex_materials
 		if source_positions.is_empty() or material_ids.size() != source_positions.size():

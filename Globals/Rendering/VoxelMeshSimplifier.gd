@@ -1007,6 +1007,7 @@ func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Arr
 	var current_materials := materials
 	var current_indices := indices
 	for _iteration in iterations:
+		var register_started := Time.get_ticks_usec() if profile else 0
 		var triangles := current_indices.duplicate()
 		var vertex_triangles := {}
 		for triangle in current_indices.size() / 3:
@@ -1016,8 +1017,11 @@ func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Arr
 				if incident.is_empty():
 					vertex_triangles[vertex] = incident
 				incident.append(triangle)
+		_profile_add("straight_register", register_started)
 		var removed := {}
 		var changed := false
+		var search_us := 0
+		var scan_started := Time.get_ticks_usec() if profile else 0
 		for vertex: int in vertex_triangles:
 			var incident: Array = vertex_triangles[vertex]
 			if incident.size() < 3:
@@ -1052,16 +1056,18 @@ func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Arr
 			if order.size() < 4:
 				continue
 			var applied := false
+			var vertex_position := current_positions[vertex]
+			var pair_started := Time.get_ticks_usec() if profile else 0
 			for first_index in order.size():
 				if applied:
 					break
+				var first := order[first_index]
 				for second_index in range(first_index + 2, order.size()):
 					if first_index == 0 and second_index == order.size() - 1:
 						continue
-					var first := order[first_index]
 					var second := order[second_index]
-					var first_direction := (current_positions[first] - current_positions[vertex]).normalized()
-					var second_direction := (current_positions[second] - current_positions[vertex]).normalized()
+					var first_direction := (current_positions[first] - vertex_position).normalized()
+					var second_direction := (current_positions[second] - vertex_position).normalized()
 					if first_direction.dot(second_direction) > -0.999:
 						continue
 					var first_chain := PackedInt32Array()
@@ -1091,9 +1097,16 @@ func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Arr
 					changed = true
 					applied = true
 					break
+			if profile:
+				search_us += Time.get_ticks_usec() - pair_started
+		if profile:
+			_profile_add("straight_scan", scan_started)
+			_profile_add("straight_search", Time.get_ticks_usec() - search_us)
 		if not changed:
 			break
+		var compact_started := Time.get_ticks_usec() if profile else 0
 		var compacted := _compact_mesh(current_positions, current_normals, current_colors, current_materials, triangles, removed)
+		_profile_add("straight_compact", compact_started)
 		current_positions = compacted[0]
 		current_normals = compacted[1]
 		current_colors = compacted[2]
