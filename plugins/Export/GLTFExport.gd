@@ -243,7 +243,10 @@ class ExportJob extends VoxelFrame.EditJob:
 
 	func _simplify_pending_task(index: int, pending: Array) -> void:
 		var payload: Dictionary = pending[index]
+		var started := Time.get_ticks_usec() if profile else 0
 		var simplified := _simplify_marching(payload["dynamic_input"])
+		if profile:
+			print("MEASURE simplify_task: index=%d ms=%d" % [payload["frame_index"], (Time.get_ticks_usec() - started) / 1000])
 		_task_lock.lock()
 		payload["dynamic"] = simplified
 		_task_lock.unlock()
