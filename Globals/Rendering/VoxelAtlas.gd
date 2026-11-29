@@ -15,6 +15,8 @@ var emission: Image
 var emission_energy := 1.0
 var has_transparency := false
 var profile := false
+var pack_side_us := 0
+var pack_side_max_us := 0
 
 
 func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable(), mask := PackedByteArray()) -> int:
@@ -174,10 +176,15 @@ func _dilate_mask(mask: PackedByteArray, dimensions: Vector2i, border: int) -> P
 func _pack_side_task(index: int, context: Dictionary) -> void:
 	var positions := []
 	positions.resize(context["order"].size())
+	var started := Time.get_ticks_usec() if profile else 0
 	var used := _bitmap_pack(context["sides"][index], context["order"], positions)
+	var elapsed := Time.get_ticks_usec() - started if profile else 0
 	context["lock"].lock()
 	context["results"][index] = used
 	context["position_results"][index] = positions
+	if profile:
+		pack_side_us += elapsed
+		pack_side_max_us = maxi(pack_side_max_us, elapsed)
 	context["lock"].unlock()
 
 
@@ -501,7 +508,7 @@ func bake(checkpoint: Callable) -> Error:
 	var pack_us := Time.get_ticks_usec() - pack_started
 	var search_us := pack_started - search_started
 	if profile:
-		print("MEASURE atlas_layout: side=%d used=%s attempts=%d item_ms=%d search_ms=%d apply_ms=%d" % [best_side, best_used, attempts, item_us / 1000, search_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_layout: side=%d used=%s attempts=%d item_ms=%d search_ms=%d apply_ms=%d packs=%d pack_sum_ms=%d pack_max_ms=%d" % [best_side, best_used, attempts, item_us / 1000, search_us / 1000, pack_us / 1000, attempts, pack_side_us / 1000, pack_side_max_us / 1000])
 		print("MEASURE atlas_masks: masked=%d mask_fill=%.3f dilate_fill=%.3f profile_fill=%.3f floor_fill=%.3f floor=%d" % [masked_patches, float(mask_texels) / float(maxi(1, masked_area)), float(masked_dilated) / float(maxi(1, masked_area)), float(masked_profile) / float(maxi(1, masked_dilated)), float(floor) / float(maxi(1, padded_area)), floor])
 	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
