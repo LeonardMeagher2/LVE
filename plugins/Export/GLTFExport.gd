@@ -53,6 +53,7 @@ class ExportJob extends VoxelFrame.EditJob:
 	var _task_entries: Array = []
 	var _task_results: Dictionary = {}
 	var _task_lock := Mutex.new()
+	var _profile_lock := Mutex.new()
 	var _blocky_task_frame: VoxelFrame
 	var _blocky_task_locations: Array = []
 	var _blocky_task_results: Dictionary = {}
@@ -81,15 +82,14 @@ class ExportJob extends VoxelFrame.EditJob:
 		var min_position := Vector3(INF, INF, INF)
 		var max_position := Vector3(-INF, -INF, -INF)
 		var uv_vertex_count := 0
+		var pending: Array = []
 		for frame_index in frames.size():
 			var frame := frames[frame_index]
 			if mesh_style == 1:
-				var bounds := _build_marching_frame(frame, frame_index)
+				var prepared := _prepare_marching_frame(frame, frame_index)
 				if error != OK:
 					return
-				min_position = min_position.min(bounds[0])
-				max_position = max_position.max(bounds[1])
-				uv_vertex_count += bounds[2]
+				pending.append(prepared)
 				completed += frame.chunks.size()
 				continue
 			if frame_diff != null:
@@ -127,6 +127,16 @@ class ExportJob extends VoxelFrame.EditJob:
 				max_position = max_position.max(position)
 			frame_surfaces.append(blocky_mesh)
 			completed += frame.chunks.size()
+		if not pending.is_empty():
+			_simplify_pending_frames(pending)
+			for prepared: Dictionary in pending:
+				var bounds := _finish_marching_frame(prepared)
+				if error != OK:
+					return
+				min_position = min_position.min(bounds[0])
+				max_position = max_position.max(bounds[1])
+				uv_vertex_count += bounds[2]
+			pending = []
 		checkpoint(completed)
 		for frame_index in frame_surfaces.size():
 			if mesh_style == 1:
@@ -206,10 +216,35 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not profile:
 			return
 		var elapsed := Time.get_ticks_usec() - started
+		_profile_lock.lock()
 		profile_us[key] = int(profile_us.get(key, 0)) + elapsed
+		_profile_lock.unlock()
 		print("MEASURE export_stage: %s_ms=%d" % [key, elapsed / 1000])
 
-	func _build_marching_frame(frame: VoxelFrame, frame_index: int) -> Array:
+	func _simplify_pending_frames(pending: Array) -> void:
+		if profile:
+			for payload: Dictionary in pending:
+				var input: Array = payload["dynamic_input"]
+				print("MEASURE dynamic_key: index=%d hash=%d vertices=%d triangles=%d" % [payload["frame_index"], hash(_stable_key(input[0], input[4])), input[0].size(), input[4].size() / 3])
+		var started := Time.get_ticks_usec()
+		if pending.size() > 1:
+			var group := WorkerThreadPool.add_group_task(_simplify_pending_task.bind(pending), pending.size(), -1, true, "simplify frames")
+			WorkerThreadPool.wait_for_group_task_completion(group)
+		else:
+			for index in pending.size():
+				_simplify_pending_task(index, pending)
+		_profile_add("dynamic", started)
+
+
+	func _simplify_pending_task(index: int, pending: Array) -> void:
+		var payload: Dictionary = pending[index]
+		var simplified := _simplify_marching(payload["dynamic_input"])
+		_task_lock.lock()
+		payload["dynamic"] = simplified
+		_task_lock.unlock()
+
+
+	func _prepare_marching_frame(frame: VoxelFrame, frame_index: int) -> Dictionary:
 		if profile:
 			print("MEASURE export_frame: index=%d begin" % frame_index)
 		var positions := PackedVector3Array()
@@ -234,7 +269,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				entries.append([chunk_location, needs_shape, needs_reference])
 		if not checkpoint(completed):
 			error = ERR_UNAVAILABLE
-			return [Vector3.ZERO, Vector3.ZERO, 0]
+			return {}
 		_task_frame = frame
 		_task_entries = entries
 		_task_results = {}
@@ -253,7 +288,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		for chunk_location: Vector3i in locations:
 			if not checkpoint(completed):
 				error = ERR_UNAVAILABLE
-				return [Vector3.ZERO, Vector3.ZERO, 0]
+				return {}
 			var origin := Vector3(chunk_location * VoxelFrame.CHUNK_SIZE)
 			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
 			var pair: Array = built.get(chunk_location, [])
@@ -300,13 +335,13 @@ class ExportJob extends VoxelFrame.EditJob:
 			print("MEASURE export_chunks: shape_ms=%d reference_ms=%d chunks=%d" % [shape_us_total / 1000, reference_us_total / 1000, completed])
 		vertex_materials.resize(positions.size())
 		if indices.is_empty():
-			return [Vector3.ZERO, Vector3.ZERO, 0]
+			return {}
 		var weld_started := Time.get_ticks_usec()
 		var welded := _weld_marching(positions, normals, colors, vertex_materials, indices)
 		_profile_add("weld", weld_started)
 		if welded.is_empty():
 			error = ERR_UNAVAILABLE
-			return [Vector3.ZERO, Vector3.ZERO, 0]
+			return {}
 		positions = welded[0]
 		normals = welded[1]
 		colors = welded[2]
@@ -320,14 +355,46 @@ class ExportJob extends VoxelFrame.EditJob:
 			var split_started := Time.get_ticks_usec()
 			var split := _split_marching(positions, normals, colors, vertex_materials, indices)
 			_profile_add("split", split_started)
+			return {
+				"frame": frame,
+				"frame_index": frame_index,
+				"split": split,
+				"dynamic_input": split[1],
+				"reference_positions": reference_positions,
+				"reference_indices": reference_indices,
+				"reference_values": reference_values,
+			}
+		return {
+			"frame": frame,
+			"frame_index": frame_index,
+			"split": [],
+			"dynamic_input": [positions, normals, colors, vertex_materials, indices],
+			"reference_positions": reference_positions,
+			"reference_indices": reference_indices,
+			"reference_values": reference_values,
+		}
+
+
+	func _finish_marching_frame(payload: Dictionary) -> Array:
+		var frame: VoxelFrame = payload["frame"]
+		var frame_index: int = payload["frame_index"]
+		var split: Array = payload["split"]
+		var dynamic_mesh: Array = payload["dynamic"]
+		var reference_positions: PackedVector3Array = payload["reference_positions"]
+		var reference_indices: PackedInt32Array = payload["reference_indices"]
+		var reference_values: PackedFloat32Array = payload["reference_values"]
+		var positions: PackedVector3Array = dynamic_mesh[0]
+		var normals: PackedVector3Array = dynamic_mesh[1]
+		var colors: PackedColorArray = dynamic_mesh[2]
+		var vertex_materials: PackedInt32Array = dynamic_mesh[3]
+		var indices: PackedInt32Array = dynamic_mesh[4]
+		var stable_triangles := PackedByteArray()
+		var static_mesh: Array = []
+		var use_cached_charts := false
+		if frame_diff != null:
 			var static_started := Time.get_ticks_usec()
 			static_mesh = _stable_marching(split[0], frame_index)
 			_profile_add("static", static_started)
-			var dynamic_started := Time.get_ticks_usec()
-			dynamic_mesh = _simplify_marching(split[1])
-			_profile_add("dynamic", dynamic_started)
-			if profile:
-				print("MEASURE dynamic_key: index=%d hash=%d vertices=%d triangles=%d" % [frame_index, hash(_stable_key(split[1][0], split[1][4])), split[1][0].size(), split[1][4].size() / 3])
 			use_cached_charts = not static_chart_cache.is_empty() and static_chart_cache.get("key") == static_cache.get("key")
 			var combine_started := Time.get_ticks_usec()
 			var combined := _combine_marching(static_mesh, dynamic_mesh)
@@ -338,13 +405,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			vertex_materials = combined[3]
 			indices = combined[4]
 			stable_triangles = combined[5]
-		else:
-			var mesh := _simplify_marching([positions, normals, colors, vertex_materials, indices])
-			positions = mesh[0]
-			normals = mesh[1]
-			colors = mesh[2]
-			vertex_materials = mesh[3]
-			indices = mesh[4]
 		var reference_started := Time.get_ticks_usec()
 		var material_reference = null
 		if not reference_positions.is_empty():
