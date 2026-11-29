@@ -431,7 +431,7 @@ static func _bake_chart(chart: Dictionary, positions: PackedVector3Array, indice
 	if island.is_empty():
 		return {}
 	var patch_started := Time.get_ticks_usec()
-	var patch: int = atlas.add_patch(island.image, island.size, checkpoint)
+	var patch: int = atlas.add_patch(island.image, island.size, checkpoint, island.get("mask", PackedByteArray()))
 	_profile_add("patch_add", patch_started)
 	if patch < 0:
 		return {}
@@ -557,6 +557,7 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 	if use_reference_raster:
 		_rasterize_reference(chart, material_reference, positions, indices, triangle_normals, frame, density, minimum, size, filled, shape_depth, shape_points, shape_triangles, image, material_written, cell_materials, uniform_cells)
 	_profile_add("patch_reference", reference_started)
+	var mask := filled.duplicate()
 	var dilate_started := Time.get_ticks_usec()
 	var queue: Array[int] = []
 	for texel in filled.size():
@@ -588,7 +589,7 @@ static func _bake_chart_image(chart: Dictionary, positions: PackedVector3Array, 
 				filled[texel] = 1
 				queue.append(texel)
 	_profile_add("patch_dilate", dilate_started)
-	return {"image": image, "min": minimum, "size": size, "density": density}
+	return {"image": image, "min": minimum, "size": size, "density": density, "mask": mask}
 
 
 static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, triangle_normals: PackedVector3Array, triangle_areas: PackedFloat32Array, vertex_ids: PackedInt32Array, global_normals: Dictionary, stable_global_normals: Dictionary, smooth_field: bool, material_reference, atlas: RefCounted, density: float, checkpoint: Callable, uv_positions: PackedVector3Array, uv_normals: PackedVector3Array, uv_indices: PackedInt32Array, patch_ids: PackedInt32Array, local_uvs: PackedVector2Array) -> bool:
@@ -627,7 +628,7 @@ static func _bake_charts_parallel(charts: Array, positions: PackedVector3Array, 
 			var island: Dictionary = result[0]
 			if island.is_empty():
 				return false
-			var patch: int = atlas.add_patch(island.image, island.size, checkpoint)
+			var patch: int = atlas.add_patch(island.image, island.size, checkpoint, island.get("mask", PackedByteArray()))
 			if patch < 0:
 				return false
 			island.patch = patch

@@ -2,6 +2,8 @@ extends RefCounted
 
 
 const MAX_SIZE := 4096
+const WORD_BITS := 62
+const WORD_MASK := (1 << 62) - 1
 var patches: Array[Dictionary] = []
 var patch_ids := {}
 var size := Vector2i.ZERO
@@ -15,7 +17,7 @@ var has_transparency := false
 var profile := false
 
 
-func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable()) -> int:
+func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint := Callable(), mask := PackedByteArray()) -> int:
 	var uniform := compress_uniform
 	if uniform:
 		for base in range(VoxelFrame.MATERIAL_STRIDE, materials.size(), VoxelFrame.MATERIAL_STRIDE):
@@ -30,12 +32,37 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	if uniform:
 		materials = materials.slice(0, VoxelFrame.MATERIAL_STRIDE)
 		dimensions = Vector2i.ONE
+	if mask.size() != dimensions.x * dimensions.y:
+		mask = PackedByteArray()
+	else:
+		var full := true
+		for value in mask:
+			if value == 0:
+				full = false
+				break
+		if full:
+			mask = PackedByteArray()
 	var key := [dimensions, materials]
 	if patch_ids.has(key):
-		return patch_ids[key]
+		var existing_id: int = patch_ids[key]
+		var existing: Dictionary = patches[existing_id]
+		var current: PackedByteArray = existing.mask
+		if mask.is_empty():
+			existing.mask = PackedByteArray()
+		elif not current.is_empty():
+			var full := true
+			for index in mask.size():
+				if mask[index] != 0:
+					current[index] = 1
+			for value in current:
+				if value == 0:
+					full = false
+					break
+			existing.mask = PackedByteArray() if full else current
+		return existing_id
 	var id := patches.size()
 	patch_ids[key] = id
-	var patch := {"size": dimensions, "materials": materials, "position": Vector2i.ZERO}
+	var patch := {"size": dimensions, "materials": materials, "position": Vector2i.ZERO, "mask": mask}
 	patches.append(patch)
 	for base in range(0, materials.size(), VoxelFrame.MATERIAL_STRIDE):
 		if base % (VoxelFrame.MATERIAL_STRIDE * 4096) == 0 and checkpoint.is_valid() and not checkpoint.call(0):
@@ -46,133 +73,265 @@ func add_patch(materials: PackedFloat32Array, dimensions: Vector2i, checkpoint :
 	return id
 
 
-func _skyline_pack(width: int, order: Array, commit: bool) -> Vector2i:
+func _pack_item(patch: Dictionary) -> Dictionary:
+	var size: Vector2i = patch.size
 	var border := padding * 2
-	var segments: Array[Vector3i] = [Vector3i(0, 0, width)]
-	var used := Vector2i.ZERO
-	for patch in order:
-		var rect: Vector2i = patch.size + Vector2i.ONE * border
-		if rect.x > width:
-			return Vector2i.ZERO
-		var best_x := -1
-		var best_y := 0
-		var best_top := 1 << 30
-		for segment in segments:
-			if segment.x + rect.x > width:
+	var width := size.x + border
+	var height := size.y + border
+	var words := ceili(float(width) / float(WORD_BITS))
+	var item := {"patch": patch, "width": width, "height": height, "words": words, "bits": PackedInt64Array(), "mask": PackedByteArray(), "bottom": PackedInt32Array(), "top": PackedInt32Array(), "mask_texels": 0, "dilated_texels": 0, "profile_texels": 0, "area": width * height}
+	var bits := PackedInt64Array()
+	bits.resize(words * height)
+	var mask: PackedByteArray = patch.mask
+	if mask.is_empty():
+		for y in height:
+			var base := y * words
+			var remaining := width
+			for k in words:
+				var count := mini(remaining, WORD_BITS)
+				bits[base + k] = (1 << count) - 1
+				remaining -= count
+		var full_bottom := PackedInt32Array()
+		full_bottom.resize(width)
+		full_bottom.fill(0)
+		var full_top := PackedInt32Array()
+		full_top.resize(width)
+		full_top.fill(height - 1)
+		item.bits = bits
+		item.bottom = full_bottom
+		item.top = full_top
+		return item
+	var dilated := _dilate_mask(mask, size, padding)
+	var bottom := PackedInt32Array()
+	bottom.resize(width)
+	bottom.fill(-1)
+	var top := PackedInt32Array()
+	top.resize(width)
+	top.fill(-1)
+	var dilated_texels := 0
+	for y in height:
+		var row := y * width
+		var base := y * words
+		for x in width:
+			if dilated[row + x] == 0:
 				continue
-			var top := segment.y
-			for other in segments:
-				if other.x >= segment.x + rect.x:
-					break
-				if other.x >= segment.x:
-					top = maxi(top, other.y)
-			var candidate := top + rect.y
-			if candidate < best_top or (candidate == best_top and segment.x < best_x):
-				best_top = candidate
-				best_x = segment.x
-				best_y = top
-		if best_x < 0 or best_top > MAX_SIZE:
+			dilated_texels += 1
+			bits[base + x / WORD_BITS] |= 1 << (x % WORD_BITS)
+			if bottom[x] < 0:
+				bottom[x] = y
+			top[x] = y
+	var profile_texels := 0
+	for x in width:
+		if bottom[x] >= 0:
+			profile_texels += top[x] - bottom[x] + 1
+	var mask_texels := 0
+	for value in mask:
+		mask_texels += value
+	item.bits = bits
+	item.mask = dilated
+	item.bottom = bottom
+	item.top = top
+	item.area = dilated_texels
+	item.mask_texels = mask_texels
+	item.dilated_texels = dilated_texels
+	item.profile_texels = profile_texels
+	return item
+
+
+func _dilate_mask(mask: PackedByteArray, dimensions: Vector2i, border: int) -> PackedByteArray:
+	var width := dimensions.x + border * 2
+	var height := dimensions.y + border * 2
+	var radius := border * 2
+	var horizontal := PackedByteArray()
+	horizontal.resize(width * dimensions.y)
+	for y in dimensions.y:
+		var source_row := y * dimensions.x
+		var target_row := y * width
+		var count := 0
+		for x in width:
+			if x < dimensions.x and mask[source_row + x] != 0:
+				count += 1
+			var leave := x - radius - 1
+			if leave >= 0 and leave < dimensions.x and mask[source_row + leave] != 0:
+				count -= 1
+			if count > 0:
+				horizontal[target_row + x] = 1
+	var dilated := PackedByteArray()
+	dilated.resize(width * height)
+	for x in width:
+		var count := 0
+		for y in height:
+			if y < dimensions.y and horizontal[y * width + x] != 0:
+				count += 1
+			var leave := y - radius - 1
+			if leave >= 0 and leave < dimensions.y and horizontal[leave * width + x] != 0:
+				count -= 1
+			if count > 0:
+				dilated[y * width + x] = 1
+	return dilated
+
+
+func _bitmap_pack(side: int, order: Array, commit: bool) -> Vector2i:
+	var occupancy_words := ceili(float(side) / float(WORD_BITS)) + 1
+	var rows: Array[PackedInt64Array] = []
+	rows.resize(side)
+	for y in side:
+		var row := PackedInt64Array()
+		row.resize(occupancy_words)
+		rows[y] = row
+	var current_row := 0
+	var used := Vector2i.ZERO
+	for item in order:
+		var width: int = item.width
+		var height: int = item.height
+		if width > side:
 			return Vector2i.ZERO
-		if commit:
-			patch.position = Vector2i(best_x, best_y) + Vector2i.ONE * padding
-		_skyline_raise(segments, best_x, rect.x, best_top)
-		used.x = maxi(used.x, best_x + rect.x)
-		used.y = maxi(used.y, best_top)
+		var placed := false
+		while current_row + height <= side:
+			var x := 0
+			while x + width <= side:
+				if _bitmap_fits(rows, x, current_row, item):
+					if commit:
+						item.patch.position = Vector2i(x, current_row) + Vector2i.ONE * padding
+					_bitmap_mark(rows, x, current_row, item)
+					used.x = maxi(used.x, x + width)
+					used.y = maxi(used.y, current_row + height)
+					placed = true
+					break
+				x += 1
+			if placed:
+				break
+			current_row += 1
+		if not placed:
+			return Vector2i.ZERO
 	return used
 
 
-func _skyline_raise(segments: Array[Vector3i], x: int, rect_width: int, top: int) -> void:
-	var end := x + rect_width
-	var updated: Array[Vector3i] = []
-	var raised := false
-	for segment in segments:
-		var segment_end := segment.x + segment.z
-		if segment_end <= x or segment.x >= end:
-			updated.append(segment)
-			continue
-		if segment.x < x:
-			updated.append(Vector3i(segment.x, segment.y, x - segment.x))
-		if not raised:
-			updated.append(Vector3i(x, top, rect_width))
-			raised = true
-		if segment_end > end:
-			updated.append(Vector3i(end, segment.y, segment_end - end))
-	var merged: Array[Vector3i] = []
-	for segment in updated:
-		if not merged.is_empty():
-			var previous: Vector3i = merged[merged.size() - 1]
-			if previous.y == segment.y and previous.x + previous.z == segment.x:
-				merged[merged.size() - 1] = Vector3i(previous.x, previous.y, previous.z + segment.z)
+func _bitmap_fits(rows: Array[PackedInt64Array], x: int, y: int, item: Dictionary) -> bool:
+	var words: int = item.words
+	var bits: PackedInt64Array = item.bits
+	var height: int = item.height
+	var word_index := x / WORD_BITS
+	var shift := x % WORD_BITS
+	for r in height:
+		var base := r * words
+		for k in words:
+			var value := bits[base + k]
+			if value == 0:
 				continue
-		merged.append(segment)
-	segments.assign(merged)
+			if shift == 0:
+				if rows[y + r][word_index + k] & value != 0:
+					return false
+			else:
+				var low := (value << shift) & WORD_MASK
+				var high := value >> (WORD_BITS - shift)
+				if rows[y + r][word_index + k] & low != 0:
+					return false
+				if high != 0 and rows[y + r][word_index + k + 1] & high != 0:
+					return false
+	return true
+
+
+func _bitmap_mark(rows: Array[PackedInt64Array], x: int, y: int, item: Dictionary) -> void:
+	var words: int = item.words
+	var bits: PackedInt64Array = item.bits
+	var height: int = item.height
+	var word_index := x / WORD_BITS
+	var shift := x % WORD_BITS
+	for r in height:
+		var base := r * words
+		for k in words:
+			var value := bits[base + k]
+			if value == 0:
+				continue
+			if shift == 0:
+				rows[y + r][word_index + k] |= value
+			else:
+				rows[y + r][word_index + k] |= (value << shift) & WORD_MASK
+				rows[y + r][word_index + k + 1] |= value >> (WORD_BITS - shift)
 
 
 func bake(checkpoint: Callable) -> Error:
 	if patches.is_empty():
 		return OK
 	var order_started := Time.get_ticks_usec()
-	var order := patches.duplicate()
-	order.sort_custom(func(a, b):
-		if a.size.y != b.size.y:
-			return a.size.y > b.size.y
-		return a.size.x > b.size.x
-	)
+	var items: Array[Dictionary] = []
 	var widest := 0
 	var total_width := 0
 	var padded_area := 0
-	for patch in order:
-		var padded_width: int = patch.size.x + padding * 2
-		widest = maxi(widest, padded_width)
-		total_width += padded_width
-		padded_area += padded_width * (patch.size.y + padding * 2)
+	var masked_patches := 0
+	var masked_area := 0
+	var mask_texels := 0
+	var masked_dilated := 0
+	var masked_profile := 0
+	var full_floor := 0
+	for patch in patches:
+		var item := _pack_item(patch)
+		items.append(item)
+		var item_width: int = item.width
+		widest = maxi(widest, item_width)
+		var box_area: int = item_width * item.height
+		padded_area += box_area
+		if item.mask.is_empty():
+			full_floor += box_area
+		else:
+			masked_patches += 1
+			masked_area += box_area
+			mask_texels += item.mask_texels
+			masked_dilated += item.dilated_texels
+			masked_profile += item.profile_texels
+	var order := items.duplicate()
+	var use_area := items.size() > 256
+	order.sort_custom(func(a, b):
+		if use_area and a.area != b.area:
+			return a.area > b.area
+		if a.height != b.height:
+			return a.height > b.height
+		return a.width > b.width
+	)
 	if widest > MAX_SIZE:
 		return ERR_OUT_OF_MEMORY
-	var width_limit := mini(MAX_SIZE, total_width)
-	var lower := mini(maxi(widest, ceili(sqrt(float(padded_area)))), width_limit)
-	var coarse_step := maxi(4, ceili(float(width_limit - lower) / 12.0))
-	var best_width := lower
-	var best_size := Vector2i.ZERO
-	var best_area := 1 << 60
-	var width := lower
-	while true:
-		var candidate := _skyline_pack(width, order, false)
+	var floor := full_floor + masked_dilated
+	var side := mini(maxi(widest, ceili(sqrt(float(floor)))), MAX_SIZE)
+	var best_side := -1
+	var best_used := Vector2i.ZERO
+	var attempts := 0
+	while side <= MAX_SIZE:
+		attempts += 1
+		var candidate := _bitmap_pack(side, order, false)
 		if candidate.x > 0:
-			var candidate_area := candidate.x * candidate.y
-			if candidate_area < best_area:
-				best_area = candidate_area
-				best_width = width
-				best_size = candidate
-		if width == width_limit:
+			best_side = side
+			best_used = candidate
 			break
-		width = mini(width_limit, width + coarse_step)
-	var refine_step := maxi(1, coarse_step / 8)
-	var refine_from := maxi(lower, best_width - coarse_step)
-	var refine_to := mini(width_limit, best_width + coarse_step)
-	width = refine_from
-	while width <= refine_to:
-		if width != best_width:
-			var candidate := _skyline_pack(width, order, false)
-			if candidate.x > 0:
-				var candidate_area := candidate.x * candidate.y
-				if candidate_area < best_area:
-					best_area = candidate_area
-					best_width = width
-					best_size = candidate
-		if width == refine_to:
-			break
-		width = mini(refine_to, width + refine_step)
-	if best_size.x <= 0:
+		side += maxi(4, ceili(float(side) * 0.0625))
+	if best_side < 0:
 		return ERR_OUT_OF_MEMORY
+	var smaller := maxi(widest, maxi(best_used.x, best_used.y))
+	if smaller < best_side:
+		var candidate := _bitmap_pack(smaller, order, false)
+		if candidate.x > 0:
+			best_side = smaller
+			best_used = candidate
+	var lower_bound := maxi(widest, ceili(sqrt(float(floor))))
+	var step := maxi(2, best_side / 32)
+	var candidate_side := best_side - step
+	while candidate_side >= lower_bound:
+		var candidate_pack := _bitmap_pack(candidate_side, order, false)
+		if candidate_pack.x <= 0:
+			break
+		best_side = candidate_side
+		best_used = candidate_pack
+		candidate_side -= step
 	var pack_started := Time.get_ticks_usec()
-	var packed := _skyline_pack(best_width, order, true)
-	if packed.x <= 0 or packed.y <= 0:
+	var packed := _bitmap_pack(best_side, order, true)
+	if packed.x <= 0:
 		return ERR_OUT_OF_MEMORY
-	size = packed
+	size = Vector2i(best_side, best_side)
 	var pack_us := Time.get_ticks_usec() - pack_started
 	var order_us := pack_started - order_started
 	if profile:
-		print("MEASURE atlas_layout: width=%d scan_height=%d packed=%s layout_ms=%d pack_ms=%d" % [best_width, best_size.y, packed, order_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_layout: side=%d used=%s attempts=%d layout_ms=%d pack_ms=%d" % [best_side, packed, attempts, order_us / 1000, pack_us / 1000])
+		print("MEASURE atlas_masks: masked=%d mask_fill=%.3f dilate_fill=%.3f profile_fill=%.3f floor_fill=%.3f floor=%d" % [masked_patches, float(mask_texels) / float(maxi(1, masked_area)), float(masked_dilated) / float(maxi(1, masked_area)), float(masked_profile) / float(maxi(1, masked_dilated)), float(floor) / float(maxi(1, padded_area)), floor])
 	var alloc_started := Time.get_ticks_usec()
 	albedo = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	orm = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
@@ -185,11 +344,14 @@ func bake(checkpoint: Callable) -> Error:
 	emission_bytes.resize(size.x * size.y * 3)
 	var fill_started := Time.get_ticks_usec()
 	var alloc_us := fill_started - alloc_started
-	for patch_index in patches.size():
-		var patch := patches[patch_index]
+	for item_index in items.size():
+		var item: Dictionary = items[item_index]
+		var patch: Dictionary = item.patch
 		var materials: PackedFloat32Array = patch.materials
 		var patch_size: Vector2i = patch.size
 		var position: Vector2i = patch.position
+		var dilated: PackedByteArray = item.mask
+		var padded_width: int = item.width
 		var content := patch_size.x * patch_size.y
 		var albedo_texels := PackedInt32Array()
 		albedo_texels.resize(content)
@@ -208,11 +370,16 @@ func bake(checkpoint: Callable) -> Error:
 			var glow := (Color(materials[base + 4], materials[base + 5], materials[base + 6]) / emission_energy).linear_to_srgb()
 			emission_texels[index] = roundi(clampf(glow.r * 255.0, 0.0, 255.0)) | (roundi(clampf(glow.g * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(glow.b * 255.0, 0.0, 255.0)) << 16)
 		for y in range(-padding, patch_size.y + padding):
-			if not checkpoint.call(patch_index):
+			if not checkpoint.call(item_index):
 				return ERR_UNAVAILABLE
+			var py := y + padding
+			var mask_row := py * padded_width
 			var content_row := clampi(y, 0, patch_size.y - 1) * patch_size.x
 			var row_start := (position.y + y) * size.x + position.x
 			for x in range(-padding, patch_size.x + padding):
+				var px := x + padding
+				if not dilated.is_empty() and dilated[mask_row + px] == 0:
+					continue
 				var source := content_row + clampi(x, 0, patch_size.x - 1)
 				var texel := row_start + x
 				albedo_bytes.encode_u32(texel * 4, albedo_texels[source])
@@ -238,6 +405,7 @@ func bake(checkpoint: Callable) -> Error:
 	patch_ids.clear()
 	for patch in patches:
 		patch.materials = PackedFloat32Array()
+		patch.mask = PackedByteArray()
 	return OK
 
 

@@ -13,6 +13,8 @@ var job: RefCounted
 var flat_index_count := 0
 var chamfer_atlas: RefCounted
 var chamfer_arrays: Array
+var mask_large_id := -1
+var mask_small_id := -1
 
 
 func _ready() -> void:
@@ -25,6 +27,7 @@ func _ready() -> void:
 	test("the chart projection preserves texel density and face orientation", _texel_density, "texel_density")
 	test("a thin triangle bleeds its own material into the atlas margin", _triangle_bleed, "triangle_bleed")
 	test("the atlas pads every patch for interpolation", _atlas_padding, "atlas_padding")
+	test("masked atlas patches nest inside each other's empty corners", _atlas_mask_packing, "atlas_mask_packing")
 
 
 func _run() -> void:
@@ -475,6 +478,47 @@ func _atlas_padding() -> void:
 
 func _flipped_pixel(atlas: RefCounted, position: Vector2i) -> Color:
 	return atlas.albedo.get_pixelv(Vector2i(position.x, atlas.size.y - 1 - position.y))
+
+
+func _atlas_mask_packing() -> void:
+	var atlas := ATLAS.new()
+	atlas.compress_uniform = false
+	var large := Vector2i(12, 12)
+	var large_mask := PackedByteArray()
+	large_mask.resize(large.x * large.y)
+	large_mask.fill(1)
+	for y in range(6, large.y):
+		for x in range(6, large.x):
+			large_mask[y * large.x + x] = 0
+	var large_materials := PackedFloat32Array()
+	for index in large.x * large.y:
+		large_materials.append_array(VoxelFrame.material(Color.RED))
+	var small := Vector2i(2, 2)
+	var small_mask := PackedByteArray([1, 1, 1, 1])
+	var small_materials := PackedFloat32Array()
+	for index in small.x * small.y:
+		small_materials.append_array(VoxelFrame.material(Color.BLUE))
+	step("Given a large L-shaped patch and a small patch", func():
+		mask_large_id = atlas.add_patch(large_materials, large, Callable(), large_mask)
+		mask_small_id = atlas.add_patch(small_materials, small, Callable(), small_mask)
+		expect(mask_large_id >= 0 and mask_small_id >= 0, "both masked patches enter the atlas")
+		expect(atlas.bake(func(_progress): return true) == OK, "the masked atlas bakes")
+	)
+	step("Then the small patch nests in the cleared corner", func():
+		var large_patch: Dictionary = atlas.patches[mask_large_id]
+		var small_patch: Dictionary = atlas.patches[mask_small_id]
+		var large_start: Vector2i = large_patch.position
+		var small_start: Vector2i = small_patch.position
+		expect(small_start.x >= large_start.x and small_start.y >= large_start.y, "the small patch starts inside the large patch box")
+		expect(small_start.x + small.x <= large_start.x + large.x, "the small patch ends inside the large patch box")
+		expect(small_start.y + small.y <= large_start.y + large.y, "the small patch stays inside the large patch box")
+		expect(atlas.size.x * atlas.size.y <= 14 * 14, "the atlas keeps the large box area")
+		var small_center: Color = _flipped_pixel(atlas, small_start + small / 2)
+		expect(_near_color(small_center, Color.BLUE, 0.01), "the nested patch keeps its own color")
+		var large_center: Color = _flipped_pixel(atlas, large_start + Vector2i(2, 2))
+		print("MEASURE mask_pack: size=%s large=%s small=%s ids=%d,%d sizes=%s,%s large_pixel=%s small_pixel=%s" % [atlas.size, large_start, small_start, mask_large_id, mask_small_id, large_patch.size, small_patch.size, large_center, small_center])
+		expect(_near_color(large_center, Color.RED, 0.01), "the large patch keeps its own color")
+	)
 
 
 func _positive_uv_areas(arrays: Array, atlas_size: Vector2i) -> bool:
