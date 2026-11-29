@@ -33,6 +33,20 @@ var _triangle_quality := 0.0
 var _triangle_covers := false
 
 
+var profile := false
+var profile_us := {}
+var profile_lock := Mutex.new()
+
+
+func _profile_add(key: String, started: int) -> void:
+	if not profile:
+		return
+	var elapsed := Time.get_ticks_usec() - started
+	profile_lock.lock()
+	profile_us[key] = int(profile_us.get(key, 0)) + elapsed
+	profile_lock.unlock()
+
+
 func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
 	_dissolve_crease_cosine = cos(deg_to_rad(clampf(dissolve_crease_degrees, 0.0, 89.0)))
 	_dissolve_normal_cosine = cos(deg_to_rad(clampf(dissolve_normal_degrees, 0.0, 89.0)))
@@ -45,6 +59,7 @@ func _dissolve_smooth_vertices(positions: PackedVector3Array, normals: PackedVec
 	var triangle_count := indices.size() / 3
 	var triangle_normals := PackedVector3Array()
 	triangle_normals.resize(triangle_count)
+	var seam_started := Time.get_ticks_usec() if profile else 0
 	for triangle in triangle_count:
 		var base := triangle * 3
 		var first := positions[indices[base]]
@@ -53,10 +68,13 @@ func _dissolve_smooth_vertices(positions: PackedVector3Array, normals: PackedVec
 			continue
 		triangle_normals[triangle] = -winding.normalized()
 	var seam := _dissolve_seam_vertices(positions, triangle_normals, indices)
+	_profile_add("seam", seam_started)
 	var triangles := indices.duplicate()
 	var vertex_triangles := {}
+	var register_started := Time.get_ticks_usec() if profile else 0
 	for triangle in triangle_count:
 		_register_merge_triangle(triangle, triangles, vertex_triangles)
+	_profile_add("register", register_started)
 	var removed := PackedByteArray()
 	removed.resize(triangle_count + 64)
 	var dirty := PackedByteArray()
@@ -77,6 +95,7 @@ func _dissolve_smooth_vertices(positions: PackedVector3Array, normals: PackedVec
 			queue.append(vertex)
 			queued[vertex] = 1
 	var dissolved := 0
+	var loop_started := Time.get_ticks_usec() if profile else 0
 	while not queue.is_empty():
 		var vertex: int = queue.pop_back()
 		queued[vertex] = 0
@@ -122,11 +141,15 @@ func _dissolve_smooth_vertices(positions: PackedVector3Array, normals: PackedVec
 					queued[link_vertex] = 1
 	if dissolved == 0:
 		return [positions, normals, colors, indices, materials]
+	_profile_add("dissolve_loop", loop_started)
 	var removed_triangles := {}
+	var compact_started := Time.get_ticks_usec() if profile else 0
 	for triangle in triangles.size() / 3:
 		if removed[triangle] != 0:
 			removed_triangles[triangle] = true
-	return _compact_mesh(positions, normals, colors, materials, triangles, removed_triangles)
+	var compacted := _compact_mesh(positions, normals, colors, materials, triangles, removed_triangles)
+	_profile_add("dissolve_compact", compact_started)
+	return compacted
 
 
 func _dissolve_seam_vertices(positions: PackedVector3Array, triangle_normals: PackedVector3Array, indices: PackedInt32Array) -> PackedByteArray:

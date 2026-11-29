@@ -222,6 +222,8 @@ class ExportJob extends VoxelFrame.EditJob:
 		var reference_values := PackedFloat32Array()
 		var completed := 0
 		var raw_started := Time.get_ticks_usec()
+		var shape_us_total := 0
+		var reference_us_total := 0
 		var locations: Array = frame.chunks.keys()
 		var entries: Array = []
 		for chunk_location: Vector3i in locations:
@@ -262,6 +264,9 @@ class ExportJob extends VoxelFrame.EditJob:
 				shape = pair[0]
 				if chunk_stable:
 					chunk_shape_cache[chunk_location] = shape
+			if pair.size() > 3:
+				shape_us_total += int(pair[2])
+				reference_us_total += int(pair[3])
 			var source_positions: PackedVector3Array = shape[0]
 			if not source_positions.is_empty():
 				var first_vertex := positions.size()
@@ -291,6 +296,8 @@ class ExportJob extends VoxelFrame.EditJob:
 			if profile and completed % 16 == 0:
 				print("MEASURE export_raw: chunks=%d" % completed)
 		_profile_add("raw", raw_started)
+		if profile:
+			print("MEASURE export_chunks: shape_ms=%d reference_ms=%d chunks=%d" % [shape_us_total / 1000, reference_us_total / 1000, completed])
 		vertex_materials.resize(positions.size())
 		if indices.is_empty():
 			return [Vector3.ZERO, Vector3.ZERO, 0]
@@ -508,6 +515,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not smooth_normals or indices.is_empty():
 			return [positions, normals, colors, vertex_materials, indices]
 		var simplifier := SIMPLIFIER.new()
+		simplifier.profile = profile
 		simplifier.dissolve_link_limit = 64
 		simplifier.dissolve_crease_degrees = 5.0
 		simplifier.dissolve_normal_degrees = 5.0
@@ -564,6 +572,11 @@ class ExportJob extends VoxelFrame.EditJob:
 		colors = straight_again[2]
 		indices = straight_again[3]
 		vertex_materials = straight_again[4]
+		if profile:
+			var parts := PackedStringArray()
+			for key in simplifier.profile_us:
+				parts.append("%s=%d" % [key, int(simplifier.profile_us[key]) / 1000])
+			print("MEASURE simplify_split: %s" % ", ".join(parts))
 		return [positions, normals, colors, vertex_materials, indices]
 
 
@@ -801,10 +814,14 @@ class ExportJob extends VoxelFrame.EditJob:
 	func _build_chunk_pair(index: int) -> void:
 		var entry: Array = _task_entries[index]
 		var location: Vector3i = entry[0]
+		var shape_started := Time.get_ticks_usec() if profile else 0
 		var shape: Array = _build_chunk_shape(_task_frame, location) if entry[1] else chunk_shape_cache[location]
+		var shape_us := Time.get_ticks_usec() - shape_started if profile else 0
+		var reference_started := Time.get_ticks_usec() if profile else 0
 		var reference: Array = _build_chunk_reference(_task_frame, location, Vector3(location * VoxelFrame.CHUNK_SIZE)) if entry[2] else chunk_reference_cache[location]
+		var reference_us := Time.get_ticks_usec() - reference_started if profile else 0
 		_task_lock.lock()
-		_task_results[index] = [shape, reference]
+		_task_results[index] = [shape, reference, shape_us, reference_us]
 		_task_lock.unlock()
 
 

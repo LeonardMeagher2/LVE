@@ -384,48 +384,6 @@ static func _triangle_weights(points: PackedVector2Array, point: Vector2) -> Vec
 	return Vector3(1.0 - second_weight - third_weight, second_weight, third_weight)
 
 
-static func _closest_triangle_3d(point: Vector3, first: Vector3, second: Vector3, third: Vector3) -> Vector4:
-	var edge_first := second - first
-	var edge_second := third - first
-	var offset := point - first
-	var dot_first := edge_first.dot(offset)
-	var dot_second := edge_second.dot(offset)
-	if dot_first <= 0.0 and dot_second <= 0.0:
-		return Vector4(1.0, 0.0, 0.0, point.distance_squared_to(first))
-	var second_offset := point - second
-	var dot_third := edge_first.dot(second_offset)
-	var dot_fourth := edge_second.dot(second_offset)
-	if dot_third >= 0.0 and dot_fourth <= dot_third:
-		return Vector4(0.0, 1.0, 0.0, point.distance_squared_to(second))
-	var third_edge := dot_first * dot_fourth - dot_third * dot_second
-	if third_edge <= 0.0 and dot_first >= 0.0 and dot_third <= 0.0:
-		var weight := dot_first / (dot_first - dot_third)
-		var closest := first + edge_first * weight
-		return Vector4(1.0 - weight, weight, 0.0, point.distance_squared_to(closest))
-	var third_offset := point - third
-	var dot_fifth := edge_first.dot(third_offset)
-	var dot_sixth := edge_second.dot(third_offset)
-	if dot_sixth >= 0.0 and dot_fifth <= dot_sixth:
-		return Vector4(0.0, 0.0, 1.0, point.distance_squared_to(third))
-	var second_edge := dot_fifth * dot_second - dot_first * dot_sixth
-	if second_edge <= 0.0 and dot_second >= 0.0 and dot_sixth <= 0.0:
-		var weight := dot_second / (dot_second - dot_sixth)
-		var closest := first + edge_second * weight
-		return Vector4(1.0 - weight, 0.0, weight, point.distance_squared_to(closest))
-	var first_edge := dot_third * dot_sixth - dot_fifth * dot_fourth
-	if first_edge <= 0.0 and dot_fourth - dot_third >= 0.0 and dot_fifth - dot_sixth >= 0.0:
-		var weight := (dot_fourth - dot_third) / ((dot_fourth - dot_third) + (dot_fifth - dot_sixth))
-		var closest := second + (third - second) * weight
-		return Vector4(0.0, 1.0 - weight, weight, point.distance_squared_to(closest))
-	var denominator := first_edge + second_edge + third_edge
-	if absf(denominator) <= AREA_EPSILON:
-		return Vector4(1.0, 0.0, 0.0, point.distance_squared_to(first))
-	var second_weight := second_edge / denominator
-	var third_weight := third_edge / denominator
-	var closest := first + edge_first * second_weight + edge_second * third_weight
-	return Vector4(1.0 - second_weight - third_weight, second_weight, third_weight, point.distance_squared_to(closest))
-
-
 static func _corner_key(vertex_id: int, point: Vector2) -> Vector3i:
 	return Vector3i(roundi(point.x * UV_QUANTUM), roundi(point.y * UV_QUANTUM), vertex_id)
 
@@ -834,6 +792,8 @@ static func _rasterize_reference_triangle(triangle: int, context: Dictionary) ->
 	var axis: Vector3 = context["axis"]
 	var surface_normal: Vector3 = surface["normal"]
 	var distance_limit := REFERENCE_MAX_DISTANCE * REFERENCE_MAX_DISTANCE
+	var triangle_edge_first := second - first
+	var triangle_edge_second := third - first
 	for y in range(rectangle.position.y, rectangle.end.y):
 		var row := y * stride
 		for x in range(rectangle.position.x, rectangle.end.x):
@@ -841,24 +801,80 @@ static func _rasterize_reference_triangle(triangle: int, context: Dictionary) ->
 			var point := sample_points[texel]
 			if sample_normals[texel].dot(surface_normal) < REFERENCE_NORMAL_DOT:
 				continue
-			var sample := _closest_triangle_3d(point, first, second, third)
-			if sample.w > distance_limit:
+			var offset := point - first
+			var dot_first := triangle_edge_first.dot(offset)
+			var dot_second := triangle_edge_second.dot(offset)
+			var sample_first := 0.0
+			var sample_second := 0.0
+			var sample_third := 0.0
+			var sample_distance := 0.0
+			if dot_first <= 0.0 and dot_second <= 0.0:
+				sample_first = 1.0
+				sample_distance = point.distance_squared_to(first)
+			else:
+				var second_offset := point - second
+				var dot_third := triangle_edge_first.dot(second_offset)
+				var dot_fourth := triangle_edge_second.dot(second_offset)
+				if dot_third >= 0.0 and dot_fourth <= dot_third:
+					sample_second = 1.0
+					sample_distance = point.distance_squared_to(second)
+				else:
+					var third_edge := dot_first * dot_fourth - dot_third * dot_second
+					if third_edge <= 0.0 and dot_first >= 0.0 and dot_third <= 0.0:
+						var weight := dot_first / (dot_first - dot_third)
+						sample_first = 1.0 - weight
+						sample_second = weight
+						sample_distance = point.distance_squared_to(first + triangle_edge_first * weight)
+					else:
+						var third_offset := point - third
+						var dot_fifth := triangle_edge_first.dot(third_offset)
+						var dot_sixth := triangle_edge_second.dot(third_offset)
+						if dot_sixth >= 0.0 and dot_fifth <= dot_sixth:
+							sample_third = 1.0
+							sample_distance = point.distance_squared_to(third)
+						else:
+							var second_edge := dot_fifth * dot_second - dot_first * dot_sixth
+							if second_edge <= 0.0 and dot_second >= 0.0 and dot_sixth <= 0.0:
+								var weight := dot_second / (dot_second - dot_sixth)
+								sample_first = 1.0 - weight
+								sample_third = weight
+								sample_distance = point.distance_squared_to(first + triangle_edge_second * weight)
+							else:
+								var first_edge := dot_third * dot_sixth - dot_fifth * dot_fourth
+								if first_edge <= 0.0 and dot_fourth - dot_third >= 0.0 and dot_fifth - dot_sixth >= 0.0:
+									var weight := (dot_fourth - dot_third) / ((dot_fourth - dot_third) + (dot_fifth - dot_sixth))
+									sample_second = 1.0 - weight
+									sample_third = weight
+									sample_distance = point.distance_squared_to(second + (third - second) * weight)
+								else:
+									var denominator := first_edge + second_edge + third_edge
+									if absf(denominator) <= AREA_EPSILON:
+										sample_first = 1.0
+										sample_distance = point.distance_squared_to(first)
+									else:
+										var second_weight := second_edge / denominator
+										var third_weight := third_edge / denominator
+										sample_first = 1.0 - second_weight - third_weight
+										sample_second = second_weight
+										sample_third = third_weight
+										sample_distance = point.distance_squared_to(first + triangle_edge_first * second_weight + triangle_edge_second * third_weight)
+			if sample_distance > distance_limit:
 				continue
 			var best: float = best_distance[texel]
-			if sample.w > best + REFERENCE_TIE_DISTANCE:
+			if sample_distance > best + REFERENCE_TIE_DISTANCE:
 				continue
 			var frame_matches := _reference_matches_frame(surface, point, texel, context)
-			if sample.w > best - REFERENCE_TIE_DISTANCE:
+			if sample_distance > best - REFERENCE_TIE_DISTANCE:
 				if not frame_matches or best_frame[texel] != 0:
 					continue
-			var closest := first * sample.x + second * sample.y + third * sample.z
+			var closest := first * sample_first + second * sample_second + third * sample_third
 			if inside[texel] == 0 and absf((closest - origin).dot(axis)) > REFERENCE_GUTTER_DEPTH:
 				continue
-			best_distance[texel] = sample.w
+			best_distance[texel] = sample_distance
 			best_frame[texel] = 1 if frame_matches else 0
 			material_written[texel] = 1
 			filled[texel] = 1
-			_write_reference_material(texel, Vector3(sample.x, sample.y, sample.z), surface, context)
+			_write_reference_material(texel, Vector3(sample_first, sample_second, sample_third), surface, context)
 
 
 static func _reference_triangle_reaches(context: Dictionary, surface: Dictionary) -> bool:

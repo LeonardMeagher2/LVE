@@ -383,6 +383,8 @@ func bake(checkpoint: Callable) -> Error:
 	emission_bytes.resize(size.x * size.y * 3)
 	var fill_started := Time.get_ticks_usec()
 	var alloc_us := fill_started - alloc_started
+	var convert_us := 0
+	var blit_us := 0
 	for item_index in items.size():
 		var item: Dictionary = items[item_index]
 		var patch: Dictionary = item.patch
@@ -398,6 +400,7 @@ func bake(checkpoint: Callable) -> Error:
 		finish_texels.resize(content)
 		var emission_texels := PackedInt32Array()
 		emission_texels.resize(content)
+		var convert_started := Time.get_ticks_usec()
 		for index in content:
 			var base := index * VoxelFrame.MATERIAL_STRIDE
 			var red := roundi(clampf(materials[base] * 255.0, 0.0, 255.0))
@@ -408,6 +411,8 @@ func bake(checkpoint: Callable) -> Error:
 			finish_texels[index] = 255 | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_ROUGHNESS] * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(materials[base + VoxelFrame.MATERIAL_METALLIC] * 255.0, 0.0, 255.0)) << 16)
 			var glow := (Color(materials[base + 4], materials[base + 5], materials[base + 6]) / emission_energy).linear_to_srgb()
 			emission_texels[index] = roundi(clampf(glow.r * 255.0, 0.0, 255.0)) | (roundi(clampf(glow.g * 255.0, 0.0, 255.0)) << 8) | (roundi(clampf(glow.b * 255.0, 0.0, 255.0)) << 16)
+		var blit_started := Time.get_ticks_usec()
+		convert_us += blit_started - convert_started
 		for y in range(-padding, patch_size.y + padding):
 			if not checkpoint.call(item_index):
 				return ERR_UNAVAILABLE
@@ -431,6 +436,7 @@ func bake(checkpoint: Callable) -> Error:
 				emission_bytes[offset] = emission_texel & 0xFF
 				emission_bytes[offset + 1] = (emission_texel >> 8) & 0xFF
 				emission_bytes[offset + 2] = (emission_texel >> 16) & 0xFF
+		blit_us += Time.get_ticks_usec() - blit_started
 	albedo.set_data(size.x, size.y, false, Image.FORMAT_RGBA8, albedo_bytes)
 	orm.set_data(size.x, size.y, false, Image.FORMAT_RGB8, finish_bytes)
 	emission.set_data(size.x, size.y, false, Image.FORMAT_RGB8, emission_bytes)
@@ -440,7 +446,7 @@ func bake(checkpoint: Callable) -> Error:
 	emission.flip_y()
 	var flip_us := Time.get_ticks_usec() - fill_started - fill_us
 	if profile:
-		print("MEASURE atlas_bake: size=%s patches=%d item_ms=%d search_ms=%d alloc_ms=%d fill_ms=%d flip_ms=%d" % [size, patches.size(), item_us / 1000, search_us / 1000, alloc_us / 1000, fill_us / 1000, flip_us / 1000])
+		print("MEASURE atlas_bake: size=%s patches=%d item_ms=%d search_ms=%d alloc_ms=%d fill_ms=%d convert_ms=%d blit_ms=%d flip_ms=%d" % [size, patches.size(), item_us / 1000, search_us / 1000, alloc_us / 1000, fill_us / 1000, convert_us / 1000, blit_us / 1000, flip_us / 1000])
 	patch_ids.clear()
 	for patch in patches:
 		patch.materials = PackedFloat32Array()
