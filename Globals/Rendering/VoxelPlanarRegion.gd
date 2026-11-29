@@ -363,12 +363,37 @@ static func _split_loops(loop: PackedVector2Array) -> Array[PackedVector2Array]:
 	return result
 
 
+static func _ordered_cells(cells: Dictionary) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if cells.is_empty():
+		return result
+	var min_x := 1 << 30
+	var max_x := -(1 << 30)
+	var min_y := 1 << 30
+	for cell: Vector2i in cells:
+		min_x = mini(min_x, cell.x)
+		max_x = maxi(max_x, cell.x)
+		min_y = mini(min_y, cell.y)
+	var span := max_x - min_x + 1
+	var keys := PackedInt64Array()
+	keys.resize(cells.size())
+	var index := 0
+	for cell: Vector2i in cells:
+		keys[index] = (cell.y - min_y) * span + (cell.x - min_x)
+		index += 1
+	keys.sort()
+	result.resize(keys.size())
+	for key_index in keys.size():
+		var key := keys[key_index]
+		result[key_index] = Vector2i(key % span + min_x, key / span + min_y)
+	return result
+
+
 static func _contours(cells: Dictionary, protected: Dictionary, live: bool, check: Callable, keep_collinear := false) -> Array[PackedVector2Array]:
 	if live and not check.call(0):
 		return []
 	var edges := {}
-	var order := cells.keys()
-	order.sort_custom(func(a: Vector2i, b: Vector2i): return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var order := _ordered_cells(cells)
 	var starts: Array[Vector3i] = []
 	for cell: Vector2i in order:
 		if live and not check.call(starts.size()):
@@ -645,8 +670,7 @@ static func _twice_area(points: PackedVector2Array) -> float:
 
 static func _unit_faces(cells: Dictionary, live: bool, check: Callable) -> Array:
 	var result := []
-	var order := cells.keys()
-	order.sort_custom(func(a: Vector2i, b: Vector2i): return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var order := _ordered_cells(cells)
 	for cell: Vector2i in order:
 		if live and not check.call(result.size()):
 			return []
