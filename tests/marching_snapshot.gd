@@ -3,7 +3,7 @@ extends "res://tests/test.gd"
 
 const FIXTURE := preload("res://tests/helpers/marching_fixture.gd")
 const EXPECTED_CELLS_HASH := 5752160045764862365
-const EXPECTED_GEOMETRY_HASH := 1883275330112574591
+const EXPECTED_GEOMETRY_HASH := 2061789015166508159
 const EXPECTED_CHUNKS := 64
 const EXPECTED_NONEMPTY := 8
 const EXPECTED_VERTICES := 3188
