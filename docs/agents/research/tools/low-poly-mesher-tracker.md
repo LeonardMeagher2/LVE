@@ -6,6 +6,8 @@ Branch: `design-k-mesher`.
 
 PR: #84.
 
+The export and ambient occlusion notes describe PR #84. PR #93 supersedes them; see the export rework at the end.
+
 ## Status
 
 Done:
@@ -609,4 +611,15 @@ godot --path . -s res://addons/test_kit/run.gd -- marching_mesh marching_bridge 
 - The dissolve cost is reported in its own benchmark phase.
 - The smooth dissolve adds 24% to the Testing2 build and 36% to the me build.
 - The style 1 export builds one shape for every material pattern. The atlas samples the frame for each texel. A four-material sphere keeps the 618 triangles of the one-material sphere.
+
+## PR #93 export rework
+
+The notes above describe PR #84. PR #93 replaces the export atlas and removes ambient occlusion.
+
+- Ambient occlusion is removed from documents, the preview, both meshers, the renderer, the export, and the MCP tools.
+- The export bakes a chart for each surface triangle and one shared albedo, finish, and emission atlas. It writes vertex normals instead of a normal texture.
+- Static charts keep their UVs across frames. The first frame fills the chunk shape and reference caches. Later frames skip stable chunks. A changed cell within 3 cells of a chunk border marks the neighbor.
+- Multi-frame smooth exports keep one normal at each shared position. The static and dynamic parts use the pre-split welded normal. The blocky split uses the full frame corner normal.
+- The reference BVH builds under a lock before a chart task samples it. The chart bake uses the export thread budget.
+- The palette atlas, the patch-centre UV, and the AO vertex colors in the notes above are superseded.
 
