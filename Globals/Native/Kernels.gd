@@ -106,6 +106,28 @@ static func build_marching(occupancy: PackedByteArray, material_ids: PackedInt32
 	return []
 
 
+static func build_outline(locations: PackedInt32Array, grids: Array, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("build_outline", locations, grids, cancel)
+	if result is Array:
+		return result
+	return []
+
+
+static func ray_voxel(origin: Vector3, direction: Vector3, bounds: AABB, locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, slice_axis: int, slice_first: int, slice_count: int) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("ray_voxel", origin, direction, bounds, locations, grids, sparse_slots, sparse_values, slice_axis, slice_first, slice_count)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

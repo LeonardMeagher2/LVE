@@ -541,6 +541,42 @@ static func _outline_vertices(selection: VoxelSelection, job: VoxelFrame.EditJob
 static func _outline_from_masks(masks: Dictionary, job: VoxelFrame.EditJob = null) -> PackedVector3Array:
 	if job and not job.checkpoint(0):
 		return PackedVector3Array()
+	var native := _native_outline(masks, job)
+	if native.size() == 2:
+		if int(native[0]) == 0:
+			return PackedVector3Array()
+		var vertices: PackedVector3Array = native[1]
+		return vertices
+	return _outline_from_masks_reference(masks, job)
+
+
+static func _native_outline(masks: Dictionary, job: VoxelFrame.EditJob = null) -> Array:
+	if masks.is_empty() or not LVENativeKernels.available():
+		return []
+	var locations := PackedInt32Array()
+	var grids: Array = []
+	for location: Vector3i in masks:
+		var chunk_masks: Array = masks[location]
+		if chunk_masks.size() < 3:
+			return []
+		locations.append(location.x)
+		locations.append(location.y)
+		locations.append(location.z)
+		for axis in 3:
+			var grid: Variant = chunk_masks[axis]
+			if not (grid is PackedInt32Array):
+				return []
+			grids.append(grid)
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var result: Array = LVENativeKernels.build_outline(locations, grids, cancel)
+	if result.size() != 2 or not (result[1] is PackedVector3Array):
+		return []
+	return result
+
+
+static func _outline_from_masks_reference(masks: Dictionary, job: VoxelFrame.EditJob = null) -> PackedVector3Array:
+	if job and not job.checkpoint(0):
+		return PackedVector3Array()
 	var runs_by_line := {}
 	for location: Vector3i in masks:
 		if job and not job.checkpoint(0):

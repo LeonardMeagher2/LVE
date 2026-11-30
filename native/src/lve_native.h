@@ -2,13 +2,16 @@
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/object.hpp>
+#include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 
 namespace godot {
@@ -29,6 +32,8 @@ public:
 	Array planar_loops(const PackedInt32Array &p_points) const;
 	Array region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const;
 	Array build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_skip_normals, bool p_collect_dissolve_edges) const;
+	Array build_outline(const PackedInt32Array &p_locations, const Array &p_grids, const Callable &p_cancel) const;
+	Array ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const;
 };
 
 } // namespace godot

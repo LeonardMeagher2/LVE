@@ -121,6 +121,38 @@ static func ray_voxel(origin: Vector3, dir: Vector3, frame: VoxelFrame, supplied
 		bounds = frame.get_bounds()
 	if not bounds.has_volume():
 		return res
+	var native := _native_ray_voxel(origin, dir, frame, bounds, slice_axis, slice_first, slice_count)
+	if native.size() == 3:
+		if bool(native[0]):
+			res.hit = native[1]
+			res.entry = native[2]
+		return res
+	return _ray_voxel_reference(origin, dir, frame, bounds, slice_axis, slice_first, slice_count)
+
+
+static func _native_ray_voxel(origin: Vector3, dir: Vector3, frame: VoxelFrame, bounds: AABB, slice_axis: int, slice_first: int, slice_count: int) -> Array:
+	if not LVENativeKernels.available():
+		return []
+	var locations := PackedInt32Array()
+	var grids: Array = []
+	var sparse_slots: Array = []
+	var sparse_values: Array = []
+	for location: Vector3i in frame.chunks:
+		var chunk: VoxelFrame.Chunk = frame.chunks[location]
+		locations.append(location.x)
+		locations.append(location.y)
+		locations.append(location.z)
+		grids.append(chunk.grid)
+		sparse_slots.append(chunk._sparse_slots)
+		sparse_values.append(chunk._sparse_values)
+	var result: Array = LVENativeKernels.ray_voxel(origin, dir, bounds, locations, grids, sparse_slots, sparse_values, slice_axis, slice_first, slice_count)
+	if result.size() != 3:
+		return []
+	return result
+
+
+static func _ray_voxel_reference(origin: Vector3, dir: Vector3, frame: VoxelFrame, bounds: AABB, slice_axis: int, slice_first: int, slice_count: int) -> PickResult:
+	var res := PickResult.new()
 	var shifted_origin := origin + Vector3(0.5, 0.5, 0.5)
 	var lo := bounds.position + Vector3(0.5, 0.5, 0.5)
 	var hi := bounds.end + Vector3(0.5, 0.5, 0.5)

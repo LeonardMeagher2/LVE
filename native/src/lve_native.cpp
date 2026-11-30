@@ -3,6 +3,8 @@
 #include "core/finish.h"
 #include "core/greedy.h"
 #include "core/marching.h"
+#include "core/outline.h"
+#include "core/pick.h"
 #include "core/planar.h"
 #include "core/snapshot.h"
 
@@ -16,7 +18,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 8;
+constexpr int LVE_NATIVE_VERSION = 9;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -28,6 +30,8 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "skip_normals", "collect_dissolve_edges"), &LVENative::build_marching);
+	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
+	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 }
 
 int LVENative::native_version() const {
@@ -542,5 +546,130 @@ Array LVENative::build_marching(const PackedByteArray &p_occupancy, const Packed
 	result.append(vertex_materials);
 	result.append(material_table);
 	result.append(dissolve_edges);
+	return result;
+}
+
+namespace {
+
+constexpr int64_t OUTLINE_MASK_SIZE = 16 * 16;
+constexpr int64_t PICK_GRID_CELLS = 16 * 16 * 16;
+
+bool outline_cancel(void *p_user) {
+	const Callable *cancel = static_cast<const Callable *>(p_user);
+	if (cancel == nullptr || !cancel->is_valid()) {
+		return false;
+	}
+	const Variant value = cancel->call(0);
+	return !(bool)value;
+}
+
+} // namespace
+
+Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array &p_grids, const Callable &p_cancel) const {
+	Array result;
+	if (p_locations.size() % 3 != 0) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != (int64_t)chunk_count * 3) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count * 3);
+	for (int index = 0; index < chunk_count * 3; index++) {
+		const Variant &grid_variant = p_grids[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		if (grid_values[index].size() != OUTLINE_MASK_SIZE) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::OutlineChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::OutlineChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		for (int axis = 0; axis < 3; axis++) {
+			chunk.grids[axis] = grid_values[(size_t)index * 3 + axis].ptr();
+		}
+	}
+
+	std::vector<float> positions;
+	const bool completed = lve::build_outline(chunks.data(), chunk_count, outline_cancel, (void *)&p_cancel, positions);
+	PackedVector3Array vertices;
+	vertices.resize((int64_t)positions.size() / 3);
+	if (!positions.empty()) {
+		Vector3 *values = vertices.ptrw();
+		for (size_t index = 0; index < positions.size() / 3; index++) {
+			values[index] = Vector3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]);
+		}
+	}
+	result.append(completed ? 1 : 0);
+	result.append(vertices);
+	return result;
+}
+
+Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const {
+	Array result;
+	if (p_locations.size() % 3 != 0) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != chunk_count || p_sparse_slots.size() != chunk_count || p_sparse_values.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		const int64_t grid_size = grid_values[index].size();
+		if (grid_size != 0 && grid_size != PICK_GRID_CELLS) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::PickChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::PickChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		chunk.grid_size = grid_values[index].size();
+		chunk.grid = chunk.grid_size > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.sparse_size = slot_values[index].size() < sparse_values[index].size() ? slot_values[index].size() : sparse_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+	}
+
+	const Vector3 bounds_end = p_bounds.get_end();
+	const float origin_values[3] = { p_origin.x, p_origin.y, p_origin.z };
+	const float direction_values[3] = { p_direction.x, p_direction.y, p_direction.z };
+	const float position_values[3] = { p_bounds.position.x, p_bounds.position.y, p_bounds.position.z };
+	const float end_values[3] = { bounds_end.x, bounds_end.y, bounds_end.z };
+
+	lve::PickHit hit;
+	lve::ray_voxel(origin_values, direction_values, position_values, end_values, chunks.data(), chunk_count, p_slice_axis, p_slice_first, p_slice_count, hit);
+
+	result.append(hit.hit);
+	result.append(Vector3i(hit.cell[0], hit.cell[1], hit.cell[2]));
+	result.append(Vector3i(hit.entry[0], hit.entry[1], hit.entry[2]));
 	return result;
 }
