@@ -48,8 +48,8 @@ LVE is a voxel editor for 3D pixel art and animation. Paint and sculpt voxels, g
 
 ### Export
 
-- Export glTF, GLB, sprite sheets with optional normal and specular maps, and animated GIFs.
-- Export models with one shared albedo, finish, and emission atlas. The texture carries the material boundaries so they do not split the geometry. The export writes vertex normals only.
+- Export glTF and GLB models, sprite sheets with optional normal and specular maps, and animated GIFs.
+- Export models with one shared albedo, finish, and emission atlas. The texture carries the material boundaries so they do not split the geometry. The export writes vertex normals instead of a normal texture.
 
 ### Documents
 
