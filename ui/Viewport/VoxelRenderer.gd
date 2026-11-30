@@ -9,6 +9,9 @@ const SURFACE_CACHE_LIMIT_ENTRIES := 1024
 const SURFACE_CACHE_LIMIT_ENTRIES_LOW_POLY := 4096
 const SURFACE_JOB_LIMIT_MIN := 2
 const SURFACE_JOB_LIMIT_MAX := 8
+const SEAM_LOW := 1.0
+const SEAM_HIGH := CHUNK_SIZE + 1.0
+const SEAM_BAND := 0.25
 
 static var _surface_cache: Dictionary = {}
 static var _surface_use_order: Array[PackedInt64Array] = []
@@ -368,7 +371,8 @@ func _update_surfaces() -> void:
 			var material := _build_material(surface_job)
 			var cache_started_us := Time.get_ticks_usec()
 			var cache_bytes: int = surface_job.geometry_bytes + surface_job.atlas_albedo.size() + surface_job.atlas_orm.size() + surface_job.atlas_emission.size()
-			_cache_surface(surface_key, chunk_surface, cache_bytes, material)
+			var faces := _surface_faces(surface_job.surface_arrays[Mesh.ARRAY_VERTEX]) if (surface_key[0] & 4) != 0 else 0
+			_cache_surface(surface_key, chunk_surface, cache_bytes, material, faces)
 			if profile_surfaces:
 				_profile.reaped += 1
 				if chunk_surface == null:
@@ -403,10 +407,14 @@ func _update_surfaces() -> void:
 			break
 
 
-func _group_ready(chunk_location: Vector3i) -> bool:
+func _group_ready(chunk_location: Vector3i, faces: int) -> bool:
 	if not _gate_group:
 		return true
+	if faces == 0:
+		return true
 	for offset in VoxelFrame.neighbor_chunks(Vector3i.ZERO):
+		if not _offset_touches_face(offset, faces):
+			continue
 		var neighbor := chunk_location + offset
 		var wanted: Variant = _pending_surface_keys.get(neighbor)
 		if wanted == null:
@@ -417,6 +425,50 @@ func _group_ready(chunk_location: Vector3i) -> bool:
 			continue
 		return false
 	return true
+
+
+static func _offset_touches_face(offset: Vector3i, faces: int) -> bool:
+	for axis in 3:
+		var direction: int = offset[axis]
+		if direction == 0:
+			continue
+		if (faces & (1 << (axis * 2 + (1 if direction > 0 else 0)))) != 0:
+			return true
+	return false
+
+
+static func _surface_faces(vertices: PackedVector3Array) -> int:
+	var faces := 0
+	for position: Vector3 in vertices:
+		if position.x <= SEAM_LOW + SEAM_BAND:
+			faces |= 1
+		if position.x >= SEAM_HIGH - SEAM_BAND:
+			faces |= 2
+		if position.y <= SEAM_LOW + SEAM_BAND:
+			faces |= 4
+		if position.y >= SEAM_HIGH - SEAM_BAND:
+			faces |= 8
+		if position.z <= SEAM_LOW + SEAM_BAND:
+			faces |= 16
+		if position.z >= SEAM_HIGH - SEAM_BAND:
+			faces |= 32
+		if faces == 63:
+			return faces
+	return faces
+
+
+func _gate_faces(chunk_location: Vector3i, surface_key: PackedInt64Array) -> int:
+	var faces := 0
+	var incoming: Dictionary = _surface_cache.get(surface_key, {})
+	faces |= int(incoming.get("faces", 63))
+	var shown: Variant = _displayed_surface_keys.get(chunk_location)
+	if shown != null:
+		if _surface_cache.has(shown):
+			var previous: Dictionary = _surface_cache[shown]
+			faces |= int(previous.get("faces", 63))
+		else:
+			faces |= 63
+	return faces
 
 
 func _consume_inflight(chunk_location: Vector3i) -> bool:
@@ -434,7 +486,7 @@ func _consume_inflight(chunk_location: Vector3i) -> bool:
 		if profile_surfaces:
 			_profile.lost += 1
 		return false
-	var ready := _group_ready(chunk_location)
+	var ready := _group_ready(chunk_location, _gate_faces(chunk_location, surface_key))
 	if wanted != surface_key and not ready:
 		_inflight_surface_keys.erase(chunk_location)
 		return false
@@ -462,7 +514,7 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 			_chunk_instances[chunk_location].visible = true
 		return
 	if _surface_cache.has(surface_key):
-		if not _group_ready(chunk_location):
+		if not _group_ready(chunk_location, _gate_faces(chunk_location, surface_key)):
 			return
 		_install(chunk_location, surface_key, _surface_cache[surface_key])
 		_pending_surface_keys.erase(chunk_location)
@@ -532,8 +584,8 @@ func _report_activity() -> void:
 		_reported_remaining = remaining
 
 
-static func _cache_surface(surface_key: PackedInt64Array, chunk_surface: ArrayMesh, geometry_bytes: int, material: StandardMaterial3D) -> void:
-	_surface_cache[surface_key] = {"surface": chunk_surface, "material": material, "bytes": geometry_bytes}
+static func _cache_surface(surface_key: PackedInt64Array, chunk_surface: ArrayMesh, geometry_bytes: int, material: StandardMaterial3D, faces := 63) -> void:
+	_surface_cache[surface_key] = {"surface": chunk_surface, "material": material, "bytes": geometry_bytes, "faces": faces}
 	_surface_use_order.append(surface_key)
 	_surface_cache_bytes += geometry_bytes
 	if chunk_surface != null:

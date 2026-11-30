@@ -12,6 +12,8 @@ var _seed := 1
 var _crosstalk_before := 0
 var _near_face_key := PackedInt64Array()
 var _disabled_renderers: Array[VoxelRenderer] = []
+var _saved_gate := false
+var _saved_pending: Dictionary = {}
 
 
 func _ready() -> void:
@@ -36,6 +38,7 @@ func _ready() -> void:
 	test("the low-poly style renders in the editor viewport", _viewport_style, "march_viewport_style")
 	test("a boundary cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk, "march_style_crosstalk")
 	test("a near-face cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk_near_face, "march_style_crosstalk_near_face")
+	test("only a surface on the pending seam waits for its neighbour", _seam_gate, "march_seam_gate")
 	test("a stale inflight key does not block a pending surface", _stale_inflight, "march_style_stale_inflight")
 	test("the settings modal stores one undoable style change", _style_undo, "march_style_undo")
 
@@ -491,6 +494,26 @@ func _style_crosstalk_near_face() -> void:
 		_view.collect()
 		expect(_view.closed(), "the combined surface has no boundary")
 		expect(_view.duplicates() == 0, "no triangle is emitted twice")
+	)
+
+
+func _seam_gate() -> void:
+	step("Given the viewport gate and one pending positive neighbour", func():
+		_renderer = editor_viewport().get_node("ViewportScene/VoxelRenderer")
+		_saved_gate = _renderer._gate_group
+		_saved_pending = _renderer._pending_surface_keys.duplicate()
+		_renderer._gate_group = true
+		_renderer._pending_surface_keys = {Vector3i(1, 0, 0): PackedInt64Array([1])}
+	)
+	step("Then only a surface on the shared face waits", func():
+		expect(_renderer._group_ready(Vector3i.ZERO, 0), "a surface away from every seam installs at once")
+		expect(_renderer._group_ready(Vector3i.ZERO, 1), "a low face away from the pending neighbour installs")
+		expect(not _renderer._group_ready(Vector3i.ZERO, 2), "a high face waits for the pending neighbour")
+	)
+	step("Then the gate and the pending requests return", func():
+		_renderer._gate_group = _saved_gate
+		_renderer._pending_surface_keys = _saved_pending
+		expect(_renderer._pending_surface_keys.size() == _saved_pending.size(), "the pending request map returns")
 	)
 
 
