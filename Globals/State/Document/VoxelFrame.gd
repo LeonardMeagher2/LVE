@@ -128,8 +128,12 @@ class EditContext extends RefCounted:
 		return copy
 
 
+	func is_identity() -> bool:
+		return slice_axis < 0 and selection.is_empty() and bounded_axes == 0
+
+
 	func filter(cells: Dictionary) -> Dictionary:
-		if slice_axis < 0 and selection.is_empty() and bounded_axes == 0:
+		if is_identity():
 			return cells
 		var kept := {}
 		for cell: Vector3i in cells:
@@ -188,7 +192,18 @@ class EditJob extends RefCounted:
 
 	var edit_context: EditContext
 
-	var applied_cells := {}
+	var applied_changes: VoxelChangeSet = null
+
+	var _applied_cells := {}
+
+	var applied_cells: Dictionary:
+		get:
+			if _applied_cells.is_empty() and applied_changes != null:
+				_applied_cells = applied_changes.to_dictionary()
+			return _applied_cells
+		set(value):
+			_applied_cells = value
+			applied_changes = null
 
 
 	var applied_uniform: Variant = null
@@ -197,6 +212,10 @@ class EditJob extends RefCounted:
 	var _total := -1
 	var _cancel_requested := false
 	var _progress_lock := Mutex.new()
+
+
+	func clear_applied_cells() -> void:
+		_applied_cells = {}
 
 
 	func stage(label: String, total: int) -> void:
@@ -240,6 +259,19 @@ class EditJob extends RefCounted:
 		if not checkpoint(0):
 			return []
 		return frame.set_cells(applied_cells, self, applied_uniform)
+
+
+	func apply_change_set(frame: VoxelFrame, changes: VoxelChangeSet, existing_only := false, matching_material: Variant = null, surface_only := false) -> Array[Vector3i]:
+		if (edit_context == null or (edit_context.axes == 0 and edit_context.is_identity())) and not existing_only and matching_material == null and not surface_only:
+			applied_changes = changes
+			clear_applied_cells()
+			if not checkpoint(0):
+				return []
+			return frame.set_change_set(changes, self, applied_uniform)
+		applied_cells = edit_context.expand(changes.to_dictionary(), frame, existing_only, matching_material, self, surface_only) if edit_context else changes.to_dictionary()
+		if not checkpoint(0):
+			return []
+		return frame.set_change_set(VoxelChangeSet.from_dictionary(applied_cells), self, applied_uniform)
 
 
 	func estimate_work(original_work: int) -> int:
@@ -1073,38 +1105,39 @@ func set_cell(cell_position: Vector3i, cell_material: PackedFloat32Array) -> voi
 
 
 func set_cells(cell_materials: Dictionary, edit_job: EditJob = null, uniform_material: Variant = null) -> Array[Vector3i]:
+	var changes := VoxelChangeSet.new()
+	changes.add_cells(cell_materials)
+	return set_change_set(changes, edit_job, uniform_material)
 
 
-	if edit_job != null and edit_job.edit_context != null:
-		cell_materials = edit_job.edit_context.filter(cell_materials)
-		edit_job.applied_cells = cell_materials
+func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_material: Variant = null) -> Array[Vector3i]:
 	var started := Time.get_ticks_usec()
-
+	if changes == null:
+		return []
+	if edit_job != null:
+		var context := edit_job.edit_context
+		if context != null and not context.is_identity():
+			changes = changes.filtered(context)
+		edit_job.applied_changes = changes
+		edit_job.clear_applied_cells()
 	_bounds_dirty = true
-	var changes_by_chunk := {}
+	var location_count := changes.chunk_count()
 	var completed := 0
-
-
-	var last_location := Vector3i.MAX
-	var last_batch: Dictionary = {}
-	for cell_position: Vector3i in cell_materials:
-		var chunk_location := chunk_position(cell_position)
-		if chunk_location != last_location:
-			last_location = chunk_location
-			last_batch = changes_by_chunk.get(chunk_location, {})
-			changes_by_chunk[chunk_location] = last_batch
-		last_batch[cell_position] = cell_materials[cell_position]
-		completed += 1
-		if edit_job and completed % 4096 == 0 and not edit_job.checkpoint(0):
-			return []
+	if edit_job != null and changes.cell_count >= 4096:
+		var checkpoint_step := 4096
+		while checkpoint_step <= changes.cell_count:
+			if not edit_job.checkpoint(0):
+				return []
+			checkpoint_step += 4096
 	var changed_chunks: Array[Vector3i] = []
-	completed = 0
-	for chunk_location: Vector3i in changes_by_chunk:
-		if edit_job and not edit_job.checkpoint(completed):
+	for index in location_count:
+		if edit_job != null and not edit_job.checkpoint(completed):
 			return []
+		var chunk_location := Vector3i(changes.locations[index * 3], changes.locations[index * 3 + 1], changes.locations[index * 3 + 2])
 		var chunk: Chunk = chunks.get(chunk_location)
-		var chunk_changes: Dictionary = changes_by_chunk[chunk_location]
 		var chunk_origin := chunk_location * CHUNK_SIZE
+		var chunk_slots: PackedInt32Array = changes.slots[index]
+		var chunk_ids: PackedInt32Array = changes.ids[index]
 
 
 		var copy_for_write := func() -> Chunk:
@@ -1120,15 +1153,15 @@ func set_cells(cell_materials: Dictionary, edit_job: EditJob = null, uniform_mat
 			_shared_chunks.erase(chunk_location)
 			return target
 		var start := chunk if chunk else Chunk.new()
-		var outcome: Array = start.apply_changes(chunk_changes, chunk_origin, copy_for_write, uniform_material)
+		var outcome: Array = _apply_changes_native(start, chunk_slots, chunk_ids, changes.materials, uniform_material, chunk_origin, copy_for_write)
+		if outcome.is_empty():
+			outcome = start.apply_changes(_change_set_chunk_dictionary(changes, index), chunk_origin, copy_for_write, uniform_material)
 		var face_bits: int = outcome[1]
-		completed += chunk_changes.size()
+		completed += chunk_slots.size()
 		if outcome[2] == 0:
 			continue
 		chunk = outcome[0]
 		if chunk == null:
-
-
 			chunks.erase(chunk_location)
 			_shared_chunks.erase(chunk_location)
 		else:
@@ -1138,17 +1171,73 @@ func set_cells(cell_materials: Dictionary, edit_job: EditJob = null, uniform_mat
 			if chunk.occupied_count == 0:
 				chunks.erase(chunk_location)
 			else:
-
 				chunk.get_bounds()
 		changed_chunks.append(chunk_location)
 		for offset in _touched_neighbors(face_bits):
 			changed_chunks.append(chunk_location + offset)
-	if edit_job:
+	if edit_job != null:
 		edit_job.checkpoint(completed)
 	_profile_set_cells_calls += 1
 	_profile_set_cells_us += Time.get_ticks_usec() - started
-	_profile_cell_writes += cell_materials.size()
+	_profile_cell_writes += changes.cell_count
 	return changed_chunks
+
+
+func _apply_changes_native(start: Chunk, chunk_slots: PackedInt32Array, chunk_ids: PackedInt32Array, set_materials: PackedFloat32Array, uniform_material: Variant, chunk_origin: Vector3i, copy_for_write: Callable) -> Array:
+	var uniform := PackedFloat32Array()
+	if uniform_material != null:
+		uniform = uniform_material
+	var result := LVENativeKernels.apply_change_set(
+		start.grid, start._sparse_slots, start._sparse_values, start.materials,
+		start.occupied_count, start.shared_materials,
+		Vector3i(start.occupied_bounds.position + Vector3.ONE * 0.5),
+		Vector3i(start.occupied_bounds.end - Vector3.ONE * 0.5),
+		start.bounds_dirty, chunk_slots, chunk_ids, set_materials, uniform)
+	if result.is_empty():
+		return []
+	var changed: int = result[6]
+	if changed == 0:
+		return [start, 0, 0]
+	var occupied: int = result[5]
+	var bulk: bool = result[15]
+	var target: Chunk
+	if bulk and occupied == 0:
+		target = null
+	else:
+		target = copy_for_write.call()
+		target.ensure_dense()
+		target.grid = result[1]
+		target.materials = result[4]
+		target.occupied_count = occupied
+		target.shared_materials = bool(result[14])
+		target.occupancy_revision += int(result[9])
+		if bulk:
+			target.bounds_dirty = false
+			target.occupied_bounds = AABB(Vector3(chunk_origin) - Vector3.ONE * 0.5, Vector3.ONE * CHUNK_SIZE)
+		else:
+			if bool(result[10]):
+				target.bounds_dirty = true
+			if bool(result[13]) and not target.bounds_dirty:
+				var min_cell: Vector3i = result[11]
+				var max_cell: Vector3i = result[12]
+				var batch_bounds := AABB(Vector3(chunk_origin + min_cell) - Vector3.ONE * 0.5, Vector3(max_cell - min_cell + Vector3i.ONE))
+				target.occupied_bounds = target.occupied_bounds.merge(batch_bounds) if target.occupied_bounds.has_volume() else batch_bounds
+			if target.occupied_count > 0 and target.materials.size() > target.occupied_count * MATERIAL_STRIDE * 2:
+				target._compact()
+	return [target, int(result[7]), changed]
+
+
+func _change_set_chunk_dictionary(changes: VoxelChangeSet, index: int) -> Dictionary:
+	var cells := {}
+	var location := Vector3i(changes.locations[index * 3], changes.locations[index * 3 + 1], changes.locations[index * 3 + 2])
+	var origin := location * CHUNK_SIZE
+	var chunk_slots: PackedInt32Array = changes.slots[index]
+	var chunk_ids: PackedInt32Array = changes.ids[index]
+	for entry in chunk_slots.size():
+		var slot := chunk_slots[entry]
+		var local := Vector3i(slot % CHUNK_SIZE, (slot / CHUNK_SIZE) % CHUNK_SIZE, slot / (CHUNK_SIZE * CHUNK_SIZE))
+		cells[origin + local] = changes.material(chunk_ids[entry])
+	return cells
 
 
 static func _face_bits(local_cell: Vector3i, reach := 0) -> int:

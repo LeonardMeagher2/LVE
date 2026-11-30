@@ -81,7 +81,18 @@ class BrushJob extends VoxelFrame.EditJob:
 
 	var edited_frame: VoxelFrame
 
-	var cell_materials := {}
+	var cell_changes: VoxelChangeSet = null
+
+	var _cell_materials := {}
+
+	var cell_materials: Dictionary:
+		get:
+			if _cell_materials.is_empty() and cell_changes != null:
+				_cell_materials = cell_changes.to_dictionary()
+			return _cell_materials
+		set(value):
+			_cell_materials = value
+			cell_changes = null
 
 	var changed_chunks: Array[Vector3i] = []
 
@@ -115,6 +126,9 @@ class BrushJob extends VoxelFrame.EditJob:
 		var previous := previous_center
 		var completed := 0
 		var until_checkpoint := 4096
+		var change_set := VoxelChangeSet.new()
+		cell_changes = change_set
+		_cell_materials = {}
 		for center in centers:
 			var use: Array = offsets
 			if dither_enabled:
@@ -135,28 +149,28 @@ class BrushJob extends VoxelFrame.EditJob:
 				var cell_position := center + offset
 				if not existing_only or edited_frame.has(cell_position):
 					if erase_existing or uniform:
-						cell_materials[cell_position] = uniform_material
+						change_set.add(cell_position, uniform_material)
 					else:
 						var source_color: Color = pattern[offset]
 						var fallback := material if source_color == Color.TRANSPARENT and not replace_materials else VoxelFrame.material(source_color)
-						cell_materials[cell_position] = material_pattern.get(offset, fallback)
+						var cell_material: PackedFloat32Array = material_pattern.get(offset, fallback)
+						change_set.add(cell_position, cell_material)
 				completed += 1
 				until_checkpoint -= 1
 				if until_checkpoint == 0:
 					until_checkpoint = 4096
 					if not checkpoint(completed):
 						return
-		stage("Applying brush", cell_materials.size())
+		stage("Applying brush", change_set.cell_count)
 		if centers_are_final:
-
-
-			applied_cells = cell_materials
 			if surface_only and edit_context != null:
-				applied_cells = edit_context.expand(applied_cells, edited_frame, paint_existing, null, self, true)
+				var expanded := edit_context.expand(change_set.to_dictionary(), edited_frame, paint_existing, null, self, true)
+				change_set = VoxelChangeSet.from_dictionary(expanded)
+				cell_changes = change_set
 			if checkpoint(0):
-				changed_chunks = edited_frame.set_cells(applied_cells, self, applied_uniform)
+				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
 			return
-		changed_chunks = apply_cells(edited_frame, cell_materials, paint_existing, null, surface_only)
+		changed_chunks = apply_change_set(edited_frame, change_set, paint_existing, null, surface_only)
 
 
 	static func _uncovered_offsets(offsets: Array, pattern: Dictionary, delta: Vector3i) -> Array:

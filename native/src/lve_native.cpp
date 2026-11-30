@@ -1,5 +1,6 @@
 #include "lve_native.h"
 
+#include "core/change_set.h"
 #include "core/finish.h"
 #include "core/greedy.h"
 #include "core/marching.h"
@@ -21,7 +22,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 12;
+constexpr int LVE_NATIVE_VERSION = 13;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -39,6 +40,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
 	ClassDB::bind_method(D_METHOD("terrain_surface_along", "locations", "grids", "sparse_slots", "sparse_values", "point", "normal", "direction", "depth"), &LVENative::terrain_surface_along);
 	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
+	ClassDB::bind_method(D_METHOD("apply_change_set", "grid", "sparse_slots", "sparse_values", "materials", "occupied", "shared", "bounds_min", "bounds_max", "bounds_dirty", "incoming_slots", "incoming_ids", "set_materials", "uniform_material"), &LVENative::apply_change_set);
 }
 
 int LVENative::native_version() const {
@@ -1047,5 +1049,98 @@ Array LVENative::terrain_surface_batch(const PackedInt32Array &p_locations, cons
 		}
 	}
 	result.append(records);
+	return result;
+}
+
+Array LVENative::apply_change_set(const PackedInt32Array &p_grid, const PackedInt32Array &p_sparse_slots, const PackedInt32Array &p_sparse_values, const PackedFloat32Array &p_materials, int p_occupied, bool p_shared, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_bounds_dirty, const PackedInt32Array &p_incoming_slots, const PackedInt32Array &p_incoming_ids, const PackedFloat32Array &p_set_materials, const PackedFloat32Array &p_uniform_material) const {
+	Array result;
+	const int64_t grid_size = p_grid.size();
+	const int64_t sparse_size = p_sparse_slots.size();
+	if (sparse_size != p_sparse_values.size()) {
+		return result;
+	}
+	if (grid_size != 0 && grid_size != lve::CHANGESET_CELLS) {
+		return result;
+	}
+	if (p_incoming_slots.size() != p_incoming_ids.size()) {
+		return result;
+	}
+	if (p_materials.size() % lve::CHANGESET_MATERIAL_STRIDE != 0) {
+		return result;
+	}
+	if (p_set_materials.size() < lve::CHANGESET_MATERIAL_STRIDE ||
+			p_set_materials.size() % lve::CHANGESET_MATERIAL_STRIDE != 0) {
+		return result;
+	}
+	if (p_uniform_material.size() != 0 && p_uniform_material.size() != lve::CHANGESET_MATERIAL_STRIDE) {
+		return result;
+	}
+
+	const int32_t bounds_min[3] = { p_bounds_min.x, p_bounds_min.y, p_bounds_min.z };
+	const int32_t bounds_max[3] = { p_bounds_max.x, p_bounds_max.y, p_bounds_max.z };
+
+	lve::ChangeSetChunk chunk;
+	chunk.grid = grid_size > 0 ? p_grid.ptr() : nullptr;
+	chunk.grid_size = grid_size;
+	chunk.sparse_slots = sparse_size > 0 ? p_sparse_slots.ptr() : nullptr;
+	chunk.sparse_values = sparse_size > 0 ? p_sparse_values.ptr() : nullptr;
+	chunk.sparse_size = sparse_size;
+	chunk.materials = p_materials.size() > 0 ? p_materials.ptr() : nullptr;
+	chunk.materials_size = p_materials.size();
+	chunk.occupied = p_occupied;
+	chunk.shared = p_shared;
+	chunk.bounds_min = bounds_min;
+	chunk.bounds_max = bounds_max;
+	chunk.bounds_dirty = p_bounds_dirty;
+	chunk.incoming_slots = p_incoming_slots.size() > 0 ? p_incoming_slots.ptr() : nullptr;
+	chunk.incoming_count = p_incoming_slots.size();
+	chunk.incoming_ids = p_incoming_ids.size() > 0 ? p_incoming_ids.ptr() : nullptr;
+	chunk.set_materials = p_set_materials.ptr();
+	chunk.set_materials_size = p_set_materials.size();
+	chunk.uniform_material = p_uniform_material.size() > 0 ? p_uniform_material.ptr() : nullptr;
+	chunk.uniform_size = p_uniform_material.size();
+
+	lve::ChangeSetResult applied;
+	if (!lve::apply_change_set(chunk, applied)) {
+		return result;
+	}
+
+	PackedInt32Array grid_out;
+	grid_out.resize((int64_t)applied.grid.size());
+	if (!applied.grid.empty()) {
+		std::memcpy(grid_out.ptrw(), applied.grid.data(), applied.grid.size() * sizeof(int32_t));
+	}
+	PackedInt32Array sparse_slots_out;
+	sparse_slots_out.resize((int64_t)applied.sparse_slots.size());
+	if (!applied.sparse_slots.empty()) {
+		std::memcpy(sparse_slots_out.ptrw(), applied.sparse_slots.data(), applied.sparse_slots.size() * sizeof(int32_t));
+	}
+	PackedInt32Array sparse_values_out;
+	sparse_values_out.resize((int64_t)applied.sparse_values.size());
+	if (!applied.sparse_values.empty()) {
+		std::memcpy(sparse_values_out.ptrw(), applied.sparse_values.data(), applied.sparse_values.size() * sizeof(int32_t));
+	}
+	PackedFloat32Array materials_out;
+	materials_out.resize((int64_t)applied.materials.size());
+	if (!applied.materials.empty()) {
+		std::memcpy(materials_out.ptrw(), applied.materials.data(), applied.materials.size() * sizeof(float));
+	}
+
+	result.append(true);
+	result.append(grid_out);
+	result.append(sparse_slots_out);
+	result.append(sparse_values_out);
+	result.append(materials_out);
+	result.append(applied.occupied);
+	result.append(applied.changed);
+	result.append(applied.face_bits);
+	result.append(applied.occupied == 0);
+	result.append(applied.occupancy_increments);
+	result.append(applied.bounds_hit);
+	result.append(Vector3i(applied.changed_min[0], applied.changed_min[1], applied.changed_min[2]));
+	result.append(Vector3i(applied.changed_max[0], applied.changed_max[1], applied.changed_max[2]));
+	result.append(applied.has_extent);
+	result.append(applied.shared);
+	result.append(applied.bulk);
 	return result;
 }

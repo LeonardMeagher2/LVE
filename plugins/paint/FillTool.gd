@@ -51,10 +51,11 @@ class FillJob extends VoxelFrame.EditJob:
 			stage("Applying fill", changes.size())
 			applied_uniform = replacement_material
 			if _context_is_identity():
-				applied_cells = changes
+				var batch := VoxelChangeSet.new()
+				batch.add_cells(changes)
 				if not checkpoint(0):
 					return
-				changed_chunks = source_frame.set_cells(applied_cells, self, applied_uniform)
+				changed_chunks = source_frame.set_change_set(batch, self, applied_uniform)
 			else:
 				changed_chunks = apply_cells(source_frame, changes, true, target_material)
 
@@ -264,11 +265,12 @@ func _drain_fill_batches(search_job: FillJob, fill_revision: int, deadline_us: i
 func _apply_fill_slice(keys: Array, start: int, end: int, search_job: FillJob, fill_revision: int) -> bool:
 	if not _fill_current(fill_revision):
 		return false
-	var slice := {}
+	var slice := VoxelChangeSet.new()
 	for index in range(start, end):
-		slice[keys[index]] = search_job.replacement_material
+		var cell_position: Vector3i = keys[index]
+		slice.add(cell_position, search_job.replacement_material)
 	var slice_started_us := Time.get_ticks_usec()
-	_mark_changed(_source_frame.set_cells(slice, search_job, search_job.replacement_material))
+	_mark_changed(_source_frame.set_change_set(slice, search_job, search_job.replacement_material))
 	_retune_slice(end - start, Time.get_ticks_usec() - slice_started_us)
 	return true
 

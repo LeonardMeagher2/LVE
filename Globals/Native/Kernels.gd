@@ -172,6 +172,17 @@ static func terrain_surface_batch(locations: PackedInt32Array, grids: Array, spa
 	return []
 
 
+static func apply_change_set(grid: PackedInt32Array, sparse_slots: PackedInt32Array, sparse_values: PackedInt32Array, materials: PackedFloat32Array, occupied: int, shared: bool, bounds_min: Vector3i, bounds_max: Vector3i, bounds_dirty: bool, incoming_slots: PackedInt32Array, incoming_ids: PackedInt32Array, set_materials: PackedFloat32Array, uniform_material: PackedFloat32Array) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("apply_change_set", grid, sparse_slots, sparse_values, materials, occupied, shared, bounds_min, bounds_max, bounds_dirty, incoming_slots, incoming_ids, set_materials, uniform_material)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

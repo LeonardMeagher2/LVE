@@ -54,15 +54,15 @@ class ImportJob extends VoxelFrame.EditJob:
 				return
 		var center := Vector3i((_occupied_bounds.get_center() + Vector3.ONE * 0.5).floor())
 		for frame_index in _patterns.size():
-			var centered_colors := {}
+			var centered_changes := VoxelChangeSet.new()
 			stage("Centering image voxels", _patterns[frame_index].size())
 			for cell_position: Vector3i in _patterns[frame_index]:
-				centered_colors[cell_position - center] = VoxelFrame.material(_patterns[frame_index][cell_position])
-				if centered_colors.size() % 4096 == 0 and not checkpoint(centered_colors.size()):
+				centered_changes.add(cell_position - center, VoxelFrame.material(_patterns[frame_index][cell_position]))
+				if centered_changes.cell_count % 4096 == 0 and not checkpoint(centered_changes.cell_count):
 					return
-			stage("Building image voxels", centered_colors.size())
-			imported_document.frames[frame_index].set_cells(centered_colors, self)
-			if not checkpoint(centered_colors.size()):
+			stage("Building image voxels", centered_changes.cell_count)
+			imported_document.frames[frame_index].set_change_set(centered_changes, self)
+			if not checkpoint(centered_changes.cell_count):
 				return
 		_read_tags(metadata)
 

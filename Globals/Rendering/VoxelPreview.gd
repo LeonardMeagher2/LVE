@@ -125,14 +125,15 @@ class PreviewJob extends VoxelFrame.EditJob:
 			geometry_bytes = outline_vertices.size() * 12
 			return
 		stage("Preparing solid preview", cells.size())
-		var colors := {}
+		var changes := VoxelChangeSet.new()
 		var use_material_atlas := false
 		var uniform_material: PackedFloat32Array = PackedFloat32Array()
 		var uniform_holds := true
 		for cell_position in cells:
 			var value = cells[cell_position]
 			if use_voxel_colors and value is PackedFloat32Array:
-				colors[cell_position] = value
+				var voxel_material: PackedFloat32Array = value
+				changes.add(cell_position, voxel_material)
 				use_material_atlas = true
 				uniform_holds = false
 			else:
@@ -152,11 +153,11 @@ class PreviewJob extends VoxelFrame.EditJob:
 							uniform_material = cell_material
 						else:
 							uniform_holds = false
-				colors[cell_position] = cell_material
-			if colors.size() % 4096 == 0 and not checkpoint(colors.size()):
+				changes.add(cell_position, cell_material)
+			if changes.cell_count % 4096 == 0 and not checkpoint(changes.cell_count):
 				return
 		var frame := VoxelFrame.new()
-		frame.set_cells(colors, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)
+		frame.set_change_set(changes, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)
 		var vertices := PackedVector3Array()
 		var normals := PackedVector3Array()
 		var vertex_colors := PackedColorArray()
