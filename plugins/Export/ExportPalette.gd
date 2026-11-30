@@ -62,6 +62,10 @@ func packed_at(index: int) -> int:
 	return _colors[index]
 
 
+func packed_values() -> PackedInt32Array:
+	return _colors
+
+
 static func adaptive_colors(tiles: Array[Image], max_colors := MAX_COLORS - 1, max_samples := 1_000_000) -> PackedColorArray:
 	var histogram := _build_histogram(tiles, max_samples)
 	if histogram.is_empty():

@@ -9,6 +9,7 @@ const DISSOLVE_PLANAR_LIMIT := 0.2
 const DISSOLVE_QUALITY_LIMIT := 0.022
 const DISSOLVE_AREA_LIMIT := 0.000001
 
+var use_native := true
 var dissolve_link_limit := DISSOLVE_LINK_LIMIT
 var dissolve_crease_degrees := 25.0
 var dissolve_normal_degrees := 8.0
@@ -50,6 +51,10 @@ func _profile_add(key: String, started: int) -> void:
 func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
 	_dissolve_crease_cosine = cos(deg_to_rad(clampf(dissolve_crease_degrees, 0.0, 89.0)))
 	_dissolve_normal_cosine = cos(deg_to_rad(clampf(dissolve_normal_degrees, 0.0, 89.0)))
+	if use_native:
+		var native := LVENativeKernels.dissolve_surface(positions, normals, colors, materials, indices, dissolve_link_limit, _dissolve_crease_cosine, _dissolve_normal_cosine)
+		if native.size() == 5:
+			return native
 	return _dissolve_smooth_vertices(positions, normals, colors, materials, indices)
 
 
@@ -628,6 +633,11 @@ static func _position_key(point: Vector3) -> Vector3i:
 
 
 func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, angle_degrees := 5.0, plane_limit := 0.2) -> Array:
+	if use_native:
+		var native_cosine := cos(deg_to_rad(clampf(angle_degrees, 0.0, 89.0)))
+		var native := LVENativeKernels.merge_planar_regions(positions, normals, colors, materials, indices, native_cosine, plane_limit)
+		if native.size() == 5:
+			return native
 	var weld_started := Time.get_ticks_usec() if profile else 0
 	var welded := _weld_positions(positions, normals, colors, materials, indices)
 	positions = welded[0]
@@ -1007,6 +1017,10 @@ static func _point_in_triangle(point: Vector2, first: Vector2, second: Vector2, 
 
 
 func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, iterations := 4) -> Array:
+	if use_native:
+		var native := LVENativeKernels.dissolve_collinear(positions, normals, colors, materials, indices, iterations, _dissolve_crease_cosine)
+		if native.size() == 5:
+			return native
 	var current_positions := positions
 	var current_normals := normals
 	var current_colors := colors
@@ -1123,6 +1137,10 @@ func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Arr
 
 func dissolve_coplanar(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, angle_degrees := 1.0, iterations := 4) -> Array:
 	var cosine := cos(deg_to_rad(clampf(angle_degrees, 0.0, 89.0)))
+	if use_native:
+		var native := LVENativeKernels.dissolve_coplanar(positions, normals, colors, materials, indices, cosine, iterations)
+		if native.size() == 5:
+			return native
 	var current_positions := positions
 	var current_normals := normals
 	var current_colors := colors

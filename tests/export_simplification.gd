@@ -1,17 +1,183 @@
 extends "res://tests/test.gd"
 
 const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
+const SIMPLIFIER := preload("res://Globals/Rendering/VoxelMeshSimplifier.gd")
 const OUTPUT := "user://voxel_simplification_test.glb"
 const CAVITY := Vector3i(0, 32, 32)
 var imported_scene: Node
 var source_document: VoxelDocument
 var raw_meshes: Array[ImporterMesh] = []
 var export_error := OK
+var parity_fixtures: Array = []
+var native_results: Array = []
+var reference_results: Array = []
+var native_merges: Array = []
+var reference_merges: Array = []
+var native_straights: Array = []
+var reference_straights: Array = []
+var native_coplanars: Array = []
+var reference_coplanars: Array = []
 
 
 func _ready() -> void:
 	timeout = 60.0
+	test("the native dissolve matches the GDScript dissolve", _simplifier_parity, "simplifier_parity", { "timeout": 20.0 })
 	test("final voxel meshes merge chunk seams without changing colors, cavities, or sparse shapes", _run)
+
+
+func _simplifier_parity() -> void:
+	step("Given flat, bumpy, and split-seam grid surfaces", func():
+		expect(LVENativeKernels.available(), "the native library is loaded")
+		parity_fixtures = [
+			_grid_surface(5, false, false, false),
+			_grid_surface(5, false, false, true),
+			_grid_surface(5, true, false, false),
+			_grid_surface(4, true, true, false),
+		]
+	)
+	step("When the native and GDScript dissolves run on each surface", func():
+		native_results = []
+		reference_results = []
+		for fixture: Array in parity_fixtures:
+			var positions: PackedVector3Array = fixture[0]
+			var normals: PackedVector3Array = fixture[1]
+			var colors: PackedColorArray = fixture[2]
+			var materials: PackedInt32Array = fixture[3]
+			var indices: PackedInt32Array = fixture[4]
+			for setup: Array in [[64, 5.0], [9, 25.0]]:
+				var native := SIMPLIFIER.new()
+				native.use_native = true
+				native.dissolve_link_limit = setup[0]
+				native.dissolve_crease_degrees = setup[1]
+				native.dissolve_normal_degrees = setup[1]
+				native_results.append(native.dissolve_surface(positions, normals, colors, materials, indices))
+				var reference := SIMPLIFIER.new()
+				reference.use_native = false
+				reference.dissolve_link_limit = setup[0]
+				reference.dissolve_crease_degrees = setup[1]
+				reference.dissolve_normal_degrees = setup[1]
+				reference_results.append(reference.dissolve_surface(positions, normals, colors, materials, indices))
+		native_merges = []
+		reference_merges = []
+		for fixture: Array in parity_fixtures:
+			var positions: PackedVector3Array = fixture[0]
+			var normals: PackedVector3Array = fixture[1]
+			var colors: PackedColorArray = fixture[2]
+			var materials: PackedInt32Array = fixture[3]
+			var indices: PackedInt32Array = fixture[4]
+			var native := SIMPLIFIER.new()
+			native.use_native = true
+			native_merges.append(native.merge_planar_regions(positions, normals, colors, materials, indices, 5.0, 0.2))
+			var reference := SIMPLIFIER.new()
+			reference.use_native = false
+			reference_merges.append(reference.merge_planar_regions(positions, normals, colors, materials, indices, 5.0, 0.2))
+		native_straights = []
+		reference_straights = []
+		native_coplanars = []
+		reference_coplanars = []
+		for fixture: Array in parity_fixtures:
+			var positions: PackedVector3Array = fixture[0]
+			var normals: PackedVector3Array = fixture[1]
+			var colors: PackedColorArray = fixture[2]
+			var materials: PackedInt32Array = fixture[3]
+			var indices: PackedInt32Array = fixture[4]
+			var native := SIMPLIFIER.new()
+			native.use_native = true
+			native_straights.append(native.dissolve_collinear(positions, normals, colors, materials, indices, 12))
+			native_coplanars.append(native.dissolve_coplanar(positions, normals, colors, materials, indices, 1.0, 8))
+			var reference := SIMPLIFIER.new()
+			reference.use_native = false
+			reference_straights.append(reference.dissolve_collinear(positions, normals, colors, materials, indices, 12))
+			reference_coplanars.append(reference.dissolve_coplanar(positions, normals, colors, materials, indices, 1.0, 8))
+	)
+	step("Then every output array matches exactly", func():
+		expect(native_results.size() == parity_fixtures.size() * 2, "every fixture ran both ways")
+		var solid_indices: PackedInt32Array = parity_fixtures[0][4]
+		var solid_result: Array = native_results[0]
+		var sizes := PackedInt32Array()
+		for entry: Array in native_results:
+			sizes.append(entry[3].size())
+		var straight_sizes := PackedInt32Array()
+		for entry: Array in native_straights:
+			straight_sizes.append(entry[3].size())
+		var coplanar_sizes := PackedInt32Array()
+		for entry: Array in native_coplanars:
+			coplanar_sizes.append(entry[3].size())
+		print("MEASURE simplifier_parity: input=%d results=%s straight=%s coplanar=%s" % [solid_indices.size(), sizes, straight_sizes, coplanar_sizes])
+		expect(solid_result[3].size() < solid_indices.size(), "the flat grid dissolves triangles")
+		for result_index in native_results.size():
+			var native_result: Array = native_results[result_index]
+			var reference_result: Array = reference_results[result_index]
+			expect(native_result.size() == 5, "the native result holds five arrays")
+			var matched := true
+			for array_index in 5:
+				if native_result[array_index] != reference_result[array_index]:
+					matched = false
+					break
+			expect(matched, "result %d matches by array type and value" % result_index)
+		expect(native_merges.size() == parity_fixtures.size(), "every fixture ran the planar merge both ways")
+		var planar_indices: PackedInt32Array = parity_fixtures[0][4]
+		expect(native_merges[0][3].size() < planar_indices.size(), "the flat grid merges planar triangles")
+		for merge_index in native_merges.size():
+			var native_merge: Array = native_merges[merge_index]
+			var reference_merge: Array = reference_merges[merge_index]
+			var merge_matched := true
+			for array_index in 5:
+				if native_merge[array_index] != reference_merge[array_index]:
+					merge_matched = false
+					break
+			expect(merge_matched, "planar merge %d matches by array type and value" % merge_index)
+		expect(native_straights.size() == parity_fixtures.size(), "every fixture ran the collinear pass both ways")
+		expect(native_coplanars.size() == parity_fixtures.size(), "every fixture ran the coplanar pass both ways")
+		expect(native_coplanars[0][3].size() < planar_indices.size(), "the flat grid merges coplanar triangles")
+		expect(native_straights[0][3].size() < planar_indices.size(), "the flat grid dissolves straight vertices")
+		for pass_index in native_straights.size():
+			var straight_matched := true
+			for array_index in 5:
+				if native_straights[pass_index][array_index] != reference_straights[pass_index][array_index]:
+					straight_matched = false
+					break
+			expect(straight_matched, "collinear pass %d matches by array type and value" % pass_index)
+			var coplanar_matched := true
+			for array_index in 5:
+				if native_coplanars[pass_index][array_index] != reference_coplanars[pass_index][array_index]:
+					coplanar_matched = false
+					break
+			expect(coplanar_matched, "coplanar pass %d matches by array type and value" % pass_index)
+	)
+
+
+func _grid_surface(size: int, bumpy: bool, split_seams: bool, gradient: bool) -> Array:
+	var positions := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var materials := PackedInt32Array()
+	for y in size:
+		for x in size:
+			var height := 0.0
+			if bumpy:
+				height = float((x * 7 + y * 13) % 3) * 0.08
+			positions.append(Vector3(x * 0.5, y * 0.5, height))
+			normals.append(Vector3(0.0, 0.0, -1.0))
+			if gradient:
+				colors.append(Color(float(x) / size, float(y) / size, 0.25, 1.0))
+			else:
+				colors.append(Color(0.5, 0.5, 0.5, 1.0))
+			materials.append(0)
+	var indices := PackedInt32Array()
+	for y in size - 1:
+		for x in size - 1:
+			var first := y * size + x
+			var second := first + 1
+			var third := first + size
+			var fourth := third + 1
+			indices.append_array([first, second, fourth, first, fourth, third])
+	if split_seams:
+		positions.append_array(positions.duplicate())
+		normals.append_array(normals.duplicate())
+		colors.append_array(colors.duplicate())
+		materials.append_array(materials.duplicate())
+	return [positions, normals, colors, materials, indices]
 
 
 func _run() -> void:

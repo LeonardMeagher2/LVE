@@ -172,6 +172,72 @@ static func terrain_surface_batch(locations: PackedInt32Array, grids: Array, spa
 	return []
 
 
+static func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, link_limit: int, crease_cosine: float, normal_cosine: float) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("dissolve_surface", positions, normals, colors, materials, indices, link_limit, crease_cosine, normal_cosine)
+	if result is Array:
+		return result
+	return []
+
+
+static func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, cosine: float, plane_limit: float) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("merge_planar_regions", positions, normals, colors, materials, indices, cosine, plane_limit)
+	if result is Array:
+		return result
+	return []
+
+
+static func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, iterations: int, crease_cosine: float) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("dissolve_collinear", positions, normals, colors, materials, indices, iterations, crease_cosine)
+	if result is Array:
+		return result
+	return []
+
+
+static func dissolve_coplanar(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, cosine: float, iterations: int) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("dissolve_coplanar", positions, normals, colors, materials, indices, cosine, iterations)
+	if result is Array:
+		return result
+	return []
+
+
+static func gif_lzw_encode(indices: PackedByteArray, min_code_size: int) -> PackedByteArray:
+	if not available():
+		_report_missing()
+		return PackedByteArray()
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("gif_lzw_encode", indices, min_code_size)
+	if result is PackedByteArray:
+		return result
+	return PackedByteArray()
+
+
+static func gif_index_image(rgba: PackedByteArray, width: int, height: int, palette: PackedInt32Array, alpha_threshold: int) -> PackedByteArray:
+	if not available():
+		_report_missing()
+		return PackedByteArray()
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("gif_index_image", rgba, width, height, palette, alpha_threshold)
+	if result is PackedByteArray:
+		return result
+	return PackedByteArray()
+
+
 static func apply_change_set(grid: PackedInt32Array, sparse_slots: PackedInt32Array, sparse_values: PackedInt32Array, materials: PackedFloat32Array, occupied: int, shared: bool, bounds_min: Vector3i, bounds_max: Vector3i, bounds_dirty: bool, incoming_slots: PackedInt32Array, incoming_ids: PackedInt32Array, set_materials: PackedFloat32Array, uniform_material: PackedFloat32Array) -> Array:
 	if not available():
 		_report_missing()

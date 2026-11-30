@@ -11,12 +11,19 @@ var original_lighting: Dictionary = {}
 var renderer_count := 0
 var cancelled_result: Error = OK
 var cancelled_done := false
+var native_lzw := PackedByteArray()
+var reference_lzw := PackedByteArray()
+var native_indexed := PackedByteArray()
+var reference_indexed := PackedByteArray()
+var native_gif := PackedByteArray()
+var reference_gif := PackedByteArray()
 
 
 func _ready() -> void:
 	timeout = 20.0
 	test("the GIF encoder writes a decodable animation", _encoder_run, "gif_encoder")
 	test("the GIF palette keeps document colors and resets LZW", _palette_run, "gif_palette")
+	test("the native GIF codec matches the GDScript reference", _parity_run, "gif_native_parity")
 	if DisplayServer.get_name() != "headless":
 		timeout = 30.0
 		test("the export workspace writes the sprite animation as a GIF", _export_run, "gif_export")
@@ -137,6 +144,51 @@ func _palette_run() -> void:
 		expect(decoded.get_data() == image.get_data(), "the LZW table reset preserves every pixel")
 		expect(bytes.slice(0, 6).get_string_from_ascii() == "GIF89a", "the large file starts with the GIF header")
 		expect(bytes[bytes.size() - 1] == 0x3B, "the large file ends with the trailer")
+	)
+
+
+func _parity_run() -> void:
+	var custom := Color8(200, 100, 50)
+	var base_colors := PackedColorArray([custom, Color8(255, 0, 0), Color8(0, 0, 255), Color8(12, 34, 56)])
+	var image := Image.create(9, 7, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0, 0, 0, 0))
+	for y in 7:
+		for x in 9:
+			if (x + y) % 5 == 0:
+				continue
+			if (x * 3 + y) % 4 == 0:
+				image.set_pixel(x, y, base_colors[1 + (x + y) % (base_colors.size() - 1)])
+			else:
+				var value := (x * 37 + y * 53 + x * y * 11) % 256
+				image.set_pixel(x, y, Color8(value, 255 - value, (value * 3) % 256))
+	var indices := PackedByteArray()
+	for index in 5000:
+		indices.append((index * 17 + index / 7) % 256)
+	step("Given a palette image and a long index stream", func():
+		expect(LVENativeKernels.available(), "the native library is loaded")
+		native_lzw = GIF_ENCODER.lzw_encode(indices, 8)
+		reference_lzw = GIF_ENCODER.lzw_encode_reference(indices, 8)
+		var encoder = GIF_ENCODER.new(9, 7, 0, base_colors)
+		native_indexed = encoder._index_image(image)
+		reference_indexed = encoder._index_image_reference(image)
+		var native_encoder = GIF_ENCODER.new(9, 7, 3, base_colors)
+		native_encoder.use_native = true
+		native_encoder.add_frame(image, 120)
+		native_gif = native_encoder.finish()
+		var reference_encoder = GIF_ENCODER.new(9, 7, 3, base_colors)
+		reference_encoder.use_native = false
+		reference_encoder.add_frame(image, 120)
+		reference_gif = reference_encoder.finish()
+	)
+	step("Then the LZW stream and the palette indices both match", func():
+		expect(not native_lzw.is_empty(), "the native LZW stream is nonempty")
+		expect(native_lzw == reference_lzw, "the native LZW stream matches the GDScript stream")
+		expect(native_indexed.size() == 9 * 7, "the native palette pass covers every pixel")
+		expect(native_indexed == reference_indexed, "the native palette indices match the GDScript indices")
+	)
+	step("Then the whole GIF file matches byte for byte", func():
+		expect(not native_gif.is_empty(), "the native GIF is nonempty")
+		expect(native_gif == reference_gif, "the native GIF bytes match the GDScript bytes")
 	)
 
 

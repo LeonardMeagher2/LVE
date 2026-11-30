@@ -12,6 +12,7 @@ var _loop_count: int
 var _bytes := PackedByteArray()
 var _palette: RefCounted
 var _closed := false
+var use_native := true
 
 
 class BitWriter extends RefCounted:
@@ -65,6 +66,15 @@ func finish() -> PackedByteArray:
 
 
 func _index_image(image: Image) -> PackedByteArray:
+	var data := image.get_data()
+	if use_native:
+		var native := LVENativeKernels.gif_index_image(data, _width, _height, _palette.packed_values(), EXPORT_PALETTE.ALPHA_THRESHOLD)
+		if not native.is_empty():
+			return native
+	return _index_image_reference(image)
+
+
+func _index_image_reference(image: Image) -> PackedByteArray:
 	var data := image.get_data()
 	var count := _width * _height
 	var indices := PackedByteArray()
@@ -127,7 +137,7 @@ func _write_frame(delay_ms: int, indices: PackedByteArray) -> void:
 	_bytes.append(0x00)
 	_bytes.append(8)
 
-	var compressed := lzw_encode(indices, 8)
+	var compressed := lzw_encode(indices, 8) if use_native else lzw_encode_reference(indices, 8)
 	var offset := 0
 	while offset < compressed.size():
 		var size := mini(255, compressed.size() - offset)
@@ -143,6 +153,13 @@ func _append_u16(value: int) -> void:
 
 
 static func lzw_encode(indices: PackedByteArray, min_code_size: int) -> PackedByteArray:
+	var native := LVENativeKernels.gif_lzw_encode(indices, min_code_size)
+	if not native.is_empty():
+		return native
+	return lzw_encode_reference(indices, min_code_size)
+
+
+static func lzw_encode_reference(indices: PackedByteArray, min_code_size: int) -> PackedByteArray:
 	var writer := BitWriter.new()
 	var clear := 1 << min_code_size
 	var end := clear + 1

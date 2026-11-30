@@ -2,12 +2,14 @@
 
 #include "core/change_set.h"
 #include "core/finish.h"
+#include "core/gif.h"
 #include "core/greedy.h"
 #include "core/marching.h"
 #include "core/outline.h"
 #include "core/pick.h"
 #include "core/planar.h"
 #include "core/region.h"
+#include "core/simplify.h"
 #include "core/snapshot.h"
 #include "core/spray.h"
 #include "core/terrain.h"
@@ -22,7 +24,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 13;
+constexpr int LVE_NATIVE_VERSION = 14;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -41,6 +43,12 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("terrain_surface_along", "locations", "grids", "sparse_slots", "sparse_values", "point", "normal", "direction", "depth"), &LVENative::terrain_surface_along);
 	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
 	ClassDB::bind_method(D_METHOD("apply_change_set", "grid", "sparse_slots", "sparse_values", "materials", "occupied", "shared", "bounds_min", "bounds_max", "bounds_dirty", "incoming_slots", "incoming_ids", "set_materials", "uniform_material"), &LVENative::apply_change_set);
+	ClassDB::bind_method(D_METHOD("dissolve_surface", "positions", "normals", "colors", "materials", "indices", "link_limit", "crease_cosine", "normal_cosine"), &LVENative::dissolve_surface);
+	ClassDB::bind_method(D_METHOD("merge_planar_regions", "positions", "normals", "colors", "materials", "indices", "cosine", "plane_limit"), &LVENative::merge_planar_regions);
+	ClassDB::bind_method(D_METHOD("dissolve_collinear", "positions", "normals", "colors", "materials", "indices", "iterations", "crease_cosine"), &LVENative::dissolve_collinear);
+	ClassDB::bind_method(D_METHOD("dissolve_coplanar", "positions", "normals", "colors", "materials", "indices", "cosine", "iterations"), &LVENative::dissolve_coplanar);
+	ClassDB::bind_method(D_METHOD("gif_lzw_encode", "indices", "min_code_size"), &LVENative::gif_lzw_encode);
+	ClassDB::bind_method(D_METHOD("gif_index_image", "rgba", "width", "height", "palette", "alpha_threshold"), &LVENative::gif_index_image);
 }
 
 int LVENative::native_version() const {
@@ -1142,5 +1150,234 @@ Array LVENative::apply_change_set(const PackedInt32Array &p_grid, const PackedIn
 	result.append(applied.has_extent);
 	result.append(applied.shared);
 	result.append(applied.bulk);
+	return result;
+}
+
+Array LVENative::dissolve_surface(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_link_limit, double p_crease_cosine, double p_normal_cosine) const {
+	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
+	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
+
+	Array result;
+	const int64_t vertex_count = p_positions.size();
+	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
+		return result;
+	}
+	if (p_indices.size() % 3 != 0) {
+		return result;
+	}
+
+	lve::SimplifyMesh simplified;
+	const float *positions = vertex_count > 0 ? reinterpret_cast<const float *>(p_positions.ptr()) : nullptr;
+	const float *normals = vertex_count > 0 ? reinterpret_cast<const float *>(p_normals.ptr()) : nullptr;
+	const float *colors = vertex_count > 0 ? reinterpret_cast<const float *>(p_colors.ptr()) : nullptr;
+	const int32_t *materials = vertex_count > 0 ? p_materials.ptr() : nullptr;
+	const int32_t *indices = p_indices.size() > 0 ? p_indices.ptr() : nullptr;
+	if (!lve::dissolve_surface(positions, normals, colors, materials, vertex_count, indices, p_indices.size(), p_link_limit, p_crease_cosine, p_normal_cosine, simplified)) {
+		return result;
+	}
+
+	const int output_vertices = (int)(simplified.positions.size() / 3);
+	PackedVector3Array out_positions;
+	out_positions.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_positions.ptrw(), simplified.positions.data(), simplified.positions.size() * sizeof(float));
+	}
+	PackedVector3Array out_normals;
+	out_normals.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_normals.ptrw(), simplified.normals.data(), simplified.normals.size() * sizeof(float));
+	}
+	PackedColorArray out_colors;
+	out_colors.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_colors.ptrw(), simplified.colors.data(), simplified.colors.size() * sizeof(float));
+	}
+	PackedInt32Array out_indices;
+	out_indices.resize((int64_t)simplified.indices.size());
+	if (!simplified.indices.empty()) {
+		std::memcpy(out_indices.ptrw(), simplified.indices.data(), simplified.indices.size() * sizeof(int32_t));
+	}
+	PackedInt32Array out_materials;
+	out_materials.resize((int64_t)simplified.materials.size());
+	if (!simplified.materials.empty()) {
+		std::memcpy(out_materials.ptrw(), simplified.materials.data(), simplified.materials.size() * sizeof(int32_t));
+	}
+
+	result.append(out_positions);
+	result.append(out_normals);
+	result.append(out_colors);
+	result.append(out_indices);
+	result.append(out_materials);
+	return result;
+}
+
+Array LVENative::merge_planar_regions(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, double p_plane_limit) const {
+	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
+	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
+
+	Array result;
+	const int64_t vertex_count = p_positions.size();
+	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
+		return result;
+	}
+	if (p_indices.size() % 3 != 0) {
+		return result;
+	}
+
+	lve::SimplifyMesh merged;
+	const float *positions = vertex_count > 0 ? reinterpret_cast<const float *>(p_positions.ptr()) : nullptr;
+	const float *normals = vertex_count > 0 ? reinterpret_cast<const float *>(p_normals.ptr()) : nullptr;
+	const float *colors = vertex_count > 0 ? reinterpret_cast<const float *>(p_colors.ptr()) : nullptr;
+	const int32_t *materials = vertex_count > 0 ? p_materials.ptr() : nullptr;
+	const int32_t *indices = p_indices.size() > 0 ? p_indices.ptr() : nullptr;
+	if (!lve::merge_planar_regions(positions, normals, colors, materials, vertex_count, indices, p_indices.size(), p_cosine, p_plane_limit, merged)) {
+		return result;
+	}
+
+	const int output_vertices = (int)(merged.positions.size() / 3);
+	PackedVector3Array out_positions;
+	out_positions.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_positions.ptrw(), merged.positions.data(), merged.positions.size() * sizeof(float));
+	}
+	PackedVector3Array out_normals;
+	out_normals.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_normals.ptrw(), merged.normals.data(), merged.normals.size() * sizeof(float));
+	}
+	PackedColorArray out_colors;
+	out_colors.resize(output_vertices);
+	if (output_vertices > 0) {
+		std::memcpy(out_colors.ptrw(), merged.colors.data(), merged.colors.size() * sizeof(float));
+	}
+	PackedInt32Array out_indices;
+	out_indices.resize((int64_t)merged.indices.size());
+	if (!merged.indices.empty()) {
+		std::memcpy(out_indices.ptrw(), merged.indices.data(), merged.indices.size() * sizeof(int32_t));
+	}
+	PackedInt32Array out_materials;
+	out_materials.resize((int64_t)merged.materials.size());
+	if (!merged.materials.empty()) {
+		std::memcpy(out_materials.ptrw(), merged.materials.data(), merged.materials.size() * sizeof(int32_t));
+	}
+
+	result.append(out_positions);
+	result.append(out_normals);
+	result.append(out_colors);
+	result.append(out_indices);
+	result.append(out_materials);
+	return result;
+}
+
+static Array simplify_output(const lve::SimplifyMesh &p_mesh) {
+	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
+	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
+	const int vertex_count = (int)(p_mesh.positions.size() / 3);
+	PackedVector3Array positions;
+	positions.resize(vertex_count);
+	if (vertex_count > 0) {
+		std::memcpy(positions.ptrw(), p_mesh.positions.data(), p_mesh.positions.size() * sizeof(float));
+	}
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	if (vertex_count > 0) {
+		std::memcpy(normals.ptrw(), p_mesh.normals.data(), p_mesh.normals.size() * sizeof(float));
+	}
+	PackedColorArray colors;
+	colors.resize(vertex_count);
+	if (vertex_count > 0) {
+		std::memcpy(colors.ptrw(), p_mesh.colors.data(), p_mesh.colors.size() * sizeof(float));
+	}
+	PackedInt32Array indices;
+	indices.resize((int64_t)p_mesh.indices.size());
+	if (!p_mesh.indices.empty()) {
+		std::memcpy(indices.ptrw(), p_mesh.indices.data(), p_mesh.indices.size() * sizeof(int32_t));
+	}
+	PackedInt32Array materials;
+	materials.resize((int64_t)p_mesh.materials.size());
+	if (!p_mesh.materials.empty()) {
+		std::memcpy(materials.ptrw(), p_mesh.materials.data(), p_mesh.materials.size() * sizeof(int32_t));
+	}
+	Array result;
+	result.append(positions);
+	result.append(normals);
+	result.append(colors);
+	result.append(indices);
+	result.append(materials);
+	return result;
+}
+
+Array LVENative::dissolve_collinear(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_iterations, double p_crease_cosine) const {
+	Array result;
+	const int64_t vertex_count = p_positions.size();
+	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
+		return result;
+	}
+	if (p_indices.size() % 3 != 0) {
+		return result;
+	}
+	lve::SimplifyMesh simplified;
+	const float *positions = vertex_count > 0 ? reinterpret_cast<const float *>(p_positions.ptr()) : nullptr;
+	const float *normals = vertex_count > 0 ? reinterpret_cast<const float *>(p_normals.ptr()) : nullptr;
+	const float *colors = vertex_count > 0 ? reinterpret_cast<const float *>(p_colors.ptr()) : nullptr;
+	const int32_t *materials = vertex_count > 0 ? p_materials.ptr() : nullptr;
+	const int32_t *indices = p_indices.size() > 0 ? p_indices.ptr() : nullptr;
+	if (!lve::dissolve_collinear(positions, normals, colors, materials, vertex_count, indices, p_indices.size(), p_iterations, p_crease_cosine, simplified)) {
+		return result;
+	}
+	return simplify_output(simplified);
+}
+
+Array LVENative::dissolve_coplanar(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, int p_iterations) const {
+	Array result;
+	const int64_t vertex_count = p_positions.size();
+	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
+		return result;
+	}
+	if (p_indices.size() % 3 != 0) {
+		return result;
+	}
+	lve::SimplifyMesh simplified;
+	const float *positions = vertex_count > 0 ? reinterpret_cast<const float *>(p_positions.ptr()) : nullptr;
+	const float *normals = vertex_count > 0 ? reinterpret_cast<const float *>(p_normals.ptr()) : nullptr;
+	const float *colors = vertex_count > 0 ? reinterpret_cast<const float *>(p_colors.ptr()) : nullptr;
+	const int32_t *materials = vertex_count > 0 ? p_materials.ptr() : nullptr;
+	const int32_t *indices = p_indices.size() > 0 ? p_indices.ptr() : nullptr;
+	if (!lve::dissolve_coplanar(positions, normals, colors, materials, vertex_count, indices, p_indices.size(), p_cosine, p_iterations, simplified)) {
+		return result;
+	}
+	return simplify_output(simplified);
+}
+
+PackedByteArray LVENative::gif_lzw_encode(const PackedByteArray &p_indices, int p_min_code_size) const {
+	PackedByteArray result;
+	std::vector<uint8_t> encoded;
+	if (!lve::gif_lzw_encode(p_indices.size() > 0 ? p_indices.ptr() : nullptr, p_indices.size(), p_min_code_size, encoded)) {
+		return result;
+	}
+	result.resize((int64_t)encoded.size());
+	if (!encoded.empty()) {
+		std::memcpy(result.ptrw(), encoded.data(), encoded.size() * sizeof(uint8_t));
+	}
+	return result;
+}
+
+PackedByteArray LVENative::gif_index_image(const PackedByteArray &p_rgba, int p_width, int p_height, const PackedInt32Array &p_palette, int p_alpha_threshold) const {
+	PackedByteArray result;
+	if (p_width <= 0 || p_height <= 0) {
+		return result;
+	}
+	const int64_t pixel_count = (int64_t)p_width * (int64_t)p_height;
+	if (p_rgba.size() != pixel_count * 4 || p_palette.size() < 1) {
+		return result;
+	}
+	std::vector<uint8_t> indices;
+	if (!lve::gif_index_image(p_rgba.ptr(), pixel_count, p_palette.ptr(), p_palette.size(), p_alpha_threshold, indices)) {
+		return result;
+	}
+	result.resize((int64_t)indices.size());
+	if (!indices.empty()) {
+		std::memcpy(result.ptrw(), indices.data(), indices.size() * sizeof(uint8_t));
+	}
 	return result;
 }

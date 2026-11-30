@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 
@@ -39,6 +40,12 @@ public:
 	Array terrain_surface_along(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_point, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const;
 	Array terrain_surface_batch(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedVector3Array &p_points, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const;
 	Array apply_change_set(const PackedInt32Array &p_grid, const PackedInt32Array &p_sparse_slots, const PackedInt32Array &p_sparse_values, const PackedFloat32Array &p_materials, int p_occupied, bool p_shared, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_bounds_dirty, const PackedInt32Array &p_incoming_slots, const PackedInt32Array &p_incoming_ids, const PackedFloat32Array &p_set_materials, const PackedFloat32Array &p_uniform_material) const;
+	Array dissolve_surface(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_link_limit, double p_crease_cosine, double p_normal_cosine) const;
+	Array merge_planar_regions(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, double p_plane_limit) const;
+	Array dissolve_collinear(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_iterations, double p_crease_cosine) const;
+	Array dissolve_coplanar(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, int p_iterations) const;
+	PackedByteArray gif_lzw_encode(const PackedByteArray &p_indices, int p_min_code_size) const;
+	PackedByteArray gif_index_image(const PackedByteArray &p_rgba, int p_width, int p_height, const PackedInt32Array &p_palette, int p_alpha_threshold) const;
 };
 
 } // namespace godot
