@@ -20,6 +20,7 @@
 /bin/*.lib
 /bin/*.pdb
 /native/**/*.obj
+/native/**/*.os
 /native/.sconsign.dblite
 /native/.scons_cache/
 /native/.scons-venv/

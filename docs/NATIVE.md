@@ -25,10 +25,10 @@ Run the command for your platform from the `native/` folder.
 | Linux export | `scons platform=linux arch=x86_64 target=template_release -j8` |
 | macOS editor | `scons platform=macos arch=universal target=template_debug -j8` |
 | macOS export | `scons platform=macos arch=universal target=template_release -j8` |
-| Android debug APK | `scons platform=android arch=arm64 target=template_debug -j8` |
-| Android release APK | `scons platform=android arch=arm64 target=template_release -j8` |
+| Android debug APK | `scons platform=android arch=arm64 target=template_debug ndk_version=<version> -j8` |
+| Android release APK | `scons platform=android arch=arm64 target=template_release ndk_version=<version> -j8` |
 
-The Android build needs `ANDROID_NDK_ROOT`. Set it to an installed NDK.
+Set `ANDROID_HOME` to the Android SDK folder before an Android build. Set `ndk_version` to the folder name of an installed NDK under `ANDROID_HOME/ndk`. godot-cpp ignores `ANDROID_NDK_ROOT` when `ANDROID_HOME` is set.
 
 The first build compiles the bindings. It takes several minutes. Later builds compile only the changed files.
 

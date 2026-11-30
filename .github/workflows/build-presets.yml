@@ -173,7 +173,9 @@ jobs:
             if (-not (Test-Path $ndkRoot)) { throw "No NDK folder at $ndkRoot." }
             $ndk = Get-ChildItem $ndkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
             if (-not $ndk) { throw "No NDK installed under $ndkRoot." }
+            $env:ANDROID_HOME = $sdk
             $env:ANDROID_NDK_ROOT = $ndk.FullName
+            $ndkVersion = $ndk.Name
           }
 
           $python = if ($IsWindows) { 'python' } else { 'python3' }
@@ -186,8 +188,10 @@ jobs:
           $scons = if ($IsWindows) { Join-Path $venv 'Scripts/scons.exe' } else { Join-Path $venv 'bin/scons' }
 
           $jobs = [Environment]::ProcessorCount
+          $sconsArgs = @("platform=$platform", "arch=$arch", "target=$target", "-j$jobs")
+          if ($ndkVersion) { $sconsArgs += "ndk_version=$ndkVersion" }
           Push-Location native
-          & $scons platform=$platform arch=$arch target=$target -j$jobs
+          & $scons @sconsArgs
           if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
           Pop-Location
 

@@ -11,11 +11,15 @@ sources = Glob("src/*.cpp") + Glob("src/core/*.cpp")
 
 suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
 
+prefix = env.subst("$SHLIBPREFIX")
+if env["platform"] == "android":
+    prefix = "lib"
+
 if env["platform"] == "macos":
     target = "../bin/{}{}.framework/{}{}".format(libname, suffix, libname, suffix)
 else:
     target = "../bin/{}{}{}".format(
-        env.subst("$SHLIBPREFIX") + libname,
+        prefix + libname,
         suffix,
         env.subst("$SHLIBSUFFIX"),
     )
