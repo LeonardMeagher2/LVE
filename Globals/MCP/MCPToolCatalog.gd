@@ -257,12 +257,11 @@ const TOOLS := [
 	},
 	{
 		"name": "set_document_settings",
-		"description": "Set the document render settings: smooth normals, ambient occlusion strength, and the centered size. Omit a field to keep it. One undo action. Guide: `lve://guide/tools`.",
+		"description": "Set the document render settings: smooth normals and the centered size. Omit a field to keep it. One undo action. Guide: `lve://guide/tools`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"smooth_normals": {"type": "boolean", "description": "Use smooth normals."},
-				"ao": {"type": "number", "minimum": 0, "maximum": 1, "description": "Ambient occlusion strength. Zero disables it."},
 				"size": {
 					"type": "array",
 					"items": {"type": "integer", "minimum": 0, "maximum": 4096},
@@ -313,7 +312,6 @@ const TOOLS := [
 				"center": {"type": "boolean", "description": "Center the model on the origin. Defaults to false."},
 				"tag": {"type": "integer", "minimum": -1, "description": "Export only this tag. -1 exports every tag. Defaults to -1."},
 				"smooth_normals": {"type": "boolean", "description": "Use smooth normals. Defaults to the document setting."},
-				"ao": {"type": "number", "minimum": 0, "maximum": 1, "description": "Ambient occlusion strength. Defaults to the document setting."},
 				"unlit": {"type": "boolean", "description": "Export an unlit material. Defaults to lit materials."},
 			},
 			"additionalProperties": false,
@@ -1116,7 +1114,6 @@ const OUTPUT_SCHEMAS := {
 					"center": {"type": "boolean"},
 					"tag": {"type": "integer"},
 					"smooth_normals": {"type": "boolean"},
-					"ao": {"type": "number"},
 					"unlit": {"type": "boolean"},
 					"first_frame": {"type": "integer"},
 					"last_frame": {"type": "integer"},
@@ -1214,7 +1211,6 @@ const OUTPUT_SCHEMAS := {
 		"properties": {
 			"size": {"type": "array", "items": {"type": "integer"}},
 			"smooth_normals": {"type": "boolean"},
-			"ao": {"type": "number"},
 			"revision": {"type": "integer"},
 		},
 	},

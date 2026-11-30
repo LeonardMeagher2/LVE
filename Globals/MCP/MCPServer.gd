@@ -2116,11 +2116,6 @@ func _export_model(args: Dictionary) -> Dictionary:
 	for key in ["center", "smooth_normals", "unlit"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
-	if args.has("ao"):
-		var ao_value: Variant = args["ao"]
-		if not (ao_value is int or ao_value is float):
-			return _tool_error("ao must be a number from 0 to 1.")
-		settings["ao"] = clampf(float(ao_value), 0.0, 1.0)
 	_ensure_output_folder(path)
 	var error_value: Variant = await plugin.call("export_gltf_settings", path, settings)
 	var error: Error = error_value if error_value is int else ERR_UNAVAILABLE
@@ -2473,16 +2468,14 @@ func _tag_json(index: int, tag: AnimationTag) -> Dictionary:
 
 
 func _set_document_settings(args: Dictionary) -> Dictionary:
-	if not (args.has("smooth_normals") or args.has("ao") or args.has("size")):
-		return _tool_error("Pass smooth_normals, ao, or size.")
+	if not (args.has("smooth_normals") or args.has("size")):
+		return _tool_error("Pass smooth_normals or size.")
 	if State.edit_busy():
 		return _tool_error("The editor is busy.")
 	var before_smooth := State.document.smooth_normals
 	var before_size := State.document.size
-	var before_ao := State.document.ao_strength
 	var smooth := before_smooth
 	var size := before_size
-	var ao := before_ao
 	if args.has("smooth_normals"):
 		var smooth_value: Variant = args["smooth_normals"]
 		if not (smooth_value is bool):
@@ -2503,20 +2496,13 @@ func _set_document_settings(args: Dictionary) -> Dictionary:
 				return _tool_error("size values must be from 0 to %d." % VoxelDocument.MAX_DOCUMENT_SIZE)
 			parsed[axis] = number
 		size = parsed
-	if args.has("ao"):
-		var ao_value: Variant = args["ao"]
-		if not (ao_value is int or ao_value is float):
-			return _tool_error("ao must be a number from 0 to 1.")
-		ao = clampf(float(ao_value), 0.0, 1.0)
-	if smooth == before_smooth and size == before_size and is_equal_approx(ao, before_ao):
-		return _tool_ok({"size": [size.x, size.y, size.z], "smooth_normals": smooth, "ao": ao, "revision": _revision})
+	if smooth == before_smooth and size == before_size:
+		return _tool_ok({"size": [size.x, size.y, size.z], "smooth_normals": smooth, "revision": _revision})
 	State.set_document_properties(smooth, size, false)
-	State.set_ao_strength(ao, false)
-	State.commit_document_settings(before_smooth, before_size, before_ao)
+	State.commit_document_settings(before_smooth, before_size)
 	return _tool_ok({
 		"size": [State.document.size.x, State.document.size.y, State.document.size.z],
 		"smooth_normals": State.document.smooth_normals,
-		"ao": State.document.ao_strength,
 		"revision": _revision,
 	})
 

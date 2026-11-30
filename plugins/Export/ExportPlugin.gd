@@ -253,7 +253,6 @@ func current_export_settings() -> Dictionary:
 			"center": _model.get_node("AnimationRow/Center").button_pressed,
 			"tag": model_tag_index,
 			"smooth_normals": State.document.smooth_normals,
-			"ao": State.document.ao_strength,
 			"unlit": false,
 			"first_frame": model_range.x,
 			"last_frame": model_range.y,
@@ -714,7 +713,7 @@ func export_gltf_settings(path: String, settings: Dictionary) -> Error:
 	if tag_index < -1 or tag_index >= State.document.tags.size():
 		return ERR_INVALID_PARAMETER
 	var overrides := {}
-	for key in ["smooth_normals", "ao", "unlit"]:
+	for key in ["smooth_normals", "unlit"]:
 		if settings.has(key):
 			overrides[key] = settings[key]
 	var error: Error = OK

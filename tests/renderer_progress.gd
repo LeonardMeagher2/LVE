@@ -480,14 +480,14 @@ func _view_key(view: VoxelRenderer, location: Vector3i) -> PackedInt64Array:
 	var active: VoxelFrame = view._get_frame()
 	if active == null or State.document == null or not active.chunks.has(location):
 		return PackedInt64Array()
-	return VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1, State.document.ao_strength)
+	return VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1)
 
 
 func _forget_view_key(location: Vector3i) -> void:
 	var active: VoxelFrame = renderer._get_frame()
 	if active == null or not active.chunks.has(location):
 		return
-	var key := VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1, State.document.ao_strength, State.document.mesh_style)
+	var key := VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1, State.document.mesh_style)
 	if not VoxelRenderer._surface_cache.has(key):
 		return
 	var entry: Dictionary = VoxelRenderer._surface_cache[key]

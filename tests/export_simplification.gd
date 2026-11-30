@@ -1,5 +1,6 @@
 extends "res://tests/test.gd"
 
+const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
 const OUTPUT := "user://voxel_simplification_test.glb"
 const CAVITY := Vector3i(0, 32, 32)
 var imported_scene: Node
@@ -53,8 +54,7 @@ func _run() -> void:
 			expect(raw_mesh.get_surface_count() == 1, "each nonempty frame has one textured surface")
 			for surface_index in raw_mesh.get_surface_count():
 				var arrays := raw_mesh.get_surface_arrays(surface_index)
-				var colors: Variant = arrays[Mesh.ARRAY_COLOR]
-				expect(colors is PackedColorArray and colors.size() == arrays[Mesh.ARRAY_VERTEX].size() and _valid_shade(colors), "the raw frame keeps its ambient occlusion colors")
+				expect(arrays[Mesh.ARRAY_COLOR] == null, "the raw frame carries no vertex colors")
 				expect(arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array, "the raw frame has atlas UVs")
 		imported_scene = document.generate_scene(state, 30, false, false)
 		expect(imported_scene != null, "the asset creates a scene")
@@ -62,23 +62,27 @@ func _run() -> void:
 			return
 		main.add_child(imported_scene)
 	)
-	step("Then the solid cube uses six exact faces with sharp normals", func():
+	step("Then the solid cube uses six exact faces with baked normals", func():
 		if imported_scene == null:
 			return
 		var mesh := _mesh(0)
 		expect(_index_count(mesh) == 36, "the solid cube contains only twelve triangles")
-		expect(_vertex_count(mesh) == 24, "the solid cube keeps twenty-four sharp-edge vertices")
+		print("MEASURE export_simplification: solid_uv_vertices=%d solid_geometry_vertices=%d" % [_uv_vertex_count(mesh), _geometry_vertex_count(mesh)])
+		expect(_uv_vertex_count(mesh) == 24, "the solid cube keeps one UV vertex per face corner")
+		expect(_geometry_vertex_count(mesh) == 8, "the solid cube keeps eight geometry positions")
 		expect(mesh.get_aabb().size.is_equal_approx(Vector3.ONE * 64), "the solid cube keeps its exact dimensions")
 		expect(absf(_area(mesh) - 6.0 * 64 * 64) < 0.01, "the solid cube keeps its exact surface area")
-		expect(_sharp_normals(mesh), "the face normals stay aligned with the outward voxel faces")
+		expect(_flat_normals(mesh), "the vertex normals keep the outward voxel face normals")
 		print("Final solid cube: 96 chunk quads become 12 export triangles")
 	)
 	step("Then color boundaries remain exact", func():
 		if imported_scene == null:
 			return
 		var mesh := _mesh(1)
-		expect(_index_count(mesh) == 60, "the two-color cube keeps twenty triangles along material seams")
-		expect(_vertex_count(mesh) == 40, "the two-color cube retains forty sharp-edge and material-seam vertices")
+		expect(_index_count(mesh) == 36, "the two-color cube merges each face across its color border")
+		print("MEASURE export_simplification: two_color_uv_vertices=%d two_color_geometry_vertices=%d" % [_uv_vertex_count(mesh), _geometry_vertex_count(mesh)])
+		expect(_uv_vertex_count(mesh) == 24, "the two-color cube keeps one UV vertex per face corner")
+		expect(_geometry_vertex_count(mesh) == 8, "the two-color cube keeps eight geometry positions")
 		expect(raw_meshes.size() == 4, "all frames retain their raw import meshes")
 		if raw_meshes.size() != 4:
 			return
@@ -183,10 +187,17 @@ func _index_count(mesh: Mesh) -> int:
 	return count
 
 
-func _vertex_count(mesh: Mesh) -> int:
+func _uv_vertex_count(mesh: Mesh) -> int:
 	var count := 0
 	for surface_index in mesh.get_surface_count():
-		count += mesh.surface_get_arrays(surface_index)[Mesh.ARRAY_VERTEX].size()
+		count += MESH_SAMPLES.uv_vertex_count(mesh.surface_get_arrays(surface_index))
+	return count
+
+
+func _geometry_vertex_count(mesh: Mesh) -> int:
+	var count := 0
+	for surface_index in mesh.get_surface_count():
+		count += MESH_SAMPLES.geometry_vertex_count(mesh.surface_get_arrays(surface_index))
 	return count
 
 
@@ -204,20 +215,25 @@ func _area(mesh: Mesh) -> float:
 	return area
 
 
-func _sharp_normals(mesh: Mesh) -> bool:
-	for surface_index in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(surface_index)
-		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		for normal in normals:
-			if absf(absf(normal.x) + absf(normal.y) + absf(normal.z) - 1.0) > 0.001:
-				return false
-		for index in range(0, indices.size(), 3):
-			var a := positions[indices[index]]
-			var b := positions[indices[index + 1]]
-			var c := positions[indices[index + 2]]
-			if (b - a).cross(c - a).dot(normals[indices[index]]) >= 0.0:
+func _flat_normals(mesh: Mesh) -> bool:
+	if mesh.get_surface_count() != 1:
+		return false
+	var arrays := mesh.surface_get_arrays(0)
+	var bounds := mesh.get_aabb()
+	for axis in 3:
+		for side in 2:
+			var direction := Vector3.ZERO
+			direction[axis] = 1.0 if side == 1 else -1.0
+			var point := bounds.get_center()
+			var limit := bounds.position[axis] if side == 0 else bounds.end[axis]
+			if axis == 0:
+				point.x = limit
+			elif axis == 1:
+				point.y = limit
+			else:
+				point.z = limit
+			var sample: Variant = MESH_SAMPLES.sample_at(arrays, point, direction)
+			if sample == null or (sample.normal as Vector3).dot(direction) < 0.95:
 				return false
 	return true
 

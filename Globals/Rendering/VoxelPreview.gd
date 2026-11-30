@@ -36,7 +36,6 @@ var _requested_source_revision := -1
 var _requested_style := PreviewStyle.OUTLINE
 var _requested_voxel_colors := false
 var _requested_smooth_normals := false
-var _requested_ao_strength := 0.0
 var _requested_color_key := Color.WHITE
 var _requested_cache_key := ""
 var _request_revision := 0
@@ -93,7 +92,6 @@ class PreviewJob extends VoxelFrame.EditJob:
 	var style := PreviewStyle.OUTLINE
 	var use_voxel_colors := false
 	var smooth_normals := false
-	var ao_strength := 0.0
 	var color_key := Color.WHITE
 	var revision := 0
 	var token: Variant = null
@@ -172,7 +170,6 @@ class PreviewJob extends VoxelFrame.EditJob:
 			job.source_frame = frame
 			job.chunk_location = chunk_location
 			job.smooth_normals = smooth_normals
-			job.ao_strength = ao_strength
 			job.texture_materials = use_material_atlas
 			var build_started_us := Time.get_ticks_usec()
 			job.run()
@@ -371,10 +368,9 @@ func _request(cells: Dictionary, style: PreviewStyle, use_voxel_colors: bool = f
 	_cancel_stream()
 	var colored := style == PreviewStyle.SOLID and use_voxel_colors
 	var smooth_normals := style == PreviewStyle.SOLID and State.document.smooth_normals
-	var ao_strength := State.document.ao_strength if style == PreviewStyle.SOLID else 0.0
 	var outline := style == PreviewStyle.OUTLINE and not mask_chunks.is_empty()
 	var mask_hash := _mask_hash(mask_chunks) if outline else 0
-	if _strict_alive and style == _requested_style and use_voxel_colors == _requested_voxel_colors and smooth_normals == _requested_smooth_normals and is_equal_approx(ao_strength, _requested_ao_strength) and color_key == _requested_color_key:
+	if _strict_alive and style == _requested_style and use_voxel_colors == _requested_voxel_colors and smooth_normals == _requested_smooth_normals and color_key == _requested_color_key:
 		var same := (_requested_outline and mask_hash == _requested_mask_hash) if outline else _same_cells(_requested_cells, cells, colored)
 		if same:
 			return
@@ -386,7 +382,6 @@ func _request(cells: Dictionary, style: PreviewStyle, use_voxel_colors: bool = f
 	_requested_style = style
 	_requested_voxel_colors = use_voxel_colors
 	_requested_smooth_normals = smooth_normals
-	_requested_ao_strength = ao_strength
 	_requested_color_key = color_key
 	_requested_masks = mask_chunks if outline else {}
 	_requested_mask_hash = mask_hash
@@ -394,7 +389,7 @@ func _request(cells: Dictionary, style: PreviewStyle, use_voxel_colors: bool = f
 	_pending_cells = {}
 	_request_due_ms = 0
 	var cell_hash := mask_hash if outline else _cell_hash(cells, colored)
-	var cache_key := _key_from_hash(style, colored, cell_hash, color_key, smooth_normals, "m" if outline else "", ao_strength)
+	var cache_key := _key_from_hash(style, colored, cell_hash, color_key, smooth_normals, "m" if outline else "")
 	_requested_cache_key = cache_key
 	var cached: Dictionary = _mesh_cache.get(cache_key, {})
 	if not cached.is_empty() and cached.color_key == color_key and (outline or _same_cells(cached.cells, cells, colored)):
@@ -425,7 +420,6 @@ func submit_prepared(payload: SolidPayload) -> void:
 	_requested_token = payload.token
 	var colored := payload.use_voxel_colors
 	var smooth_normals := State.document.smooth_normals
-	var ao_strength := State.document.ao_strength
 	if colored:
 		_apply_material(_solid_material, VoxelFrame.material(Color.WHITE))
 	else:
@@ -441,12 +435,11 @@ func submit_prepared(payload: SolidPayload) -> void:
 	_requested_style = PreviewStyle.SOLID
 	_requested_voxel_colors = colored
 	_requested_smooth_normals = smooth_normals
-	_requested_ao_strength = ao_strength
 	_requested_color_key = payload.color_key
 	_requested_cells = payload.spots
 	_pending_cells = {}
 	_request_due_ms = 0
-	var cache_key := _key_from_hash(PreviewStyle.SOLID, colored, payload.cell_hash, payload.color_key, smooth_normals, "", ao_strength)
+	var cache_key := _key_from_hash(PreviewStyle.SOLID, colored, payload.cell_hash, payload.color_key, smooth_normals, "")
 	_requested_cache_key = cache_key
 	var cached: Dictionary = _mesh_cache.get(cache_key, {})
 	if not cached.is_empty() and cached.color_key == payload.color_key and _same_cells(cached.cells, _requested_cells, colored):
@@ -487,8 +480,8 @@ static func _cell_hash(cells: Dictionary, colored: bool) -> int:
 	return cells.hash() if colored else cells.keys().hash()
 
 
-static func _key_from_hash(style: int, colored: bool, cell_hash: int, color_key: Color, smooth_normals: bool, kind := "", ao_strength := 0.0) -> String:
-	return "%s%d:%s:%d:%s:%s:%d" % [kind, style, colored, cell_hash, color_key, smooth_normals, roundi(ao_strength * 1000.0)]
+static func _key_from_hash(style: int, colored: bool, cell_hash: int, color_key: Color, smooth_normals: bool, kind := "") -> String:
+	return "%s%d:%s:%d:%s:%s" % [kind, style, colored, cell_hash, color_key, smooth_normals]
 
 
 func _clear_request() -> void:
@@ -696,7 +689,6 @@ func _start_preview() -> void:
 	_preview_job.style = _requested_style
 	_preview_job.use_voxel_colors = _requested_voxel_colors
 	_preview_job.smooth_normals = _requested_smooth_normals
-	_preview_job.ao_strength = _requested_ao_strength
 	_preview_job.color_key = _requested_color_key
 	_preview_job.revision = _request_revision
 	_preview_job.token = _requested_token
@@ -824,9 +816,6 @@ static func _atlas_material(job: VoxelMeshBuilder) -> StandardMaterial3D:
 		material.emission = Color.BLACK
 		material.emission_texture = _atlas_texture(job.atlas_size, job.atlas_emission)
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	if job.ao_strength > 0.0:
-		material.vertex_color_use_as_albedo = true
-		material.vertex_color_is_srgb = false
 	return material
 
 

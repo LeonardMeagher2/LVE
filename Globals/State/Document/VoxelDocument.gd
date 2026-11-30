@@ -24,7 +24,6 @@ static var _profile_rescan_us := 0
 @export var tags: Array[AnimationTag] = []
 @export var smooth_normals := false
 @export_range(0, 1, 1) var mesh_style := 0
-@export_range(0.0, 1.0, 0.01) var ao_strength := 1.0
 @export var lighting_settings: Dictionary = {}
 @export var export_settings: Dictionary = {}
 @export var tool_settings: Dictionary = {}
@@ -78,7 +77,7 @@ func document_data() -> Dictionary:
 	var tag_data := []
 	for tag in tags:
 		tag_data.append({"name": tag.name, "from": tag.from, "to": tag.to, "loop_mode": tag.loop_mode, "repeats": tag.repeats})
-	return {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "mesh_style": mesh_style, "ao": ao_strength, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "tools": _storage_settings(tool_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
+	return {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "mesh_style": mesh_style, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "tools": _storage_settings(tool_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
 
 
 static func _storage_settings(settings: Dictionary) -> Dictionary:
@@ -188,8 +187,6 @@ static func decode_document(data: PackedByteArray) -> VoxelDocument:
 	document.smooth_normals = fields.smooth_normals
 	var stored_style: Variant = fields.get("mesh_style", 0)
 	document.mesh_style = int(stored_style) if stored_style is int else 0
-	var stored_ao: Variant = fields.get("ao", 1.0)
-	document.ao_strength = 1.0 if stored_ao is bool else float(stored_ao)
 	document.lighting_settings = fields.lighting
 	document.export_settings = fields.export
 	var stored_tools: Variant = fields.get("tools", {})
@@ -365,9 +362,6 @@ static func _valid_document_data(data: Variant) -> bool:
 			return false
 		if not _integer_in(tag.get("loop_mode"), 0, 3) or not _integer_in(tag.get("repeats"), 0, 1000000):
 			return false
-	var ao: Variant = data.get("ao")
-	if ao != null and not _number_in(ao, 0.0, 1.0):
-		return false
 	if not _integer_in(data.get("edit_frame", 0), 0, MAX_FRAMES - 1):
 		return false
 	if not _integer_in(data.get("edit_tag", 0), -1, MAX_TAGS - 1):
@@ -561,8 +555,6 @@ static func _valid_export(data: Variant, tag_count: int) -> bool:
 				if not _valid_camera(data[key]): return false
 			"sprite_ortho", "sprite_center", "automatic_size", "turntable", "metadata", "center", "unlit", "normal", "specular":
 				if not data[key] is bool: return false
-			"ao":
-				if not _number_in(data[key], 0.0, 1.0): return false
 			"specular_intensity":
 				if not _number_in(data[key], 0.0, 1.0): return false
 	return true

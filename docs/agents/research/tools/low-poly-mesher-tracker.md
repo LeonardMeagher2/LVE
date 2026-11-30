@@ -608,4 +608,5 @@ godot --path . -s res://addons/test_kit/run.gd -- marching_mesh marching_bridge 
 - The dissolve picks the fan with the lowest maximum normal spread, then the best shape, then an ear clip.
 - The dissolve cost is reported in its own benchmark phase.
 - The smooth dissolve adds 24% to the Testing2 build and 36% to the me build.
+- The style 1 export builds one shape for every material pattern. The atlas samples the frame for each texel. A four-material sphere keeps the 618 triangles of the one-material sphere.
 

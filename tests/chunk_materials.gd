@@ -235,7 +235,7 @@ func _atlas_run() -> void:
 		expect(material.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY, "the emission texture multiplies the white emission color")
 		var energy := maxf(1.0, maxf(ATLAS_MATERIAL.emission.r, maxf(ATLAS_MATERIAL.emission.g, ATLAS_MATERIAL.emission.b)))
 		expect(is_equal_approx(material.emission_energy_multiplier, energy), "the emission energy retains the HDR strength")
-		expect(material.vertex_color_use_as_albedo and not material.vertex_color_is_srgb, "the atlas multiplies the baked ambient occlusion")
+		expect(not material.vertex_color_use_as_albedo, "the atlas supplies the albedo without vertex colors")
 		expect(material.albedo_texture.get_image().get_format() == Image.FORMAT_RGBA8, "the albedo atlas retains alpha")
 		expect(material.roughness_texture.get_image().get_format() == Image.FORMAT_RGB8, "the finish atlas uses three channels")
 		expect(material.metallic == 1.0 and material.roughness == 1.0, "the textures supply the metallic and roughness values")
@@ -618,14 +618,13 @@ func _sparse_run() -> void:
 	expect(sparse.occupancy_rows_at(Vector3i.ZERO) != null, "the frame exposes the sparse row index")
 	for texture_materials in [false, true]:
 		for smooth in [false, true]:
-			for ao in [0.0, 1.0]:
-				var dense_arrays := _mesh_arrays(dense, texture_materials, smooth, ao, -1, 0, 1)
-				var sparse_arrays := _mesh_arrays(sparse, texture_materials, smooth, ao, -1, 0, 1)
-				expect(sparse_arrays == dense_arrays, "the sparse mesh matches the dense mesh (atlas %s, smooth %s, ao %s)" % [texture_materials, smooth, ao])
+			var dense_arrays := _mesh_arrays(dense, texture_materials, smooth, -1, 0, 1)
+			var sparse_arrays := _mesh_arrays(sparse, texture_materials, smooth, -1, 0, 1)
+			expect(sparse_arrays == dense_arrays, "the sparse mesh matches the dense mesh (atlas %s, smooth %s)" % [texture_materials, smooth])
 	for texture_materials in [false, true]:
 		for slice_count in [1, 5]:
-			var dense_arrays := _mesh_arrays(dense, texture_materials, false, 0.0, 0, 0, slice_count)
-			var sparse_arrays := _mesh_arrays(sparse, texture_materials, false, 0.0, 0, 0, slice_count)
+			var dense_arrays := _mesh_arrays(dense, texture_materials, false, 0, 0, slice_count)
+			var sparse_arrays := _mesh_arrays(sparse, texture_materials, false, 0, 0, slice_count)
 			expect(sparse_arrays == dense_arrays, "the sparse slice mesh matches the dense mesh (atlas %s, layers %d)" % [texture_materials, slice_count])
 	var target := VoxelFrame.material(Color.RED)
 	var seed: Vector3i = cells.keys()[0]
@@ -647,13 +646,12 @@ func _sparse_run() -> void:
 	expect(sparse.get_color(Vector3i(15, 15, 15)) == Color.YELLOW, "the written cell keeps its color")
 
 
-func _mesh_arrays(frame: VoxelFrame, texture: bool, smooth: bool, ao: float, slice_axis: int, slice_index: int, slice_count: int) -> Array:
+func _mesh_arrays(frame: VoxelFrame, texture: bool, smooth: bool, slice_axis: int, slice_index: int, slice_count: int) -> Array:
 	var builder := VoxelMeshBuilder.new()
 	builder.source_frame = frame
 	builder.chunk_location = Vector3i.ZERO
 	builder.texture_materials = texture
 	builder.smooth_normals = smooth
-	builder.ao_strength = ao
 	builder.slice_axis = slice_axis
 	builder.slice_index = slice_index
 	builder.slice_count = slice_count

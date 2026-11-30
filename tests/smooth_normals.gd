@@ -172,7 +172,7 @@ func _run() -> void:
 				for index in arrays[Mesh.ARRAY_INDEX]:
 					valid_indices = valid_indices and index >= 0 and index < arrays[Mesh.ARRAY_VERTEX].size()
 				index_count += arrays[Mesh.ARRAY_INDEX].size()
-			expect(valid_indices and index_count == 60, "smooth faces dissolve across chunks while retaining the color seam")
+			expect(valid_indices and index_count == 36, "smooth faces merge across chunks while the color seam stays in the atlas")
 	)
 	if DisplayServer.get_name() != "headless":
 		await _check_sheet_shading()
