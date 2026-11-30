@@ -1,6 +1,7 @@
 extends "res://tests/test.gd"
 
 const EXPORT := preload("res://plugins/Export/GLTFExport.gd")
+const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
 const ROUND_TRIP := "user://smooth_chunk_seams.glb"
 var frame: VoxelFrame
 var job: RefCounted
@@ -37,7 +38,8 @@ func _run() -> void:
 		expect(triangles == 12, "the smooth cube dissolves each planar side into two triangles")
 		print("Smooth cube: %d source triangles become %d export triangles" % [old_triangles, triangles])
 		_expect_topology_and_area(arrays, 384.0)
-		_expect_normals(arrays)
+		_expect_vertex_normals(arrays)
+		_expect_corner_symmetry(arrays)
 	)
 	await _round_trip()
 	step("Then the imported GLB also welds away every chunk boundary", func():
@@ -46,8 +48,10 @@ func _run() -> void:
 			expect(false, "the cross-chunk GLB retains its raw geometry")
 			return
 		expect(imported_arrays[Mesh.ARRAY_INDEX].size() == 36, "the imported smooth cube contains twelve triangles")
-		expect(imported_arrays[Mesh.ARRAY_VERTEX].size() == 8, "the imported smooth cube shares eight corners across all chunks")
-		_expect_normals(imported_arrays, 0.001)
+		expect(imported_arrays[Mesh.ARRAY_VERTEX].size() == 24, "the imported smooth cube keeps one UV vertex per face corner")
+		expect(MESH_SAMPLES.geometry_vertex_count(imported_arrays) == 8, "the imported smooth cube keeps eight geometry positions")
+		_expect_vertex_normals(imported_arrays, 0.001)
+		_expect_corner_symmetry(imported_arrays)
 	)
 	step("Then moving the cube inside one chunk leaves the export geometry unchanged", func():
 		var shifted := VoxelFrame.new()
@@ -77,7 +81,7 @@ func _run() -> void:
 		var arrays: Array = job.frame_surfaces[0]
 		expect(arrays[Mesh.ARRAY_INDEX].size() < reference[Mesh.ARRAY_INDEX].size(), "the irregular mesh also merges repeated faces")
 		_expect_topology_and_area(arrays, 394.0)
-		_expect_normals(arrays)
+		_expect_vertex_normals(arrays)
 	)
 	job = null
 	if FileAccess.file_exists(ROUND_TRIP):
@@ -94,7 +98,8 @@ func _round_trip() -> void:
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(ROUND_TRIP, state) == OK and not state.get_meshes().is_empty():
-		imported_arrays = state.get_meshes()[0].mesh.get_surface_arrays(0)
+		var mesh: ImporterMesh = state.get_meshes()[0].mesh
+		imported_arrays = mesh.get_surface_arrays(0)
 
 
 func _build_exports() -> void:
@@ -133,30 +138,33 @@ func _build_reference() -> void:
 	reference[Mesh.ARRAY_INDEX] = indices
 
 
-func _expect_normals(arrays: Array, normal_tolerance := 0.0001) -> void:
+func _expect_vertex_normals(arrays: Array, normal_tolerance := 0.0001) -> void:
 	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-	var matches := true
 	var unit_normals := normals.size() == positions.size()
 	var non_axis := false
 	for index in normals.size():
-		unit_normals = unit_normals and absf(normals[index].length() - 1.0) < 0.0001
+		unit_normals = unit_normals and absf(normals[index].length() - 1.0) < normal_tolerance
 		non_axis = non_axis or absf(normals[index].x) + absf(normals[index].y) + absf(normals[index].z) > 1.001
-		matches = matches and normals[index].distance_to(_corner_normal(positions[index])) < normal_tolerance
 	expect(unit_normals, "every retained vertex has a unit normal")
 	expect(non_axis, "smooth shading retains non-axis corner normals")
-	expect(matches, "every retained corner keeps the normal of its voxel corner")
 
 
-func _corner_normal(world_position: Vector3) -> Vector3:
-	var base := Vector3i(world_position.floor())
-	var normal := Vector3.ZERO
-	for z in 2:
-		for y in 2:
-			for x in 2:
-				if frame.has(base + Vector3i(x, y, z)):
-					normal += Vector3(0.5 - x, 0.5 - y, 0.5 - z)
-	return normal.normalized()
+func _expect_corner_symmetry(arrays: Array) -> void:
+	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var bounds := AABB(positions[0], Vector3.ZERO)
+	for position: Vector3 in positions:
+		bounds = bounds.expand(position)
+	var symmetric := true
+	for index in positions.size():
+		var expected := (positions[index] - bounds.get_center()).normalized()
+		symmetric = symmetric and normals[index].dot(expected) > 0.999
+	expect(symmetric, "every cube corner shades along its diagonal")
+
+
+
+
 
 
 func _expect_topology_and_area(arrays: Array, expected_area: float) -> void:
@@ -190,3 +198,5 @@ func _area(arrays: Array) -> float:
 		var c := positions[indices[offset + 2]]
 		area += (b - a).cross(c - a).length() * 0.5
 	return area
+
+

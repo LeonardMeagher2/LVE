@@ -98,6 +98,7 @@ static func triangulate(cells: Dictionary, protected: Dictionary = {}, checkpoin
 	var box := _compact(cells)
 	var queue: Array[Dictionary] = [cells]
 	var queue_boxes: Array[Cells] = [box]
+	var queue_orders: Array = [null if box != null else _ordered_cells(cells)]
 	var leaves: Array[PackedVector2Array] = []
 	var retained := protected.duplicate()
 	var cursor := 0
@@ -107,12 +108,14 @@ static func triangulate(cells: Dictionary, protected: Dictionary = {}, checkpoin
 		queue[cursor] = {}
 		var mask_box: Cells = queue_boxes[cursor]
 		queue_boxes[cursor] = null
+		var mask_order: Variant = queue_orders[cursor]
+		queue_orders[cursor] = null
 		cursor += 1
 		var loops: Array[PackedVector2Array]
 		if first and not prepared.is_empty():
 			loops = prepared
 		elif mask_box == null:
-			loops = _contours(mask, {}, live, check, true)
+			loops = _contours(mask, {}, live, check, true, mask_order if mask_order != null else [])
 		else:
 			loops = _box_loops(mask_box, live, check)
 		first = false
@@ -142,14 +145,34 @@ static func triangulate(cells: Dictionary, protected: Dictionary = {}, checkpoin
 			var above := {}
 			var below_box: Cells = null
 			var above_box: Cells = null
+			var below_order: Variant = null
+			var above_order: Variant = null
 			if mask_box == null:
-				for cell: Vector2i in mask:
-					if live and not check.call(below.size() + above.size()):
-						return []
-					if cell.y < cut:
-						below[cell] = true
-					else:
-						above[cell] = true
+				var split_count := 0
+				if mask_order != null:
+					var ordered_below: Array[Vector2i] = []
+					var ordered_above: Array[Vector2i] = []
+					for cell: Vector2i in mask_order:
+						split_count += 1
+						if live and (split_count & 4095) == 0 and not check.call(split_count):
+							return []
+						if cell.y < cut:
+							below[cell] = true
+							ordered_below.append(cell)
+						else:
+							above[cell] = true
+							ordered_above.append(cell)
+					below_order = ordered_below
+					above_order = ordered_above
+				else:
+					for cell: Vector2i in mask:
+						split_count += 1
+						if live and (split_count & 4095) == 0 and not check.call(split_count):
+							return []
+						if cell.y < cut:
+							below[cell] = true
+						else:
+							above[cell] = true
 				if below.is_empty() or above.is_empty():
 					return _unit_faces(cells, live, check)
 			else:
@@ -161,6 +184,8 @@ static func triangulate(cells: Dictionary, protected: Dictionary = {}, checkpoin
 			queue.append(above)
 			queue_boxes.append(below_box)
 			queue_boxes.append(above_box)
+			queue_orders.append(below_order)
+			queue_orders.append(above_order)
 			continue
 		for loop in parts:
 			for point in _simplify(loop, {}):
@@ -363,20 +388,50 @@ static func _split_loops(loop: PackedVector2Array) -> Array[PackedVector2Array]:
 	return result
 
 
-static func _contours(cells: Dictionary, protected: Dictionary, live: bool, check: Callable, keep_collinear := false) -> Array[PackedVector2Array]:
+static func _ordered_cells(cells: Dictionary) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if cells.is_empty():
+		return result
+	var min_x := 1 << 30
+	var max_x := -(1 << 30)
+	var min_y := 1 << 30
+	for cell: Vector2i in cells:
+		min_x = mini(min_x, cell.x)
+		max_x = maxi(max_x, cell.x)
+		min_y = mini(min_y, cell.y)
+	var span := max_x - min_x + 1
+	var keys := PackedInt64Array()
+	keys.resize(cells.size())
+	var index := 0
+	for cell: Vector2i in cells:
+		keys[index] = (cell.y - min_y) * span + (cell.x - min_x)
+		index += 1
+	keys.sort()
+	result.resize(keys.size())
+	for key_index in keys.size():
+		var key := keys[key_index]
+		result[key_index] = Vector2i(key % span + min_x, key / span + min_y)
+	return result
+
+
+static func _contours(cells: Dictionary, protected: Dictionary, live: bool, check: Callable, keep_collinear := false, ordered := []) -> Array[PackedVector2Array]:
 	if live and not check.call(0):
 		return []
 	var edges := {}
-	var order := cells.keys()
-	order.sort_custom(func(a: Vector2i, b: Vector2i): return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var order: Array = ordered if not ordered.is_empty() else _ordered_cells(cells)
 	var starts: Array[Vector3i] = []
+	var neighbours := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+	var cell_count := 0
 	for cell: Vector2i in order:
-		if live and not check.call(starts.size()):
+		cell_count += 1
+		if live and (cell_count & 4095) == 0 and not check.call(starts.size()):
 			return []
-		var corners := [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
-		var neighbors := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+		var right := cell + Vector2i.RIGHT
+		var one := cell + Vector2i.ONE
+		var down := cell + Vector2i.DOWN
+		var corners := [cell, right, one, down]
 		for side in 4:
-			if not cells.has(cell + neighbors[side]):
+			if not cells.has(cell + neighbours[side]):
 				var start: Vector2i = corners[side]
 				var edge := Vector3i(start.x, start.y, side)
 				edges[edge] = true
@@ -645,8 +700,7 @@ static func _twice_area(points: PackedVector2Array) -> float:
 
 static func _unit_faces(cells: Dictionary, live: bool, check: Callable) -> Array:
 	var result := []
-	var order := cells.keys()
-	order.sort_custom(func(a: Vector2i, b: Vector2i): return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var order := _ordered_cells(cells)
 	for cell: Vector2i in order:
 		if live and not check.call(result.size()):
 			return []

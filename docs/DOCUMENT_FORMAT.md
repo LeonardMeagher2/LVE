@@ -45,7 +45,6 @@ A missing `size` means no document bound.
 | `tags` | Untyped array | Animation tag dictionaries |
 | `smooth_normals` | Boolean | Model shading option |
 | `mesh_style` | Integer | Surface style. `0` uses axis-aligned blocks. `1` uses a low-poly marching-cubes surface. Optional. Older files use `0`. |
-| `ao` | Float from 0 to 1 | Ambient occlusion strength. Zero disables it. |
 | `lighting` | Untyped dictionary | Editor lighting settings |
 | `export` | Untyped dictionary | Export workspace settings |
 | `tools` | Untyped dictionary | Editor tool state. Optional. |
@@ -185,7 +184,6 @@ Export settings support these keys.
 Older files can also hold `sprite_ortho`, `unlit`, and `ao`.
 The editor accepts these keys and ignores them.
 The sprite projection follows the export camera.
-Ambient occlusion strength is a document setting.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 

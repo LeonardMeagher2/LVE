@@ -185,9 +185,9 @@ func _expect_atlas(preview: MeshInstance3D) -> void:
 		var material: StandardMaterial3D = preview.mesh.surface_get_material(surface)
 		matches = matches and material.cull_mode == BaseMaterial3D.CULL_DISABLED
 		var colors: Variant = arrays[Mesh.ARRAY_COLOR]
-		var has_ao: bool = colors is PackedColorArray and colors.size() == arrays[Mesh.ARRAY_VERTEX].size()
-		expect(has_ao, "the material surface carries one ambient occlusion color for each vertex")
-		matches = matches and has_ao and material.vertex_color_use_as_albedo and not material.vertex_color_is_srgb
+		var has_colors: bool = colors is PackedColorArray and colors.size() == arrays[Mesh.ARRAY_VERTEX].size()
+		expect(not has_colors, "the material surface carries no vertex colors")
+		matches = matches and not has_colors and not material.vertex_color_use_as_albedo
 		expect(material.albedo_texture != null and material.emission_texture != null and material.roughness_texture != null, "every chunk retains all atlas textures")
 		if material.albedo_texture == null or material.emission_texture == null or material.roughness_texture == null:
 			matches = false
