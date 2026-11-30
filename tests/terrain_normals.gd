@@ -3,6 +3,15 @@ extends "res://tests/test.gd"
 
 const ProbeScript := preload("./terrain_normals_probe.gd")
 
+
+class CancelJob extends VoxelFrame.EditJob:
+	var calls := 0
+	var limit := 0
+
+	func checkpoint(_completed: int) -> bool:
+		calls += 1
+		return calls <= limit
+
 var _settings := preload("res://plugins/Terrain/TerrainSettings.tres")
 var _viewport: SubViewport
 var _tool
@@ -13,6 +22,7 @@ var _press := Vector2.ZERO
 func _ready() -> void:
 	test("Surface reads a non-cardinal normal and locks it for the stroke", _surface_gradient, "surface_gradient")
 	test("the native surface walk matches the GDScript walk on a rough fixture", _surface_along_parity, "surface_along_parity")
+	test("the native smooth fields match the GDScript gather for every context", _smooth_fields_parity, "smooth_fields_parity")
 
 
 func before_test() -> void:
@@ -227,6 +237,63 @@ func _surface_along_parity() -> void:
 				mismatches += 1
 	expect(compared > 1000, "the parity fixture compares many surface reads")
 	expect(mismatches == 0, "every native surface read matches the GDScript walk (%d of %d mismatched)" % [mismatches, compared])
+
+
+func _smooth_contexts() -> Array:
+	var out := []
+	out.append({"context": null, "center": Vector3(0.75, 0.25, -0.5)})
+	out.append({"context": VoxelFrame.EditContext.new(), "center": Vector3(3.25, 1.75, 2.25)})
+	var mirror := VoxelFrame.EditContext.new()
+	mirror.axes = 3
+	mirror.origin_twice = Vector3i(1, 0, -3)
+	out.append({"context": mirror, "center": Vector3(-4.25, 2.75, 5.25)})
+	var selected := VoxelFrame.EditContext.new()
+	var selection := {}
+	for x in range(-3, 4):
+		for z in range(-3, 4):
+			selection[Vector3i(x, 0, z)] = true
+	selection[Vector3i(7, 1, -7)] = true
+	selected.selection = selection
+	out.append({"context": selected, "center": Vector3(0.75, 0.25, 0.75)})
+	var sliced := VoxelFrame.EditContext.new()
+	sliced.slice_axis = 1
+	sliced.slice_index = -2
+	sliced.slice_count = 4
+	out.append({"context": sliced, "center": Vector3(1.25, 0.5, 1.25)})
+	var bounded := VoxelFrame.EditContext.new()
+	bounded.bounded_axes = 5
+	bounded.bounds_min = Vector3i(-2, -2, -2)
+	bounded.bounds_max = Vector3i(3, 3, 3)
+	out.append({"context": bounded, "center": Vector3(0.5, 0.5, 0.5)})
+	return out
+
+
+func _smooth_fields_parity() -> void:
+	expect(LVENativeKernels.probe() >= 16, "the native smooth field is loaded")
+	var compared := 0
+	var mismatches := 0
+	for radius in [1, 2, 5, 9, 16, 32]:
+		for falloff in [0.0, 0.5, 1.0]:
+			for scenario in _smooth_contexts():
+				var context: VoxelFrame.EditContext = scenario["context"]
+				var center: Vector3 = scenario["center"]
+				var native := TerrainPreview.compute_smooth_fields(center, radius, falloff, context)
+				var reference := TerrainPreview._smooth_fields_body(center, radius, falloff, context)
+				compared += 1
+				if native != reference:
+					mismatches += 1
+	for limit in [0, 1, 2, 3]:
+		var native_job := CancelJob.new()
+		native_job.limit = limit
+		var native_cancel := TerrainPreview.compute_smooth_fields(Vector3(2.25, 0.75, -3.25), 9, 0.5, VoxelFrame.EditContext.new(), native_job)
+		var body_job := CancelJob.new()
+		body_job.limit = limit
+		var body_cancel := TerrainPreview._smooth_fields_body(Vector3(2.25, 0.75, -3.25), 9, 0.5, VoxelFrame.EditContext.new(), body_job)
+		compared += 1
+		if native_cancel != body_cancel or native_job.calls != body_job.calls:
+			mismatches += 1
+	expect(compared >= 40, "the smooth parity covers every context and cancel point")
+	expect(mismatches == 0, "every native smooth field matches the GDScript gather (%d of %d mismatched)" % [mismatches, compared])
 
 
 func _near_cell(view: String) -> Vector3i:

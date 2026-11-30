@@ -331,4 +331,104 @@ bool terrain_surface_along_batch(
 	return true;
 }
 
+bool terrain_smooth_fields(
+		const int32_t *p_offsets,
+		int64_t p_offset_count,
+		const double *p_weights,
+		const int32_t *p_bases,
+		int p_field_count,
+		const int32_t *p_selection,
+		int64_t p_selection_count,
+		int p_slice_axis,
+		int p_slice_index,
+		int p_slice_count,
+		int p_bounded_axes,
+		const int32_t p_bounds_min[3],
+		const int32_t p_bounds_max[3],
+		TerrainCheckpointFn p_cancel,
+		void *p_cancel_user,
+		std::vector<int32_t> &r_cells,
+		std::vector<double> &r_weights,
+		std::vector<int32_t> &r_starts,
+		std::vector<int32_t> &r_counts,
+		bool &r_done) {
+	r_cells.clear();
+	r_weights.clear();
+	r_starts.clear();
+	r_counts.clear();
+	r_done = false;
+	if (p_offsets == nullptr || p_weights == nullptr || p_bases == nullptr || p_field_count < 0 || p_offset_count < 0) {
+		return false;
+	}
+	if (p_selection_count > 0 && p_selection == nullptr) {
+		return false;
+	}
+	if (p_bounded_axes != 0 && (p_bounds_min == nullptr || p_bounds_max == nullptr)) {
+		return false;
+	}
+
+	std::unordered_map<CellKey, uint8_t, CellKeyHash> selection;
+	const bool filtered = p_selection_count > 0;
+	if (filtered) {
+		selection.reserve((size_t)p_selection_count / 3);
+		for (int64_t index = 0; index < p_selection_count; index += 3) {
+			selection.emplace(CellKey{ p_selection[index], p_selection[index + 1], p_selection[index + 2] }, 1);
+		}
+	}
+
+	int64_t completed = 0;
+	for (int field = 0; field < p_field_count; field++) {
+		const int32_t base[3] = {
+			p_bases[field * 3],
+			p_bases[field * 3 + 1],
+			p_bases[field * 3 + 2],
+		};
+		const int32_t start = (int32_t)(r_cells.size() / 3);
+		for (int64_t index = 0; index < p_offset_count; index++) {
+			const double weight = p_weights[index];
+			if (!(weight > 0.0)) {
+				continue;
+			}
+			const int32_t cell[3] = {
+				base[0] + p_offsets[index * 3],
+				base[1] + p_offsets[index * 3 + 1],
+				base[2] + p_offsets[index * 3 + 2],
+			};
+			completed += 1;
+			if (completed % 16 == 0 && p_cancel != nullptr && !p_cancel(p_cancel_user, completed)) {
+				return true;
+			}
+			if (filtered) {
+				const CellKey key = { cell[0], cell[1], cell[2] };
+				if (selection.find(key) == selection.end()) {
+					continue;
+				}
+			}
+			if (p_slice_axis >= 0 && (cell[p_slice_axis] < p_slice_index || cell[p_slice_axis] >= p_slice_index + p_slice_count)) {
+				continue;
+			}
+			bool bounded = false;
+			if (p_bounded_axes != 0) {
+				for (int axis = 0; axis < 3; axis++) {
+					if ((p_bounded_axes & (1 << axis)) != 0 && (cell[axis] < p_bounds_min[axis] || cell[axis] >= p_bounds_max[axis])) {
+						bounded = true;
+						break;
+					}
+				}
+			}
+			if (bounded) {
+				continue;
+			}
+			r_cells.push_back(cell[0]);
+			r_cells.push_back(cell[1]);
+			r_cells.push_back(cell[2]);
+			r_weights.push_back(weight);
+		}
+		r_starts.push_back(start);
+		r_counts.push_back((int32_t)(r_cells.size() / 3) - start);
+	}
+	r_done = true;
+	return true;
+}
+
 } // namespace lve

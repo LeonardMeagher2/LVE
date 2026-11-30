@@ -25,7 +25,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 15;
+constexpr int LVE_NATIVE_VERSION = 16;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -44,6 +44,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
 	ClassDB::bind_method(D_METHOD("terrain_surface_along", "locations", "grids", "sparse_slots", "sparse_values", "point", "normal", "direction", "depth"), &LVENative::terrain_surface_along);
 	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
+	ClassDB::bind_method(D_METHOD("terrain_smooth_fields", "offsets", "weights", "bases", "selection", "slice_axis", "slice_index", "slice_count", "bounded_axes", "bounds_min", "bounds_max", "cancel"), &LVENative::terrain_smooth_fields);
 	ClassDB::bind_method(D_METHOD("apply_change_set", "grid", "sparse_slots", "sparse_values", "materials", "occupied", "shared", "bounds_min", "bounds_max", "bounds_dirty", "incoming_slots", "incoming_ids", "set_materials", "uniform_material"), &LVENative::apply_change_set);
 	ClassDB::bind_method(D_METHOD("dissolve_surface", "positions", "normals", "colors", "materials", "indices", "link_limit", "crease_cosine", "normal_cosine"), &LVENative::dissolve_surface);
 	ClassDB::bind_method(D_METHOD("merge_planar_regions", "positions", "normals", "colors", "materials", "indices", "cosine", "plane_limit"), &LVENative::merge_planar_regions);
@@ -1059,6 +1060,86 @@ Array LVENative::terrain_surface_batch(const PackedInt32Array &p_locations, cons
 		}
 	}
 	result.append(records);
+	return result;
+}
+
+Array LVENative::terrain_smooth_fields(const PackedInt32Array &p_offsets, const PackedFloat64Array &p_weights, const PackedInt32Array &p_bases, const PackedInt32Array &p_selection, int p_slice_axis, int p_slice_index, int p_slice_count, int p_bounded_axes, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, const Callable &p_cancel) const {
+	Array result;
+	if (p_offsets.size() % 3 != 0 ||
+			p_bases.size() % 3 != 0 ||
+			p_selection.size() % 3 != 0 ||
+			p_slice_axis < -1 || p_slice_axis > 2 ||
+			p_slice_count < 0 ||
+			p_bounded_axes < 0 || p_bounded_axes > 7) {
+		return result;
+	}
+	const int64_t offset_count = p_offsets.size() / 3;
+	if (p_weights.size() != offset_count) {
+		return result;
+	}
+	const int field_count = (int)(p_bases.size() / 3);
+	if (field_count < 0 || field_count > 64) {
+		return result;
+	}
+
+	const int32_t bounds_min[3] = { p_bounds_min.x, p_bounds_min.y, p_bounds_min.z };
+	const int32_t bounds_max[3] = { p_bounds_max.x, p_bounds_max.y, p_bounds_max.z };
+	std::vector<int32_t> cells;
+	std::vector<double> weights;
+	std::vector<int32_t> starts;
+	std::vector<int32_t> counts;
+	bool done = false;
+	const bool built = lve::terrain_smooth_fields(
+			offset_count > 0 ? p_offsets.ptr() : nullptr,
+			offset_count,
+			offset_count > 0 ? p_weights.ptr() : nullptr,
+			field_count > 0 ? p_bases.ptr() : nullptr,
+			field_count,
+			p_selection.size() > 0 ? p_selection.ptr() : nullptr,
+			p_selection.size(),
+			p_slice_axis,
+			p_slice_index,
+			p_slice_count,
+			p_bounded_axes,
+			bounds_min,
+			bounds_max,
+			p_cancel.is_valid() ? spray_cancel : nullptr,
+			(void *)&p_cancel,
+			cells,
+			weights,
+			starts,
+			counts,
+			done);
+	if (!built) {
+		return result;
+	}
+
+	PackedInt32Array starts_array;
+	starts_array.resize((int64_t)starts.size());
+	if (!starts.empty()) {
+		std::memcpy(starts_array.ptrw(), starts.data(), starts.size() * sizeof(int32_t));
+	}
+	PackedInt32Array counts_array;
+	counts_array.resize((int64_t)counts.size());
+	if (!counts.empty()) {
+		std::memcpy(counts_array.ptrw(), counts.data(), counts.size() * sizeof(int32_t));
+	}
+	PackedInt32Array cells_array;
+	cells_array.resize((int64_t)cells.size());
+	if (!cells.empty()) {
+		std::memcpy(cells_array.ptrw(), cells.data(), cells.size() * sizeof(int32_t));
+	}
+	PackedFloat64Array weights_array;
+	weights_array.resize((int64_t)weights.size());
+	if (!weights.empty()) {
+		std::memcpy(weights_array.ptrw(), weights.data(), weights.size() * sizeof(double));
+	}
+
+	result.append(done ? 1 : 0);
+	result.append(starts_array);
+	result.append(counts_array);
+	result.append(cells_array);
+	result.append(weights_array);
 	return result;
 }
 

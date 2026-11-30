@@ -119,6 +119,64 @@ static var _weighted_sphere_cache := {}
 static var _weighted_sphere_lock := Mutex.new()
 
 static func compute_smooth_fields(center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob = null) -> Array:
+	var native: Variant = _native_smooth_fields(center_point, radius, falloff, context, job)
+	if native is Array:
+		return native
+	return _smooth_fields_body(center_point, radius, falloff, context, job)
+
+
+static func _native_smooth_fields(center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob) -> Variant:
+	if not LVENativeKernels.available():
+		return null
+	var sphere := _weighted_sphere(radius, falloff)
+	var packed_offsets: PackedInt32Array = sphere[2]
+	var sphere_weights: PackedFloat64Array = sphere[1]
+	var bases := PackedInt32Array()
+	for mask in masks_for(context):
+		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
+		var base := TerrainGeometry.cell_at(center)
+		bases.append(base.x)
+		bases.append(base.y)
+		bases.append(base.z)
+	var selection_cells := PackedInt32Array()
+	var selection: Dictionary = context.selection if context != null else {}
+	for cell: Vector3i in selection:
+		selection_cells.append(cell.x)
+		selection_cells.append(cell.y)
+		selection_cells.append(cell.z)
+	var slice_axis := context.slice_axis if context != null else -1
+	var slice_index := context.slice_index if context != null else 0
+	var slice_count := context.slice_count if context != null else 1
+	var bounded_axes := context.bounded_axes if context != null else 0
+	var bounds_min := context.bounds_min if context != null else Vector3i.ZERO
+	var bounds_max := context.bounds_max if context != null else Vector3i.ZERO
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var native_result: Array = LVENativeKernels.terrain_smooth_fields(packed_offsets, sphere_weights, bases, selection_cells, slice_axis, slice_index, slice_count, bounded_axes, bounds_min, bounds_max, cancel)
+	if native_result.size() != 5:
+		return null
+	if int(native_result[0]) == 0:
+		return []
+	var starts: PackedInt32Array = native_result[1]
+	var counts: PackedInt32Array = native_result[2]
+	var flat_cells: PackedInt32Array = native_result[3]
+	var flat_weights: PackedFloat64Array = native_result[4]
+	var fields := []
+	var cursor := 0
+	for index in starts.size():
+		var count := counts[index]
+		var cells := []
+		var weights := {}
+		for offset in count:
+			var base := (cursor + offset) * 3
+			var cell := Vector3i(flat_cells[base], flat_cells[base + 1], flat_cells[base + 2])
+			cells.append(cell)
+			weights[cell] = flat_weights[cursor + offset]
+		fields.append({"cells": cells, "weights": weights})
+		cursor += count
+	return fields
+
+
+static func _smooth_fields_body(center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob = null) -> Array:
 	var fields := []
 	var completed := 0
 	var selection: Dictionary = context.selection if context != null else {}
@@ -177,7 +235,14 @@ static func _weighted_sphere(radius: int, falloff: float) -> Array:
 		var index: int = packed[i] % (1 << 18)
 		sorted_cells[i] = offset_cells[index]
 		sorted_weights[i] = weights[index]
-	var result := [sorted_cells, sorted_weights]
+	var sorted_packed := PackedInt32Array()
+	sorted_packed.resize(count * 3)
+	for i in count:
+		var cell: Vector3i = sorted_cells[i]
+		sorted_packed[i * 3] = cell.x
+		sorted_packed[i * 3 + 1] = cell.y
+		sorted_packed[i * 3 + 2] = cell.z
+	var result := [sorted_cells, sorted_weights, sorted_packed]
 	result.make_read_only()
 	_weighted_sphere_lock.lock()
 	_weighted_sphere_cache[key] = result

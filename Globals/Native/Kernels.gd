@@ -183,6 +183,17 @@ static func terrain_surface_batch(locations: PackedInt32Array, grids: Array, spa
 	return []
 
 
+static func terrain_smooth_fields(offsets: PackedInt32Array, weights: PackedFloat64Array, bases: PackedInt32Array, selection: PackedInt32Array, slice_axis: int, slice_index: int, slice_count: int, bounded_axes: int, bounds_min: Vector3i, bounds_max: Vector3i, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_smooth_fields", offsets, weights, bases, selection, slice_axis, slice_index, slice_count, bounded_axes, bounds_min, bounds_max, cancel)
+	if result is Array:
+		return result
+	return []
+
+
 static func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, link_limit: int, crease_cosine: float, normal_cosine: float) -> Array:
 	if not available():
 		_report_missing()
