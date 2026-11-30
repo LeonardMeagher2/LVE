@@ -129,6 +129,31 @@ class BrushJob extends VoxelFrame.EditJob:
 		var change_set := VoxelChangeSet.new()
 		cell_changes = change_set
 		_cell_materials = {}
+		var bulk_build := not dither_enabled and not surface_only and (edit_context == null or (edit_context.axes == 0 and edit_context.is_identity()))
+		if bulk_build:
+			var offset_triples := VoxelChangeSet.pack_cells(offsets)
+			var center_triples := VoxelChangeSet.pack_cells(centers)
+			var existing_frame := edited_frame if existing_only else null
+			var checkpoint_callable := Callable(self, "checkpoint")
+			var built := false
+			if constant_material:
+				built = change_set.add_offsets(offset_triples, center_triples, uniform_material, existing_frame, checkpoint_callable)
+			else:
+				var offset_ids := PackedInt32Array()
+				offset_ids.resize(offsets.size())
+				for index in offsets.size():
+					var offset: Vector3i = offsets[index]
+					var source_color: Color = pattern[offset]
+					var fallback := material if source_color == Color.TRANSPARENT and not replace_materials else VoxelFrame.material(source_color)
+					var cell_material: PackedFloat32Array = material_pattern.get(offset, fallback)
+					offset_ids[index] = change_set.material_id(cell_material)
+				built = change_set.add_offset_ids(offset_triples, center_triples, offset_ids, existing_frame, checkpoint_callable)
+			if not built:
+				return
+			stage("Applying brush", change_set.cell_count)
+			if checkpoint(0):
+				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
+			return
 		for center in centers:
 			var use: Array = offsets
 			if dither_enabled:

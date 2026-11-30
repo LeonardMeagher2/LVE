@@ -271,6 +271,17 @@ static func apply_change_set(grid: PackedInt32Array, sparse_slots: PackedInt32Ar
 	return []
 
 
+static func expand_offsets(offsets: PackedInt32Array, centers: PackedInt32Array, offset_ids: PackedInt32Array, uniform_id: int, materials: PackedFloat32Array, existing_only: bool, locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("expand_offsets", offsets, centers, offset_ids, uniform_id, materials, existing_only, locations, grids, sparse_slots, sparse_values, cancel)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

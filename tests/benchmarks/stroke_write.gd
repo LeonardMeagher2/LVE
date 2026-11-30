@@ -1,6 +1,9 @@
 extends "res://tests/test.gd"
 
 
+const BrushScript := preload("res://plugins/brush/BrushTool.gd")
+const BrushSettings := preload("res://plugins/brush/BrushToolSettings.gd")
+
 const DIAMETER := 64
 const CENTERS := 4
 const MODEL := 64
@@ -29,14 +32,20 @@ func _measure() -> void:
 	)
 	step("When the stroke change set is built", func():
 		_offsets = _sphere_offsets(DIAMETER)
-		changes = VoxelChangeSet.new()
-		var started := Time.get_ticks_usec()
+		var centers: Array[Vector3i] = []
 		for center_index in CENTERS:
-			var center := Vector3i(16 + center_index * 8, 32, 32)
-			for offset in _offsets:
-				changes.add(center + offset, stroke_material)
+			centers.append(Vector3i(16 + center_index * 8, 32, 32))
+		var started := Time.get_ticks_usec()
+		var offset_triples := VoxelChangeSet.pack_cells(_offsets)
+		var center_triples := VoxelChangeSet.pack_cells(centers)
+		changes = VoxelChangeSet.new()
+		var built := changes.add_offsets(offset_triples, center_triples, stroke_material)
 		build_us = Time.get_ticks_usec() - started
+		expect(built, "the bulk stroke build succeeds")
 		expect(changes.chunk_count() > 0, "the stroke spans chunks")
+	)
+	step("Then the bulk build matches the per-cell build", func():
+		_expect_bulk_parity()
 	)
 	step("Then the change set is applied to a copy of the model", func():
 		var samples: Array[int] = []
@@ -54,6 +63,77 @@ func _measure() -> void:
 			str(LVENativeKernels.available()), samples[0], applied_us, samples[samples.size() - 1],
 		])
 	)
+	step("Then a real brush job reports its whole stamp cost", func():
+		_measure_brush_job()
+	)
+
+
+func _expect_bulk_parity() -> void:
+	var offsets := _sphere_offsets(9)
+	var centers: Array[Vector3i] = [Vector3i.ZERO, Vector3i(3, 0, 0), Vector3i(-2, 1, 0)]
+	var offset_triples := VoxelChangeSet.pack_cells(offsets)
+	var center_triples := VoxelChangeSet.pack_cells(centers)
+	var bulk := VoxelChangeSet.new()
+	expect(bulk.add_offsets(offset_triples, center_triples, stroke_material), "the uniform bulk build succeeds")
+	var reference := VoxelChangeSet.new()
+	for center in centers:
+		for offset in offsets:
+			reference.add(center + offset, stroke_material)
+	expect(bulk.to_dictionary() == reference.to_dictionary(), "the uniform bulk build matches the per-cell build")
+
+	var second := VoxelFrame.material(Color.GREEN)
+	var offset_ids := PackedInt32Array()
+	offset_ids.resize(offsets.size())
+	var patterned := VoxelChangeSet.new()
+	for index in offsets.size():
+		offset_ids[index] = patterned.material_id(second if index % 2 == 0 else stroke_material)
+	expect(patterned.add_offset_ids(offset_triples, center_triples, offset_ids), "the per-offset bulk build succeeds")
+	var pattern_reference := VoxelChangeSet.new()
+	for center in centers:
+		for index in offsets.size():
+			pattern_reference.add(center + offsets[index], second if index % 2 == 0 else stroke_material)
+	expect(patterned.to_dictionary() == pattern_reference.to_dictionary(), "the per-offset bulk build matches the per-cell build")
+
+	var existing := VoxelFrame.new()
+	existing.set_cell(Vector3i.ZERO, stroke_material)
+	existing.set_cell(Vector3i(1, 0, 0), stroke_material)
+	var filtered := VoxelChangeSet.new()
+	expect(filtered.add_offsets(offset_triples, center_triples, stroke_material, existing), "the existing-only bulk build succeeds")
+	var filtered_reference := VoxelChangeSet.new()
+	for center in centers:
+		for offset in offsets:
+			var cell := center + offset
+			if existing.has(cell):
+				filtered_reference.add(cell, stroke_material)
+	expect(filtered.to_dictionary() == filtered_reference.to_dictionary(), "the existing-only bulk build matches the per-cell build")
+
+
+func _measure_brush_job() -> void:
+	var pattern := {}
+	for offset in _offsets:
+		pattern[offset] = Color.WHITE
+	var centers: Array[Vector3i] = []
+	for center_index in CENTERS:
+		centers.append(Vector3i(16 + center_index * 8, 32, 32))
+	var samples: Array[int] = []
+	var cell_count := 0
+	for index in SAMPLES:
+		var job := BrushScript.BrushJob.new()
+		job.centers = centers
+		job.pattern = pattern
+		job.offsets = _offsets
+		job.diameter = DIAMETER
+		job.shape = BrushSettings.BrushShape.SPHERE
+		job.material = stroke_material
+		job.edited_frame = VoxelFrame.job_frame(base_frame)
+		var started := Time.get_ticks_usec()
+		job.run()
+		samples.append(Time.get_ticks_usec() - started)
+		cell_count = job.cell_changes.cell_count
+	samples.sort()
+	print("MEASURE stroke_write brushjob: cells %d min %d us median %d us max %d us" % [
+		cell_count, samples[0], samples[samples.size() / 2], samples[samples.size() - 1],
+	])
 
 
 func _sphere_offsets(diameter: int) -> Array[Vector3i]:

@@ -1,6 +1,7 @@
 #include "lve_native.h"
 
 #include "core/change_set.h"
+#include "core/expand.h"
 #include "core/finish.h"
 #include "core/gif.h"
 #include "core/greedy.h"
@@ -25,7 +26,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 16;
+constexpr int LVE_NATIVE_VERSION = 17;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -46,6 +47,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
 	ClassDB::bind_method(D_METHOD("terrain_smooth_fields", "offsets", "weights", "bases", "selection", "slice_axis", "slice_index", "slice_count", "bounded_axes", "bounds_min", "bounds_max", "cancel"), &LVENative::terrain_smooth_fields);
 	ClassDB::bind_method(D_METHOD("apply_change_set", "grid", "sparse_slots", "sparse_values", "materials", "occupied", "shared", "bounds_min", "bounds_max", "bounds_dirty", "incoming_slots", "incoming_ids", "set_materials", "uniform_material"), &LVENative::apply_change_set);
+	ClassDB::bind_method(D_METHOD("expand_offsets", "offsets", "centers", "offset_ids", "uniform_id", "materials", "existing_only", "locations", "grids", "sparse_slots", "sparse_values", "cancel"), &LVENative::expand_offsets);
 	ClassDB::bind_method(D_METHOD("dissolve_surface", "positions", "normals", "colors", "materials", "indices", "link_limit", "crease_cosine", "normal_cosine"), &LVENative::dissolve_surface);
 	ClassDB::bind_method(D_METHOD("merge_planar_regions", "positions", "normals", "colors", "materials", "indices", "cosine", "plane_limit"), &LVENative::merge_planar_regions);
 	ClassDB::bind_method(D_METHOD("dissolve_collinear", "positions", "normals", "colors", "materials", "indices", "iterations", "crease_cosine"), &LVENative::dissolve_collinear);
@@ -1564,5 +1566,147 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 	result.append(patch_ids);
 	result.append(patch_materials);
 	result.append(stats);
+	return result;
+}
+
+namespace {
+
+bool expand_cancel(void *p_user, int64_t p_completed) {
+	const Callable *cancel = static_cast<const Callable *>(p_user);
+	if (cancel == nullptr || !cancel->is_valid()) {
+		return true;
+	}
+	const Variant value = cancel->call(p_completed);
+	return (bool)value;
+}
+
+} // namespace
+
+Array LVENative::expand_offsets(const PackedInt32Array &p_offsets, const PackedInt32Array &p_centers, const PackedInt32Array &p_offset_ids, int p_uniform_id, const PackedFloat32Array &p_materials, bool p_existing_only, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Callable &p_cancel) const {
+	Array result;
+	if (p_offsets.size() % 3 != 0 || p_centers.size() % 3 != 0) {
+		return result;
+	}
+	if (p_materials.size() < lve::CHANGESET_MATERIAL_STRIDE || p_materials.size() % lve::CHANGESET_MATERIAL_STRIDE != 0) {
+		return result;
+	}
+	const int64_t offset_count = p_offsets.size() / 3;
+	const int64_t material_rows = p_materials.size() / lve::CHANGESET_MATERIAL_STRIDE;
+	if (p_offset_ids.size() != 0) {
+		if (p_offset_ids.size() != offset_count) {
+			return result;
+		}
+		const int32_t *ids = p_offset_ids.ptr();
+		for (int64_t index = 0; index < offset_count; index++) {
+			if (ids[index] < 0 || (int64_t)ids[index] >= material_rows) {
+				return result;
+			}
+		}
+	} else if (p_uniform_id < 0 || (int64_t)p_uniform_id >= material_rows) {
+		return result;
+	}
+	if (p_locations.size() % 3 != 0) {
+		return result;
+	}
+	const int64_t chunk_count = p_locations.size() / 3;
+	if (p_grids.size() != chunk_count || p_sparse_slots.size() != chunk_count || p_sparse_values.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	for (int64_t index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		const int64_t grid_size = grid_values[index].size();
+		if (grid_size != 0 && grid_size != lve::EXPAND_CHUNK_CELLS) {
+			return result;
+		}
+		if (slot_values[index].size() != sparse_values[index].size()) {
+			return result;
+		}
+	}
+
+	std::vector<lve::ExpandChunk> chunks((size_t)chunk_count);
+	for (int64_t index = 0; index < chunk_count; index++) {
+		lve::ExpandChunk &chunk = chunks[index];
+		chunk.grid = grid_values[index].size() > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.grid_size = grid_values[index].size();
+		chunk.sparse_size = slot_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+	}
+
+	lve::ExpandInput input;
+	input.offsets = offset_count > 0 ? p_offsets.ptr() : nullptr;
+	input.offset_count = offset_count;
+	input.centers = p_centers.size() > 0 ? p_centers.ptr() : nullptr;
+	input.center_count = p_centers.size() / 3;
+	input.offset_ids = p_offset_ids.size() > 0 ? p_offset_ids.ptr() : nullptr;
+	input.uniform_id = p_uniform_id;
+	input.existing_only = p_existing_only;
+	input.locations = chunk_count > 0 ? p_locations.ptr() : nullptr;
+	input.chunk_count = chunk_count;
+	input.chunks = chunk_count > 0 ? chunks.data() : nullptr;
+	input.cancel = p_cancel.is_valid() ? expand_cancel : nullptr;
+	input.cancel_user = (void *)&p_cancel;
+
+	lve::ExpandOutput output;
+	const bool built = lve::expand_offsets(input, output);
+	if (!built) {
+		if (output.canceled) {
+			result.append(false);
+			result.append(true);
+			result.append(PackedInt32Array());
+			result.append(Array());
+			result.append(Array());
+			result.append(0);
+			result.append(p_materials);
+		}
+		return result;
+	}
+
+	PackedInt32Array locations;
+	locations.resize((int64_t)output.locations.size());
+	if (!output.locations.empty()) {
+		std::memcpy(locations.ptrw(), output.locations.data(), output.locations.size() * sizeof(int32_t));
+	}
+
+	Array slots;
+	for (size_t index = 0; index < output.slots.size(); index++) {
+		PackedInt32Array values;
+		values.resize((int64_t)output.slots[index].size());
+		if (!output.slots[index].empty()) {
+			std::memcpy(values.ptrw(), output.slots[index].data(), output.slots[index].size() * sizeof(int32_t));
+		}
+		slots.append(values);
+	}
+	Array ids;
+	for (size_t index = 0; index < output.ids.size(); index++) {
+		PackedInt32Array values;
+		values.resize((int64_t)output.ids[index].size());
+		if (!output.ids[index].empty()) {
+			std::memcpy(values.ptrw(), output.ids[index].data(), output.ids[index].size() * sizeof(int32_t));
+		}
+		ids.append(values);
+	}
+
+	result.append(true);
+	result.append(false);
+	result.append(locations);
+	result.append(slots);
+	result.append(ids);
+	result.append((int)output.cell_count);
+	result.append(p_materials);
 	return result;
 }
