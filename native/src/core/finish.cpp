@@ -36,16 +36,72 @@ struct VertexKeyHash {
 		for (int index = 0; index < 3; index++) {
 			hash = (hash ^ (uint32_t)p_key.dbl[index]) * 1099511628211ull;
 		}
-		for (int index = 0; index < 3; index++) {
-			uint32_t bits = 0;
-			std::memcpy(&bits, &p_key.normal[index], sizeof(bits));
-			if ((bits & 0x7fffffffu) == 0) {
-				bits = 0;
-			}
-			hash = (hash ^ bits) * 1099511628211ull;
-		}
 		hash = (hash ^ (uint32_t)p_key.patch) * 1099511628211ull;
-		return (size_t)hash;
+		return (size_t)(hash ^ (hash >> 32));
+	}
+};
+
+struct VertexTable {
+	std::vector<int32_t> slots;
+	std::vector<VertexKey> keys;
+	std::vector<int32_t> values;
+
+	void reset() {
+		slots.assign(256, -1);
+		keys.clear();
+		values.clear();
+	}
+
+	void clear() {
+		std::fill(slots.begin(), slots.end(), -1);
+		keys.clear();
+		values.clear();
+	}
+
+	int32_t find(const VertexKey &p_key) const {
+		const size_t mask = slots.size() - 1;
+		size_t slot = VertexKeyHash()(p_key) & mask;
+		for (;;) {
+			const int32_t entry = slots[slot];
+			if (entry < 0) {
+				return -1;
+			}
+			if (keys[(size_t)entry] == p_key) {
+				return values[(size_t)entry];
+			}
+			slot = (slot + 1) & mask;
+		}
+	}
+
+	void insert(const VertexKey &p_key, int32_t p_value) {
+		if ((keys.size() + 1) * 2 > slots.size()) {
+			grow();
+		}
+		place(p_key, p_value);
+	}
+
+	void place(const VertexKey &p_key, int32_t p_value) {
+		const size_t mask = slots.size() - 1;
+		size_t slot = VertexKeyHash()(p_key) & mask;
+		while (slots[slot] >= 0) {
+			slot = (slot + 1) & mask;
+		}
+		slots[slot] = (int32_t)keys.size();
+		keys.push_back(p_key);
+		values.push_back(p_value);
+	}
+
+	void grow() {
+		std::vector<int32_t> previous = std::move(slots);
+		slots.assign(previous.size() * 2, -1);
+		const size_t mask = slots.size() - 1;
+		for (size_t index = 0; index < keys.size(); index++) {
+			size_t slot = VertexKeyHash()(keys[index]) & mask;
+			while (slots[slot] >= 0) {
+				slot = (slot + 1) & mask;
+			}
+			slots[slot] = (int32_t)index;
+		}
 	}
 };
 
@@ -54,7 +110,15 @@ inline float normalized_length(float p_x, float p_y, float p_z) {
 }
 
 inline int round_half_away(double p_value) {
-	return (int)std::llround(p_value);
+	const int truncated = (int)p_value;
+	const double fraction = p_value - (double)truncated;
+	if (fraction >= 0.5) {
+		return truncated + 1;
+	}
+	if (fraction <= -0.5) {
+		return truncated - 1;
+	}
+	return truncated;
 }
 
 } // namespace
@@ -80,7 +144,8 @@ void finish_surface(
 		corner_seen.assign((size_t)corner_count, 0);
 	}
 
-	std::unordered_map<VertexKey, int, VertexKeyHash> vertices;
+	VertexTable vertices_table;
+	vertices_table.reset();
 	for (int index = 0; index < p_polygon_count; index++) {
 		const int group = p_polygons[index].group;
 		if (group < 0 || group >= p_group_count) {
@@ -94,7 +159,7 @@ void finish_surface(
 		const FinishGroup &group = p_groups[group_index];
 		const bool flat = !p_corner_mode;
 		if (flat) {
-			vertices.clear();
+			vertices_table.clear();
 		}
 		const float plane_z = (float)group.depth2 * 0.5f;
 		const int plane_slot = (int)std::floor((double)group.depth2 * 0.5) + 1;
@@ -109,7 +174,7 @@ void finish_surface(
 			if (polygon.point_count <= 0) {
 				continue;
 			}
-			vertex_map.assign((size_t)polygon.point_count, -1);
+			vertex_map.resize((size_t)polygon.point_count);
 			for (int point_index = 0; point_index < polygon.point_count; point_index++) {
 				const float point_x = p_points[(size_t)(polygon.point_offset + point_index) * 2];
 				const float point_y = p_points[(size_t)(polygon.point_offset + point_index) * 2 + 1];
@@ -202,11 +267,10 @@ void finish_surface(
 				key.normal[0] = normal[0];
 				key.normal[1] = normal[1];
 				key.normal[2] = normal[2];
-				auto found = vertices.find(key);
-				int vertex_index = 0;
-				if (found == vertices.end()) {
-					vertex_index = (int)(r_out.positions.size() / 3);
-					vertices.emplace(key, vertex_index);
+				int32_t vertex_index = vertices_table.find(key);
+				if (vertex_index < 0) {
+					vertex_index = (int32_t)(r_out.positions.size() / 3);
+					vertices_table.insert(key, vertex_index);
 					r_out.positions.push_back(position[0]);
 					r_out.positions.push_back(position[1]);
 					r_out.positions.push_back(position[2]);
@@ -214,8 +278,6 @@ void finish_surface(
 					r_out.normals.push_back(normal[1]);
 					r_out.normals.push_back(normal[2]);
 					r_out.patch_ids.push_back(group.patch);
-				} else {
-					vertex_index = found->second;
 				}
 				vertex_map[point_index] = vertex_index;
 			}

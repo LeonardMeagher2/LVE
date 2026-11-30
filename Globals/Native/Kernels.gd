@@ -95,6 +95,17 @@ static func region_polygons(cells: PackedInt32Array, protected_points: PackedInt
 	return []
 
 
+static func build_surface(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("build_surface", padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	if result is Array:
+		return result
+	return []
+
+
 static func build_marching(occupancy: PackedByteArray, material_ids: PackedInt32Array, materials: PackedFloat32Array, present: PackedByteArray, occupied: int, smooth_normals: bool, merge_coplanar: bool, dissolve_limited: bool, dissolve_link_limit: int, skip_normals: bool, collect_dissolve_edges: bool) -> Array:
 	if not available():
 		_report_missing()

@@ -17,12 +17,26 @@ struct Vec2 {
 	float y = 0.0f;
 };
 
+typedef std::vector<Vec2> Loop;
+
 struct RegionPolygon {
 	std::vector<Vec2> points;
 	std::vector<int32_t> indices;
 };
 
 typedef void (*TriangulateFn)(const Vec2 *p_points, int32_t p_point_count, std::vector<int32_t> &r_indices);
+
+bool planar_loop_set(const int32_t *p_cells, int64_t p_count, std::vector<Loop> &r_loops);
+
+bool region_polygons_for(
+		const int32_t *p_cells,
+		int64_t p_cell_count,
+		const int32_t *p_protected,
+		int64_t p_protected_count,
+		const std::vector<Loop> &p_prepared,
+		bool p_prepared_units,
+		TriangulateFn p_triangulate,
+		std::vector<RegionPolygon> &r_out);
 
 bool region_polygons(
 		const int32_t *p_cells,

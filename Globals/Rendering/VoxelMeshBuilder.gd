@@ -58,25 +58,41 @@ func run() -> void:
 		scan_queries += _scan_query_count(occupied_planes)
 	var chunk: VoxelFrame.Chunk = frame.chunks.get(chunk_location) if frame != null else null
 	var sparse := chunk != null and chunk.is_sparse()
-	var sparse_layers: Array = _sparse_layers(chunk) if sparse and (texture_materials or not LVENativeKernels.available()) else []
+	var sparse_layers: Array = _sparse_layers(chunk) if sparse and not LVENativeKernels.available() else []
 	source_frame = null
 	if texture_materials and frame != null:
+		var surface := SURFACE.new()
+		var native_started_us := Time.get_ticks_usec() if profile else 0
+		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
+		if surface.error == OK:
+			if profile:
+				finish_us += Time.get_ticks_usec() - native_started_us
+				group_count += surface.group_count
+			surface_arrays = surface.arrays
+			atlas = surface.atlas
+			atlas_size = atlas.size
+			if atlas.albedo:
+				atlas_albedo = atlas.albedo.get_data()
+				atlas_orm = atlas.orm.get_data()
+				atlas_emission = atlas.emission.get_data()
+			geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+			return
 		var collect_started_us := Time.get_ticks_usec() if profile else 0
 		var groups: Dictionary
 		if sparse:
-			groups = _collect_groups_sparse(sparse_layers, padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+			groups = _collect_groups_sparse(_sparse_layers(chunk), padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 		else:
 			groups = _collect_groups(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 		if profile:
 			scan_us += Time.get_ticks_usec() - collect_started_us
 			group_count += groups.size()
 		var surface_started_us := Time.get_ticks_usec() if profile else 0
-		var surface := SURFACE.new()
-		surface.run_groups(groups, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals, padded_cell_materials)
+		var fallback := SURFACE.new()
+		fallback.run_groups(groups, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals, padded_cell_materials)
 		if profile:
 			finish_us += Time.get_ticks_usec() - surface_started_us
-		surface_arrays = surface.arrays
-		atlas = surface.atlas
+		surface_arrays = fallback.arrays
+		atlas = fallback.atlas
 		atlas_size = atlas.size
 		if atlas.albedo:
 			atlas_albedo = atlas.albedo.get_data()

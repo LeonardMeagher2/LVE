@@ -9,6 +9,7 @@ var arrays: Array = []
 var atlas: RefCounted
 var error: Error = OK
 var cell_materials := {}
+var group_count := 0
 
 
 func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false) -> void:
@@ -35,6 +36,41 @@ func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, c
 	if arrays.is_empty():
 		error = ERR_UNAVAILABLE
 		return
+	error = atlas.bake(checkpoint)
+	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
+		arrays = []
+		error = ERR_UNAVAILABLE
+
+
+func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool, checkpoint := Callable()) -> void:
+	arrays = []
+	error = OK
+	group_count = 0
+	if not LVENativeKernels.available():
+		error = ERR_UNAVAILABLE
+		return
+	var result: Array = LVENativeKernels.build_surface(padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	if result.size() != 6 or not (result[0] is PackedVector3Array) or not (result[4] is PackedFloat32Array):
+		error = ERR_UNAVAILABLE
+		return
+	var patch_materials: PackedFloat32Array = result[4]
+	if patch_materials.size() % VoxelFrame.MATERIAL_STRIDE != 0:
+		error = ERR_UNAVAILABLE
+		return
+	checkpoint = _latched_checkpoint(checkpoint)
+	atlas = ATLAS.new()
+	for offset in range(0, patch_materials.size(), VoxelFrame.MATERIAL_STRIDE):
+		if atlas.add_patch(patch_materials.slice(offset, offset + VoxelFrame.MATERIAL_STRIDE), Vector2i.ONE, checkpoint) < 0:
+			error = ERR_UNAVAILABLE
+			return
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = result[0]
+	arrays[Mesh.ARRAY_NORMAL] = result[1]
+	arrays[Mesh.ARRAY_INDEX] = result[2]
+	arrays[Mesh.ARRAY_TEX_UV] = result[3]
+	var stats: Variant = result[5]
+	if stats is PackedInt32Array and stats.size() == 3:
+		group_count = stats[0]
 	error = atlas.bake(checkpoint)
 	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
 		arrays = []

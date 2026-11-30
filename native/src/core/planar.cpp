@@ -801,34 +801,9 @@ struct Mask {
 bool planar_loops(const int32_t *p_cells, int64_t p_count, PlanarLoops &r_out) {
 	r_out.points.clear();
 	r_out.counts.clear();
-	if (p_count < 0) {
-		return false;
-	}
-	if (p_count == 0) {
-		return true;
-	}
-	if (p_cells == nullptr) {
-		return false;
-	}
-	std::vector<Point> input_cells((size_t)p_count);
-	for (int64_t index = 0; index < p_count; index++) {
-		input_cells[(size_t)index] = { p_cells[index * 2], p_cells[index * 2 + 1] };
-	}
 	std::vector<Loop> loops;
-	Box box;
-	if (compact(p_cells, p_count, box) == Layout::Compact) {
-		box_loops(box, loops);
-	} else {
-		CellSet cells;
-		cells.reserve((size_t)p_count);
-		for (int64_t index = 0; index < p_count; index++) {
-			if (!cells.insert(input_cells[(size_t)index]).second) {
-				return false;
-			}
-		}
-		std::vector<Point> order;
-		ordered_cells(input_cells, order);
-		contour_loops(cells, order, loops);
+	if (!planar_loop_set(p_cells, p_count, loops)) {
+		return false;
 	}
 	for (size_t index = 0; index < loops.size(); index++) {
 		const Loop &loop = loops[index];
@@ -841,29 +816,23 @@ bool planar_loops(const int32_t *p_cells, int64_t p_count, PlanarLoops &r_out) {
 	return true;
 }
 
-bool region_polygons(
+static bool region_polygons_core(
 		const int32_t *p_cells,
 		int64_t p_cell_count,
 		const int32_t *p_protected,
 		int64_t p_protected_count,
-		const float *p_prepared_points,
-		int64_t p_prepared_point_count,
-		const int32_t *p_prepared_counts,
-		int64_t p_prepared_loop_count,
+		const std::vector<Loop> &p_prepared,
 		bool p_prepared_units,
 		TriangulateFn p_triangulate,
 		std::vector<RegionPolygon> &r_out) {
 	r_out.clear();
-	if (p_cell_count < 0 || p_protected_count < 0 || p_prepared_point_count < 0 || p_prepared_loop_count < 0) {
+	if (p_cell_count < 0 || p_protected_count < 0) {
 		return false;
 	}
 	if (p_triangulate == nullptr) {
 		return false;
 	}
 	if ((p_cell_count > 0 && p_cells == nullptr) || (p_protected_count > 0 && p_protected == nullptr)) {
-		return false;
-	}
-	if ((p_prepared_point_count > 0 && p_prepared_points == nullptr) || (p_prepared_loop_count > 0 && p_prepared_counts == nullptr)) {
 		return false;
 	}
 
@@ -892,25 +861,7 @@ bool region_polygons(
 		protected_keys.insert(pair_key(p_protected[index * 2], p_protected[index * 2 + 1]));
 	}
 
-	std::vector<Loop> prepared;
-	prepared.reserve((size_t)p_prepared_loop_count);
-	int64_t prepared_offset = 0;
-	for (int64_t index = 0; index < p_prepared_loop_count; index++) {
-		const int32_t count = p_prepared_counts[index];
-		if (count <= 0 || prepared_offset + count > p_prepared_point_count) {
-			return false;
-		}
-		Loop loop((size_t)count);
-		for (int32_t point = 0; point < count; point++) {
-			const int64_t source = (prepared_offset + point) * 2;
-			loop[(size_t)point] = { p_prepared_points[source], p_prepared_points[source + 1] };
-		}
-		prepared.push_back(std::move(loop));
-		prepared_offset += count;
-	}
-	if (prepared_offset != p_prepared_point_count) {
-		return false;
-	}
+	const std::vector<Loop> &prepared = p_prepared;
 
 	Box box;
 	const Layout layout = compact(p_cells, p_cell_count, box);
@@ -1060,6 +1011,92 @@ bool region_polygons(
 		return true;
 	}
 	return true;
+}
+
+bool planar_loop_set(const int32_t *p_cells, int64_t p_count, std::vector<Loop> &r_loops) {
+	r_loops.clear();
+	if (p_count < 0) {
+		return false;
+	}
+	if (p_count == 0) {
+		return true;
+	}
+	if (p_cells == nullptr) {
+		return false;
+	}
+	std::vector<Point> input_cells((size_t)p_count);
+	for (int64_t index = 0; index < p_count; index++) {
+		input_cells[(size_t)index] = { p_cells[index * 2], p_cells[index * 2 + 1] };
+	}
+	Box box;
+	if (compact(p_cells, p_count, box) == Layout::Compact) {
+		box_loops(box, r_loops);
+		return true;
+	}
+	CellSet cells;
+	cells.reserve((size_t)p_count);
+	for (int64_t index = 0; index < p_count; index++) {
+		if (!cells.insert(input_cells[(size_t)index]).second) {
+			return false;
+		}
+	}
+	std::vector<Point> order;
+	ordered_cells(input_cells, order);
+	contour_loops(cells, order, r_loops);
+	return true;
+}
+
+bool region_polygons_for(
+		const int32_t *p_cells,
+		int64_t p_cell_count,
+		const int32_t *p_protected,
+		int64_t p_protected_count,
+		const std::vector<Loop> &p_prepared,
+		bool p_prepared_units,
+		TriangulateFn p_triangulate,
+		std::vector<RegionPolygon> &r_out) {
+	return region_polygons_core(p_cells, p_cell_count, p_protected, p_protected_count, p_prepared, p_prepared_units, p_triangulate, r_out);
+}
+
+bool region_polygons(
+		const int32_t *p_cells,
+		int64_t p_cell_count,
+		const int32_t *p_protected,
+		int64_t p_protected_count,
+		const float *p_prepared_points,
+		int64_t p_prepared_point_count,
+		const int32_t *p_prepared_counts,
+		int64_t p_prepared_loop_count,
+		bool p_prepared_units,
+		TriangulateFn p_triangulate,
+		std::vector<RegionPolygon> &r_out) {
+	r_out.clear();
+	if (p_prepared_point_count < 0 || p_prepared_loop_count < 0) {
+		return false;
+	}
+	if ((p_prepared_point_count > 0 && p_prepared_points == nullptr) || (p_prepared_loop_count > 0 && p_prepared_counts == nullptr)) {
+		return false;
+	}
+	std::vector<Loop> prepared;
+	prepared.reserve((size_t)p_prepared_loop_count);
+	int64_t prepared_offset = 0;
+	for (int64_t index = 0; index < p_prepared_loop_count; index++) {
+		const int32_t count = p_prepared_counts[index];
+		if (count <= 0 || prepared_offset + count > p_prepared_point_count) {
+			return false;
+		}
+		Loop loop((size_t)count);
+		for (int32_t point = 0; point < count; point++) {
+			const int64_t source = (prepared_offset + point) * 2;
+			loop[(size_t)point] = { p_prepared_points[source], p_prepared_points[source + 1] };
+		}
+		prepared.push_back(std::move(loop));
+		prepared_offset += count;
+	}
+	if (prepared_offset != p_prepared_point_count) {
+		return false;
+	}
+	return region_polygons_core(p_cells, p_cell_count, p_protected, p_protected_count, prepared, p_prepared_units, p_triangulate, r_out);
 }
 
 } // namespace lve

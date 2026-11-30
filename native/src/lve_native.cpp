@@ -12,6 +12,7 @@
 #include "core/simplify.h"
 #include "core/snapshot.h"
 #include "core/spray.h"
+#include "core/surface.h"
 #include "core/terrain.h"
 
 #include <godot_cpp/classes/geometry2d.hpp>
@@ -24,7 +25,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 14;
+constexpr int LVE_NATIVE_VERSION = 15;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -35,6 +36,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
+	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_surface);
 	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "skip_normals", "collect_dissolve_edges"), &LVENative::build_marching);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
@@ -1379,5 +1381,107 @@ PackedByteArray LVENative::gif_index_image(const PackedByteArray &p_rgba, int p_
 	if (!indices.empty()) {
 		std::memcpy(result.ptrw(), indices.data(), indices.size() * sizeof(uint8_t));
 	}
+	return result;
+}
+Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
+	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
+
+	Array result;
+	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
+	const int64_t expected_cells = padded_cells * padded_cells * padded_cells;
+	if (p_padded_colors.size() != expected_cells ||
+			p_padded_ids.size() != expected_cells ||
+			p_occupied_planes.size() != 3 ||
+			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0 ||
+			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE * 2) {
+		return result;
+	}
+
+	lve::SurfacePlan plan;
+	if (!lve::build_surface_plan(
+				reinterpret_cast<const float *>(p_padded_colors.ptr()),
+				p_padded_ids.ptr(),
+				p_materials.ptr(),
+				p_materials.size() / lve::VOXEL_MATERIAL_STRIDE,
+				p_occupied_planes.ptr(),
+				&triangulate_polygon_engine,
+				plan)) {
+		return result;
+	}
+
+	std::vector<lve::FinishGroup> groups(plan.groups.size());
+	for (size_t index = 0; index < plan.groups.size(); index++) {
+		lve::FinishGroup &group = groups[index];
+		group.axis = plan.groups[index].axis;
+		group.sign = plan.groups[index].sign;
+		group.depth2 = plan.groups[index].depth2;
+		group.patch = plan.groups[index].patch;
+	}
+	std::vector<lve::FinishPolygon> polygons(plan.polygons.size());
+	for (size_t index = 0; index < plan.polygons.size(); index++) {
+		lve::FinishPolygon &polygon = polygons[index];
+		polygon.group = plan.polygons[index].group;
+		polygon.point_offset = plan.polygons[index].point_offset;
+		polygon.point_count = plan.polygons[index].point_count;
+		polygon.index_offset = plan.polygons[index].index_offset;
+		polygon.index_count = plan.polygons[index].index_count;
+	}
+
+	lve::MeshData mesh;
+	lve::finish_surface(
+			groups.empty() ? nullptr : groups.data(),
+			(int)groups.size(),
+			polygons.empty() ? nullptr : polygons.data(),
+			(int)polygons.size(),
+			plan.points.empty() ? nullptr : plan.points.data(),
+			plan.indices.empty() ? nullptr : plan.indices.data(),
+			(int)plan.indices.size(),
+			p_smooth_normals ? p_padded_ids.ptr() : nullptr,
+			p_smooth_normals,
+			mesh);
+
+	const int vertex_count = (int)(mesh.positions.size() / 3);
+	PackedVector3Array positions;
+	positions.resize(vertex_count);
+	Vector3 *position_values = positions.ptrw();
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	Vector3 *normal_values = normals.ptrw();
+	for (int index = 0; index < vertex_count; index++) {
+		position_values[index] = Vector3(mesh.positions[index * 3], mesh.positions[index * 3 + 1], mesh.positions[index * 3 + 2]);
+		normal_values[index] = Vector3(mesh.normals[index * 3], mesh.normals[index * 3 + 1], mesh.normals[index * 3 + 2]);
+	}
+
+	PackedInt32Array indices;
+	indices.resize((int64_t)mesh.indices.size());
+	if (!mesh.indices.empty()) {
+		std::memcpy(indices.ptrw(), mesh.indices.data(), mesh.indices.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array patch_ids;
+	patch_ids.resize((int64_t)mesh.patch_ids.size());
+	if (!mesh.patch_ids.empty()) {
+		std::memcpy(patch_ids.ptrw(), mesh.patch_ids.data(), mesh.patch_ids.size() * sizeof(int32_t));
+	}
+	PackedFloat32Array patch_materials;
+	patch_materials.resize((int64_t)plan.patch_materials.size());
+	if (!plan.patch_materials.empty()) {
+		std::memcpy(patch_materials.ptrw(), plan.patch_materials.data(), plan.patch_materials.size() * sizeof(float));
+	}
+
+	PackedInt32Array stats;
+	stats.resize(3);
+	int32_t *stat_values = stats.ptrw();
+	stat_values[0] = (int32_t)plan.groups.size();
+	stat_values[1] = (int32_t)plan.patch_materials.size() / lve::VOXEL_MATERIAL_STRIDE;
+	stat_values[2] = (int32_t)plan.polygons.size();
+
+	result.append(positions);
+	result.append(normals);
+	result.append(indices);
+	result.append(patch_ids);
+	result.append(patch_materials);
+	result.append(stats);
 	return result;
 }
