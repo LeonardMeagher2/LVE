@@ -1,0 +1,58 @@
+class_name LVENativeKernels
+extends RefCounted
+
+
+const NATIVE_SINGLETON := &"LVENative"
+
+static var _reported_missing := false
+
+
+static func available() -> bool:
+	return Engine.has_singleton(NATIVE_SINGLETON)
+
+
+static func probe() -> int:
+	if not available():
+		_report_missing()
+		return -1
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("native_version")
+	return int(result)
+
+
+static func count_values(values: PackedInt32Array) -> int:
+	if not available():
+		_report_missing()
+		return -1
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("count_values", values)
+	return int(result)
+
+
+static func build_greedy(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("build_greedy", padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	if result is Array:
+		return result
+	return []
+
+
+static func build_snapshot(offsets: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, chunk_materials: Array, origin_chunk: Vector3i, slice_axis: int, slice_index: int, slice_count: int, count_reads: bool) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("build_snapshot", offsets, grids, sparse_slots, sparse_values, chunk_materials, origin_chunk, slice_axis, slice_index, slice_count, count_reads)
+	if result is Array:
+		return result
+	return []
+
+
+static func _report_missing() -> void:
+	if _reported_missing:
+		return
+	_reported_missing = true
+	push_warning("The LVENative extension is not loaded. Build it with `scons` in native/ and reopen the project.")

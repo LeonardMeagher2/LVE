@@ -1,0 +1,196 @@
+#include "lve_native.h"
+
+#include "core/greedy.h"
+#include "core/snapshot.h"
+
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+
+#include <cstring>
+#include <vector>
+
+using namespace godot;
+
+constexpr int LVE_NATIVE_VERSION = 3;
+
+void LVENative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
+	ClassDB::bind_method(D_METHOD("count_values", "values"), &LVENative::count_values);
+	ClassDB::bind_method(D_METHOD("build_greedy", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_greedy);
+	ClassDB::bind_method(D_METHOD("build_snapshot", "offsets", "grids", "sparse_slots", "sparse_values", "materials", "origin_chunk", "slice_axis", "slice_index", "slice_count", "count_reads"), &LVENative::build_snapshot);
+}
+
+int LVENative::native_version() const {
+	return LVE_NATIVE_VERSION;
+}
+
+int LVENative::count_values(const PackedInt32Array &p_values) const {
+	const int32_t *values = p_values.ptr();
+	const int64_t size = p_values.size();
+	int64_t total = 0;
+	for (int64_t index = 0; index < size; index++) {
+		total += values[index];
+	}
+	return static_cast<int>(total & 0x7fffffff);
+}
+
+Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
+	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
+
+	Array result;
+
+	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
+	const int64_t expected_cells = padded_cells * padded_cells * padded_cells;
+	if (p_padded_colors.size() != expected_cells ||
+			p_padded_ids.size() != expected_cells ||
+			p_occupied_planes.size() != 3 ||
+			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE * 2) {
+		return result;
+	}
+
+	lve::MeshData mesh;
+	static const float transparent_color[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+	lve::build_greedy(
+			reinterpret_cast<const float *>(p_padded_colors.ptr()),
+			p_padded_ids.ptr(),
+			p_occupied_planes.ptr(),
+			p_materials.ptr(),
+			transparent_color,
+			lve::VOXEL_MATERIAL_STRIDE,
+			(int)(p_materials.size() / lve::VOXEL_MATERIAL_STRIDE),
+			p_smooth_normals,
+			mesh);
+
+	const int vertex_count = (int)(mesh.positions.size() / 3);
+	PackedVector3Array positions;
+	positions.resize(vertex_count);
+	Vector3 *position_values = positions.ptrw();
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	Vector3 *normal_values = normals.ptrw();
+	PackedColorArray colors;
+	colors.resize(vertex_count);
+	Color *color_values = colors.ptrw();
+	for (int index = 0; index < vertex_count; index++) {
+		position_values[index] = Vector3(mesh.positions[index * 3], mesh.positions[index * 3 + 1], mesh.positions[index * 3 + 2]);
+		normal_values[index] = Vector3(mesh.normals[index * 3], mesh.normals[index * 3 + 1], mesh.normals[index * 3 + 2]);
+		color_values[index] = Color(mesh.colors[index * 4], mesh.colors[index * 4 + 1], mesh.colors[index * 4 + 2], mesh.colors[index * 4 + 3]);
+	}
+
+	PackedInt32Array indices;
+	indices.resize((int64_t)mesh.indices.size());
+	if (!mesh.indices.empty()) {
+		std::memcpy(indices.ptrw(), mesh.indices.data(), mesh.indices.size() * sizeof(int32_t));
+	}
+
+	result.append(positions);
+	result.append(normals);
+	result.append(colors);
+	result.append(indices);
+	return result;
+}
+
+Array LVENative::build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const {
+	Array result;
+	if (p_offsets.size() % 3 != 0) {
+		return result;
+	}
+	const int neighbor_count = (int)(p_offsets.size() / 3);
+	if (p_grids.size() != neighbor_count ||
+			p_sparse_slots.size() != neighbor_count ||
+			p_sparse_values.size() != neighbor_count ||
+			p_materials.size() != neighbor_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grids;
+	std::vector<PackedInt32Array> slots;
+	std::vector<PackedInt32Array> values;
+	std::vector<PackedFloat32Array> materials;
+	grids.reserve(neighbor_count);
+	slots.reserve(neighbor_count);
+	values.reserve(neighbor_count);
+	materials.reserve(neighbor_count);
+	for (int index = 0; index < neighbor_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		const Variant &materials_variant = p_materials[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				materials_variant.get_type() != Variant::PACKED_FLOAT32_ARRAY) {
+			return result;
+		}
+		grids.push_back(grid_variant);
+		slots.push_back(slots_variant);
+		values.push_back(values_variant);
+		materials.push_back(materials_variant);
+	}
+
+	std::vector<lve::ChunkView> views((size_t)neighbor_count);
+	for (int index = 0; index < neighbor_count; index++) {
+		lve::ChunkView &view = views[index];
+		if (materials[index].size() == 0) {
+			continue;
+		}
+		view.present = true;
+		view.grid = grids[index].size() > 0 ? grids[index].ptr() : nullptr;
+		view.grid_size = grids[index].size();
+		if (view.grid == nullptr) {
+			view.sparse_slots = slots[index].ptr();
+			view.sparse_values = values[index].ptr();
+			view.sparse_size = slots[index].size() < values[index].size() ? slots[index].size() : values[index].size();
+		}
+		view.materials = materials[index].ptr();
+		view.materials_size = materials[index].size();
+	}
+
+	const int32_t origin_chunk[3] = { p_origin_chunk.x, p_origin_chunk.y, p_origin_chunk.z };
+	lve::SnapshotResult snapshot;
+	lve::build_snapshot(p_offsets.ptr(), neighbor_count, views.data(), origin_chunk, p_slice_axis, p_slice_index, p_slice_count, snapshot);
+
+	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
+	const int64_t cell_count = padded_cells * padded_cells * padded_cells;
+	PackedColorArray colors;
+	colors.resize(cell_count);
+	Color *color_values = colors.ptrw();
+	for (int64_t cell = 0; cell < cell_count; cell++) {
+		color_values[cell] = Color(snapshot.colors[cell * 4], snapshot.colors[cell * 4 + 1], snapshot.colors[cell * 4 + 2], snapshot.colors[cell * 4 + 3]);
+	}
+
+	PackedInt32Array ids;
+	ids.resize(cell_count);
+	if (!snapshot.ids.empty()) {
+		std::memcpy(ids.ptrw(), snapshot.ids.data(), snapshot.ids.size() * sizeof(int32_t));
+	}
+
+	PackedFloat32Array material_table;
+	material_table.resize((int64_t)snapshot.materials.size());
+	if (!snapshot.materials.empty()) {
+		std::memcpy(material_table.ptrw(), snapshot.materials.data(), snapshot.materials.size() * sizeof(float));
+	}
+
+	PackedInt32Array occupied_planes;
+	occupied_planes.resize(3);
+	int32_t *plane_values = occupied_planes.ptrw();
+	plane_values[0] = snapshot.occupied_planes[0];
+	plane_values[1] = snapshot.occupied_planes[1];
+	plane_values[2] = snapshot.occupied_planes[2];
+
+	PackedInt32Array reads;
+	reads.resize(3);
+	int32_t *read_values = reads.ptrw();
+	read_values[0] = (int32_t)snapshot.chunks_read;
+	read_values[1] = (int32_t)snapshot.cells_read;
+	read_values[2] = (int32_t)snapshot.decodes;
+
+	result.append(colors);
+	result.append(ids);
+	result.append(material_table);
+	result.append(occupied_planes);
+	result.append(reads);
+	return result;
+}

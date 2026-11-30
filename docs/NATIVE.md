@@ -1,0 +1,52 @@
+# Native extension
+
+The hot kernels run in a C++ GDExtension. The bindings come from godot-cpp. GDScript keeps orchestration, UI, document state, and history.
+
+## Layout
+
+- `godot-cpp/` is a submodule pinned to a commit. It holds the C++ bindings.
+- `native/SConstruct` builds the extension.
+- `native/src/lve_native.cpp` binds the methods of `LVENative`.
+- `native/src/core/` holds the kernels. The kernels must not include Godot headers.
+- `bin/lve_native.gdextension` names the library for each platform and target.
+- `Globals/Native/Kernels.gd` is the GDScript door. It falls back to GDScript when the library is absent.
+
+The built libraries are not tracked. Build them before you open the project or run tests.
+
+## Build
+
+Run the command for your platform from the `native/` folder.
+
+| Platform | Command |
+| --- | --- |
+| Windows editor | `scons platform=windows arch=x86_64 target=template_debug -j8` |
+| Windows export | `scons platform=windows arch=x86_64 target=template_release -j8` |
+| Linux editor | `scons platform=linux arch=x86_64 target=template_debug -j8` |
+| Linux export | `scons platform=linux arch=x86_64 target=template_release -j8` |
+| macOS editor | `scons platform=macos arch=universal target=template_debug -j8` |
+| macOS export | `scons platform=macos arch=universal target=template_release -j8` |
+| Android debug APK | `scons platform=android arch=arm64 target=template_debug -j8` |
+| Android release APK | `scons platform=android arch=arm64 target=template_release -j8` |
+
+The Android build needs `ANDROID_NDK_ROOT`. Set it to an installed NDK.
+
+The first build compiles the bindings. It takes several minutes. Later builds compile only the changed files.
+
+## Boundary rules
+
+1. Register one class, `LVENative`. Give it no state that outlives a call.
+2. Pass packed arrays, integers, booleans, and `Vector3i`. Do not pass a `Dictionary` of per-cell data.
+3. Read an input array with `ptr()`. Write an output array with `resize()` and `ptrw()`.
+4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread.
+5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
+6. Keep the GDScript path until a parity test covers the native kernel.
+
+## Load check
+
+Run the probe test after you build:
+
+```text
+godot --path . res://tests/native_probe.test.tscn
+```
+
+The test fails when the library is missing. A warning names the build command.

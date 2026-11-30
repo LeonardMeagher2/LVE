@@ -58,7 +58,7 @@ func run() -> void:
 		scan_queries += _scan_query_count(occupied_planes)
 	var chunk: VoxelFrame.Chunk = frame.chunks.get(chunk_location) if frame != null else null
 	var sparse := chunk != null and chunk.is_sparse()
-	var sparse_layers: Array = _sparse_layers(chunk) if sparse else []
+	var sparse_layers: Array = _sparse_layers(chunk) if sparse and (texture_materials or not LVENativeKernels.available()) else []
 	source_frame = null
 	if texture_materials and frame != null:
 		var collect_started_us := Time.get_ticks_usec() if profile else 0
@@ -119,6 +119,22 @@ func run() -> void:
 
 
 func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
+	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+	if not native.is_empty():
+		return native
+	return _greedy_dense_reference(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+
+
+func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
+	if not LVENativeKernels.available():
+		return []
+	var arrays: Array = LVENativeKernels.build_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
+	if arrays.size() != 4:
+		return []
+	return arrays
+
+
+func _greedy_dense_reference(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
 	var vertex_positions := PackedVector3Array()
 	var vertex_normals := PackedVector3Array()
 	var vertex_colors := PackedColorArray()
@@ -178,6 +194,13 @@ func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: 
 
 
 func _greedy_sparse(chunk: VoxelFrame.Chunk, layers: Array, padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
+	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+	if not native.is_empty():
+		return native
+	return _greedy_sparse_reference(chunk, layers if not layers.is_empty() else _sparse_layers(chunk), padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+
+
+func _greedy_sparse_reference(chunk: VoxelFrame.Chunk, layers: Array, padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
 	var vertex_positions := PackedVector3Array()
 	var vertex_normals := PackedVector3Array()
 	var vertex_colors := PackedColorArray()
@@ -548,6 +571,42 @@ static func _corner_normal(corner: Vector3i, padded_cell_colors: PackedColorArra
 
 
 static func _snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:
+	var native: Array = _native_snapshot(frame, location, use_smooth_normals, count_reads, slice_axis, slice_index, slice_count)
+	if not native.is_empty():
+		return native
+	return _snapshot_reference(frame, location, use_smooth_normals, count_reads, slice_axis, slice_index, slice_count)
+
+
+static func _native_snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads: bool, slice_axis: int, slice_index: int, slice_count: int) -> Array:
+	if not LVENativeKernels.available():
+		return []
+	var offsets := PackedInt32Array()
+	var grids: Array = []
+	var sparse_slots: Array = []
+	var sparse_values: Array = []
+	var material_tables: Array = []
+	for offset: Vector3i in neighbor_offsets(use_smooth_normals):
+		offsets.append(offset.x)
+		offsets.append(offset.y)
+		offsets.append(offset.z)
+		var chunk: VoxelFrame.Chunk = frame.chunks.get(location + offset)
+		if chunk == null:
+			grids.append(PackedInt32Array())
+			sparse_slots.append(PackedInt32Array())
+			sparse_values.append(PackedInt32Array())
+			material_tables.append(PackedFloat32Array())
+			continue
+		grids.append(chunk.grid)
+		sparse_slots.append(chunk._sparse_slots)
+		sparse_values.append(chunk._sparse_values)
+		material_tables.append(chunk.materials)
+	var arrays: Array = LVENativeKernels.build_snapshot(offsets, grids, sparse_slots, sparse_values, material_tables, location, slice_axis, slice_index, slice_count, count_reads)
+	if arrays.size() != 5:
+		return []
+	return arrays
+
+
+static func _snapshot_reference(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:
 	var padded_cell_colors := PackedColorArray()
 	padded_cell_colors.resize(PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE)
 	padded_cell_colors.fill(Color.TRANSPARENT)

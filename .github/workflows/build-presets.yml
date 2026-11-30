@@ -141,6 +141,57 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build the native extension
+        shell: pwsh
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SCONS_CACHE: ${{ github.workspace }}/native/.scons_cache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $platform = switch ($env:PACKAGE) {
+            'windows' { 'windows' }
+            'linux' { 'linux' }
+            'macos' { 'macos' }
+            'android' { 'android' }
+            default { throw "No native build rule for package '$($env:PACKAGE)'." }
+          }
+          $arch = switch ($env:PACKAGE) {
+            'macos' { 'universal' }
+            'android' { 'arm64' }
+            default { 'x86_64' }
+          }
+          $target = if ($env:PACKAGE -eq 'android') { 'template_debug' } else { 'template_release' }
+
+          if ($env:PACKAGE -eq 'android') {
+            $sdk = $env:ANDROID_SDK_ROOT
+            if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+            if (-not $sdk) { $sdk = '/usr/local/lib/android/sdk' }
+            $ndkRoot = Join-Path $sdk 'ndk'
+            if (-not (Test-Path $ndkRoot)) { throw "No NDK folder at $ndkRoot." }
+            $ndk = Get-ChildItem $ndkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $ndk) { throw "No NDK installed under $ndkRoot." }
+            $env:ANDROID_NDK_ROOT = $ndk.FullName
+          }
+
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          $venv = Join-Path $PWD 'native/.scons-venv'
+          & $python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $venvPython = if ($IsWindows) { Join-Path $venv 'Scripts/python.exe' } else { Join-Path $venv 'bin/python' }
+          & $venvPython -m pip install --quiet --upgrade pip scons
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scons = if ($IsWindows) { Join-Path $venv 'Scripts/scons.exe' } else { Join-Path $venv 'bin/scons' }
+
+          $jobs = [Environment]::ProcessorCount
+          Push-Location native
+          & $scons platform=$platform arch=$arch target=$target -j$jobs
+          if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+          Pop-Location
+
+          Get-ChildItem (Join-Path $PWD 'bin') | Select-Object Name, Length | Out-String | Write-Output
 
       - name: Install Godot 4.7.2 and export templates
         shell: pwsh

@@ -10,3 +10,16 @@
 
 # Local prototypes
 /prototypes/
+
+# Native extension builds
+/bin/*.dll
+/bin/*.so
+/bin/*.dylib
+/bin/*.framework/
+/bin/*.exp
+/bin/*.lib
+/bin/*.pdb
+/native/**/*.obj
+/native/.sconsign.dblite
+/native/.scons_cache/
+/native/.scons-venv/
