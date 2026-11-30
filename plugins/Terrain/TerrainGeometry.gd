@@ -237,6 +237,103 @@ static func previous_cell(cell_position: Vector3i, direction: Vector3, ray_origi
 	return next_cell(cell_position, -direction, ray_origin)
 
 
+static func surface_view(frame: VoxelFrame, low_cell: Vector3i, high_cell: Vector3i) -> Array:
+	var locations := PackedInt32Array()
+	var grids: Array = []
+	var slots: Array = []
+	var values: Array = []
+	if frame == null:
+		return [locations, grids, slots, values]
+	var min_chunk := VoxelFrame.chunk_position(low_cell)
+	var max_chunk := VoxelFrame.chunk_position(high_cell)
+	for chunk: VoxelFrame.Chunk in frame.chunks.values():
+		var location := chunk.location
+		if location.x < min_chunk.x or location.x > max_chunk.x:
+			continue
+		if location.y < min_chunk.y or location.y > max_chunk.y:
+			continue
+		if location.z < min_chunk.z or location.z > max_chunk.z:
+			continue
+		locations.append(location.x)
+		locations.append(location.y)
+		locations.append(location.z)
+		grids.append(chunk.grid)
+		slots.append(chunk._sparse_slots)
+		values.append(chunk._sparse_values)
+	return [locations, grids, slots, values]
+
+
+static func surface_view_for(frame: VoxelFrame, point: Vector3, depth: int) -> Array:
+	var g := point + Vector3(0.5, 0.5, 0.5)
+	var span := 2 * maxi(depth, 0) + 4
+	var cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
+	return surface_view(frame, cell - Vector3i.ONE * span, cell + Vector3i.ONE * span)
+
+
+static func surface_view_for_points(frame: VoxelFrame, points: PackedVector3Array, depth: int) -> Array:
+	var low := Vector3(INF, INF, INF)
+	var high := Vector3(-INF, -INF, -INF)
+	for point in points:
+		low = Vector3(minf(low.x, point.x), minf(low.y, point.y), minf(low.z, point.z))
+		high = Vector3(maxf(high.x, point.x), maxf(high.y, point.y), maxf(high.z, point.z))
+	var margin := 2 * maxi(depth, 0) + 4
+	return surface_view(
+		frame,
+		Vector3i(floori(low.x) - margin, floori(low.y) - margin, floori(low.z) - margin),
+		Vector3i(floori(high.x) + margin, floori(high.y) + margin, floori(high.z) + margin))
+
+
+static func surface_batch(view: Array, points: PackedVector3Array, normal: Vector3, depth: int) -> PackedInt32Array:
+	if points.is_empty() or not LVENativeKernels.available():
+		return PackedInt32Array()
+	var locations: PackedInt32Array = view[0]
+	var native_result: Array = LVENativeKernels.terrain_surface_batch(locations, view[1], view[2], view[3], points, normal, normal.normalized(), depth)
+	if native_result.size() != 1:
+		return PackedInt32Array()
+	var records: Variant = native_result[0]
+	if not records is PackedInt32Array:
+		return PackedInt32Array()
+	return records
+
+
+static func _native_surface_along(view: Array, point: Vector3, normal: Vector3, depth: int) -> Variant:
+	if not LVENativeKernels.available():
+		return null
+	var locations: PackedInt32Array = view[0]
+	var grids: Array = view[1]
+	var slots: Array = view[2]
+	var values: Array = view[3]
+	var native_result: Array = LVENativeKernels.terrain_surface_along(locations, grids, slots, values, point, normal, normal.normalized(), depth)
+	if native_result.size() != 2:
+		return null
+	if int(native_result[0]) == 0:
+		return VoxelPicking.NONE
+	var cell: Variant = native_result[1]
+	if not cell is Vector3i:
+		return null
+	return cell
+
+
+static func surface_along_view(view: Array, frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, context: TerrainQueryContext = null) -> Vector3i:
+	if normal == Vector3.ZERO:
+		return VoxelPicking.NONE
+	if frame == null or frame.chunks.is_empty():
+		return VoxelPicking.NONE
+	var use_depth := maxi(depth, 0)
+	var g := point + Vector3(0.5, 0.5, 0.5)
+	var origin_cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
+	if context != null:
+		var cardinal := cardinal_axis(normal)
+		if cardinal >= 0 and context.column_empty(cardinal, origin_cell):
+			return VoxelPicking.NONE
+		if context.misses_bounds(point, normal):
+			return VoxelPicking.NONE
+	var native: Variant = _native_surface_along(view, point, normal, use_depth)
+	if native is Vector3i:
+		return native
+	return _surface_along_body(frame, {}, point, normal, use_depth, origin_cell)
+
+
 static func surface_along(frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, changes := {}, context: TerrainQueryContext = null) -> Vector3i:
 	if normal == Vector3.ZERO:
 		return VoxelPicking.NONE
@@ -251,6 +348,15 @@ static func surface_along(frame: VoxelFrame, point: Vector3, normal: Vector3, de
 			return VoxelPicking.NONE
 		if context.misses_bounds(point, normal):
 			return VoxelPicking.NONE
+	if changes.is_empty():
+		var view := surface_view_for(frame, point, use_depth)
+		var native: Variant = _native_surface_along(view, point, normal, use_depth)
+		if native is Vector3i:
+			return native
+	return _surface_along_body(frame, changes, point, normal, use_depth, origin_cell)
+
+
+static func _surface_along_body(frame: VoxelFrame, changes: Dictionary, point: Vector3, normal: Vector3, use_depth: int, origin_cell: Vector3i) -> Vector3i:
 	var nearest := VoxelPicking.NONE
 	var first_distance := 1
 	if is_occupied(frame, changes, origin_cell):
@@ -373,21 +479,39 @@ static func surface_points(frame: VoxelFrame, hit: Vector3i, entry: Vector3i, ra
 		return points
 	var entry_normal := Vector3(entry).normalized()
 	var use_radius := maxi(radius, 1)
+	var read := read_depth(use_radius)
 	var axis := axis_of(entry)
 	var u_axis := (axis + 1) % 3
 	var v_axis := (axis + 2) % 3
+	var offsets := disk_offsets(use_radius)
+	var batch_points := PackedVector3Array()
+	batch_points.resize(offsets.size())
+	for index in offsets.size():
+		var point := Vector3(hit)
+		point[u_axis] += float(offsets[index]["u"])
+		point[v_axis] += float(offsets[index]["v"])
+		batch_points[index] = point
+	var view := surface_view_for_points(frame, batch_points, read)
+	var batch := surface_batch(view, batch_points, entry_normal, read)
+	var use_batch := batch.size() == batch_points.size() * 4
 	var columns := {}
 	var completed := 0
-	for offset in disk_offsets(use_radius):
-		var point := Vector3(hit)
-		point[u_axis] += float(offset["u"])
-		point[v_axis] += float(offset["v"])
-		var surface := surface_along(frame, point, entry_normal, read_depth(use_radius), {}, context)
+	for index in offsets.size():
+		var surface: Vector3i
+		if use_batch:
+			var record := index * 4
+			if batch[record] == 0:
+				surface = VoxelPicking.NONE
+			else:
+				surface = Vector3i(batch[record + 1], batch[record + 2], batch[record + 3])
+		else:
+			surface = surface_along_view(view, frame, batch_points[index], entry_normal, read, context)
 		completed += 1
 		if job != null and completed % READ_CANCEL_CHECKPOINT == 0 and not job.checkpoint(completed):
 			return []
 		if surface == VoxelPicking.NONE:
 			continue
+		var offset: Dictionary = offsets[index]
 		var key := Vector2i(offset["u"], offset["v"])
 		columns[key] = {
 			"point": Vector3(surface) + entry_normal * 0.5,

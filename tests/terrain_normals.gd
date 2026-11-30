@@ -12,6 +12,7 @@ var _press := Vector2.ZERO
 
 func _ready() -> void:
 	test("Surface reads a non-cardinal normal and locks it for the stroke", _surface_gradient, "surface_gradient")
+	test("the native surface walk matches the GDScript walk on a rough fixture", _surface_along_parity, "surface_along_parity")
 
 
 func before_test() -> void:
@@ -174,6 +175,58 @@ func _spike() -> void:
 		changes[Vector3i(0, y, 0)] = VoxelFrame.material(Color.from_rgba8(90, 160, 220))
 	_frame.set_cells(changes)
 	sync_viewport()
+
+
+func _surface_along_parity() -> void:
+	expect(LVENativeKernels.probe() >= 12, "the native terrain walk is loaded")
+	var changes := {}
+	var material := VoxelFrame.material(Color.WHITE)
+	for x in range(-21, 22):
+		for z in range(-21, 22):
+			var height := posmod(x * 7 + z * 13, 5)
+			for y in range(-1, height + 1):
+				changes[Vector3i(x, y, z)] = material
+	for y in range(-2, 5):
+		changes[Vector3i(9, y, -9)] = material
+	changes[Vector3i(0, 7, 0)] = material
+	changes[Vector3i(48, 0, 48)] = material
+	_frame.set_cells(changes)
+	sync_viewport()
+	var compared := 0
+	var mismatches := 0
+	var context := TerrainQueryContext.new(_frame)
+	var normals: Array[Vector3] = [
+		Vector3.UP, Vector3.DOWN, Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD,
+		Vector3(0.3, 1.0, 0.2).normalized(), Vector3(1.0, 0.25, -0.4).normalized(),
+	]
+	for x in range(-21, 22, 7):
+		for z in range(-21, 22, 7):
+			for y in [-2, 1, 4, 9, 20]:
+				var point := Vector3(float(x) + 0.25, float(y) + 0.75, float(z) + 0.5)
+				for normal in normals:
+					for depth in [1, 3, 8, 32]:
+						var g := point + Vector3(0.5, 0.5, 0.5)
+						var origin_cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
+						var expected := TerrainGeometry._surface_along_body(_frame, {}, point, normal, depth, origin_cell)
+						var actual := TerrainGeometry.surface_along(_frame, point, normal, depth, {})
+						compared += 1
+						if expected != actual:
+							mismatches += 1
+						if depth == 8 and normal == Vector3.UP:
+							var with_context := TerrainGeometry.surface_along(_frame, point, normal, depth, {}, context)
+							if with_context != expected:
+								mismatches += 1
+	for extra: Vector3 in [Vector3(48.25, 0.75, 48.25), Vector3(48.75, 5.25, 48.25), Vector3(100.25, 0.75, 100.25)]:
+		for normal: Vector3 in [Vector3.UP, Vector3.DOWN, Vector3(0.3, 1.0, 0.2).normalized()]:
+			var g := extra + Vector3(0.5, 0.5, 0.5)
+			var origin_cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
+			var expected := TerrainGeometry._surface_along_body(_frame, {}, extra, normal, 32, origin_cell)
+			var actual := TerrainGeometry.surface_along(_frame, extra, normal, 32, {})
+			compared += 1
+			if expected != actual:
+				mismatches += 1
+	expect(compared > 1000, "the parity fixture compares many surface reads")
+	expect(mismatches == 0, "every native surface read matches the GDScript walk (%d of %d mismatched)" % [mismatches, compared])
 
 
 func _near_cell(view: String) -> Vector3i:

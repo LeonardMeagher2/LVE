@@ -150,6 +150,28 @@ static func spray_candidates(center: Vector3i, size: int, min_chunk: Vector3i, m
 	return []
 
 
+static func terrain_surface_along(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, point: Vector3, normal: Vector3, direction: Vector3, depth: int) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_surface_along", locations, grids, sparse_slots, sparse_values, point, normal, direction, depth)
+	if result is Array:
+		return result
+	return []
+
+
+static func terrain_surface_batch(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, points: PackedVector3Array, normal: Vector3, direction: Vector3, depth: int) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_surface_batch", locations, grids, sparse_slots, sparse_values, points, normal, direction, depth)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

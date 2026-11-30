@@ -9,6 +9,7 @@
 #include "core/region.h"
 #include "core/snapshot.h"
 #include "core/spray.h"
+#include "core/terrain.h"
 
 #include <godot_cpp/classes/geometry2d.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -20,7 +21,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 11;
+constexpr int LVE_NATIVE_VERSION = 12;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -36,6 +37,8 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
+	ClassDB::bind_method(D_METHOD("terrain_surface_along", "locations", "grids", "sparse_slots", "sparse_values", "point", "normal", "direction", "depth"), &LVENative::terrain_surface_along);
+	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
 }
 
 int LVENative::native_version() const {
@@ -883,5 +886,166 @@ Array LVENative::spray_candidates(const Vector3i &p_center, int p_size, const Ve
 	result.append(done ? 1 : 0);
 	result.append(cell_values);
 	result.append(stat_values);
+	return result;
+}
+
+Array LVENative::terrain_surface_along(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_point, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const {
+	Array result;
+	if (p_locations.size() % 3 != 0 || p_depth < 0 || p_depth > 4096) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != chunk_count ||
+			p_sparse_slots.size() != chunk_count ||
+			p_sparse_values.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		const int64_t grid_size = grid_values[index].size();
+		if (grid_size != 0 && grid_size != lve::TERRAIN_CHUNK_CELLS) {
+			return result;
+		}
+		if (slot_values[index].size() != sparse_values[index].size()) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::TerrainChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::TerrainChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		chunk.grid_size = grid_values[index].size();
+		chunk.grid = chunk.grid_size > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.sparse_size = slot_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+	}
+
+	const float point[3] = { p_point.x, p_point.y, p_point.z };
+	const float normal[3] = { p_normal.x, p_normal.y, p_normal.z };
+	const float direction[3] = { p_direction.x, p_direction.y, p_direction.z };
+	int32_t cell[3] = { 0, 0, 0 };
+	bool found = false;
+	const bool built = lve::terrain_surface_along(
+			chunks.data(),
+			chunk_count,
+			point,
+			normal,
+			direction,
+			p_depth,
+			cell,
+			found);
+	if (!built) {
+		return result;
+	}
+
+	result.append(found ? 1 : 0);
+	result.append(Vector3i(cell[0], cell[1], cell[2]));
+	return result;
+}
+
+Array LVENative::terrain_surface_batch(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedVector3Array &p_points, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const {
+	Array result;
+	if (p_locations.size() % 3 != 0 || p_depth < 0 || p_depth > 4096) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != chunk_count ||
+			p_sparse_slots.size() != chunk_count ||
+			p_sparse_values.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		const int64_t grid_size = grid_values[index].size();
+		if (grid_size != 0 && grid_size != lve::TERRAIN_CHUNK_CELLS) {
+			return result;
+		}
+		if (slot_values[index].size() != sparse_values[index].size()) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::TerrainChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::TerrainChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		chunk.grid_size = grid_values[index].size();
+		chunk.grid = chunk.grid_size > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.sparse_size = slot_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+	}
+
+	const int64_t point_count = p_points.size();
+	const float normal[3] = { p_normal.x, p_normal.y, p_normal.z };
+	const float direction[3] = { p_direction.x, p_direction.y, p_direction.z };
+	PackedByteArray found;
+	found.resize(point_count);
+	PackedInt32Array cells;
+	cells.resize(point_count * 3);
+	const bool built = lve::terrain_surface_along_batch(
+			chunks.data(),
+			chunk_count,
+			point_count > 0 ? reinterpret_cast<const float *>(p_points.ptr()) : nullptr,
+			(int)point_count,
+			normal,
+			direction,
+			p_depth,
+			point_count > 0 ? found.ptrw() : nullptr,
+			point_count > 0 ? cells.ptrw() : nullptr);
+	if (!built) {
+		return result;
+	}
+
+	PackedInt32Array records;
+	records.resize(point_count * 4);
+	if (point_count > 0) {
+		const uint8_t *found_values = found.ptr();
+		const int32_t *cell_values = cells.ptr();
+		int32_t *record_values = records.ptrw();
+		for (int64_t index = 0; index < point_count; index++) {
+			record_values[index * 4] = found_values[index] != 0 ? 1 : 0;
+			record_values[index * 4 + 1] = cell_values[index * 3];
+			record_values[index * 4 + 2] = cell_values[index * 3 + 1];
+			record_values[index * 4 + 3] = cell_values[index * 3 + 2];
+		}
+	}
+	result.append(records);
 	return result;
 }

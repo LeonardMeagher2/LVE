@@ -36,6 +36,8 @@ public:
 	Array ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const;
 	Array search_region(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_seed, const PackedFloat32Array &p_target, bool p_connected, int p_slice_axis, int p_slice_first, int p_slice_count, const PackedInt32Array &p_mask, const Callable &p_cancel) const;
 	Array spray_candidates(const Vector3i &p_center, int p_size, const Vector3i &p_min_chunk, const Vector3i &p_max_chunk, const Array &p_row_masks, const Array &p_selection_masks, bool p_use_selection, const Callable &p_cancel) const;
+	Array terrain_surface_along(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_point, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const;
+	Array terrain_surface_batch(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedVector3Array &p_points, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const;
 };
 
 } // namespace godot

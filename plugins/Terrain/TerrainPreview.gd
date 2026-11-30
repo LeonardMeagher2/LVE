@@ -25,11 +25,18 @@ static func masks_for(context: VoxelFrame.EditContext) -> Array:
 
 
 static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Dictionary = {}, floor_axis := 1, floor_cell := 0, known_columns: Dictionary = {}) -> Dictionary:
+	var masks := masks_for(context)
 	var candidates := []
 	var completed := 0
-	for mask in masks_for(context):
+	var mask_normals: Array = []
+	var mask_points: Array = []
+	var mask_records: Array = []
+	var all_points := PackedVector3Array()
+	for mask in masks:
 		var reflected := terrain_frame.reflected(context, mask)
 		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
+		var request_points := PackedVector3Array()
+		var request_records := PackedInt32Array()
 		for entry in TerrainGeometry.disk_offsets(radius):
 			var weight := VoxelFalloff.weight_at(entry["distance"], float(radius), falloff, TerrainGeometry.disk_inner(radius))
 			if weight <= 0.0:
@@ -42,22 +49,15 @@ static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 			var seed := seed0 if mask == 0 else context.reflect(seed0, mask)
 			var base_key := TerrainGeometry.column_key(anchor, reflected.normal)
 			var tracked := known.has(anchor) or known_columns.has(base_key)
-			var surface: Vector3i
+			var surface := VoxelPicking.NONE
 			if known.has(anchor):
 				surface = known[anchor]
 			elif known_columns.has(base_key):
 				surface = known_columns[base_key]
 			else:
-				surface = TerrainGeometry.surface_along(frame, point, reflected.normal, depth, {}, query)
-			if surface != VoxelPicking.NONE and not tracked:
-				if TerrainGeometry.is_occupied(frame, {}, TerrainGeometry.next_cell(surface, reflected.normal)):
-					surface = VoxelPicking.NONE
-			var base: Vector3i
-			if base_known.has(base_key):
-				base = base_known[base_key]
-			else:
-				base = surface
-				base_known[base_key] = base
+				request_points.append(point)
+				request_records.append(candidates.size())
+				all_points.append(point)
 			candidates.append({
 				"anchor": anchor,
 				"point": point,
@@ -65,15 +65,53 @@ static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 				"plane_origin": reflected.origin,
 				"weight": weight,
 				"surface": surface,
-				"base_surface": base,
+				"base_surface": VoxelPicking.NONE,
 				"seed": seed,
-				"claim": surface if surface != VoxelPicking.NONE else anchor,
+				"claim": anchor,
+				"tracked": tracked,
+				"base_key": base_key,
 			})
 			completed += 1
 			if job != null and completed % CANCEL_CHECKPOINT == 0 and not job.checkpoint(completed):
 				return {}
+		mask_normals.append(reflected.normal)
+		mask_points.append(request_points)
+		mask_records.append(request_records)
 	if job != null and not job.checkpoint(completed):
 		return {}
+	if not all_points.is_empty():
+		var view := TerrainGeometry.surface_view_for_points(frame, all_points, depth)
+		for index in masks.size():
+			var request_points: PackedVector3Array = mask_points[index]
+			if request_points.is_empty():
+				continue
+			var normal: Vector3 = mask_normals[index]
+			var indices: PackedInt32Array = mask_records[index]
+			var records := TerrainGeometry.surface_batch(view, request_points, normal, depth)
+			if records.size() == request_points.size() * 4:
+				for point_index in request_points.size():
+					var record := point_index * 4
+					if records[record] == 0:
+						continue
+					candidates[indices[point_index]]["surface"] = Vector3i(records[record + 1], records[record + 2], records[record + 3])
+			else:
+				for point_index in request_points.size():
+					candidates[indices[point_index]]["surface"] = TerrainGeometry.surface_along_view(view, frame, request_points[point_index], normal, depth, query)
+	for candidate: Dictionary in candidates:
+		var surface: Vector3i = candidate["surface"]
+		if surface != VoxelPicking.NONE and not bool(candidate["tracked"]):
+			if TerrainGeometry.is_occupied(frame, {}, TerrainGeometry.next_cell(surface, candidate["normal"])):
+				surface = VoxelPicking.NONE
+				candidate["surface"] = surface
+		var base_key: Vector3i = candidate["base_key"]
+		var base: Vector3i
+		if base_known.has(base_key):
+			base = base_known[base_key]
+		else:
+			base = surface
+			base_known[base_key] = base
+		candidate["base_surface"] = base
+		candidate["claim"] = surface if surface != VoxelPicking.NONE else candidate["anchor"]
 	return TerrainGeometry.resolve_samples(candidates)
 
 
