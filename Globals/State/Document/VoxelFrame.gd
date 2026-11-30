@@ -2,9 +2,6 @@ class_name VoxelFrame
 extends Resource
 
 
-@export_range(1, 1000, 1) var delay_ms := 100
-
-
 @export_storage var voxel_data: PackedByteArray:
 	get:
 		return _encode()
@@ -89,6 +86,8 @@ class EditContext extends RefCounted:
 
 	var selection := {}
 
+	var reference_frame: VoxelFrame
+
 	var slice_axis := -1
 
 	var slice_index := 0
@@ -147,9 +146,10 @@ class EditContext extends RefCounted:
 			if (mask & ~axes) == 0:
 				masks.append(mask)
 		var completed := 0
+		var surface_source := reference_frame if reference_frame != null else frame
 		for cell: Vector3i in changes:
 
-			if surface_only and not SurfaceMaskRule.is_exposed(frame, cell):
+			if surface_only and not SurfaceMaskRule.is_exposed(surface_source, cell):
 				continue
 			for mask in masks:
 				var destination := reflect(cell, mask)
@@ -179,7 +179,8 @@ class EditContext extends RefCounted:
 
 
 	func _allows(cell: Vector3i, frame: VoxelFrame, existing_only: bool, matching_material: Variant, surface_only := false) -> bool:
-		return allows(cell) and (not existing_only or frame.has(cell)) and (matching_material == null or frame.matches(cell, matching_material)) and (not surface_only or SurfaceMaskRule.is_exposed(frame, cell))
+		var source := reference_frame if reference_frame != null else frame
+		return allows(cell) and (not existing_only or source.has(cell)) and (matching_material == null or source.matches(cell, matching_material)) and (not surface_only or SurfaceMaskRule.is_exposed(source, cell))
 
 
 class EditJob extends RefCounted:
@@ -1228,7 +1229,6 @@ func copy_frame() -> VoxelFrame:
 	_profile_copy_frame_calls += 1
 	var frame_copy := VoxelFrame.new()
 	frame_copy.restore(capture())
-	frame_copy.delay_ms = delay_ms
 	return frame_copy
 
 
@@ -1244,14 +1244,11 @@ func copy_chunks(locations: Array[Vector3i]) -> VoxelFrame:
 		_shared_chunks[location] = true
 	var frame_copy := VoxelFrame.new()
 	frame_copy.restore(selected)
-	frame_copy.delay_ms = delay_ms
 	return frame_copy
 
 
 static func job_frame(source: VoxelFrame) -> VoxelFrame:
-	var frame_copy := job_frame_of_snapshot(source.chunks)
-	frame_copy.delay_ms = source.delay_ms
-	return frame_copy
+	return job_frame_of_snapshot(source.chunks)
 
 
 static func job_frame_of_snapshot(snapshot: Dictionary) -> VoxelFrame:

@@ -20,6 +20,7 @@ func _sync() -> void:
 	$Shell.set_value_no_signal(_settings.shell)
 	$Roundness.visible = _settings.tool != PrimitiveToolSettings.Tools.ELLIPSOID
 	$Roundness.set_value_no_signal(_settings.roundness)
+	$PickLayers.set_pressed_no_signal(_settings.pick_visible_layers)
 	$Cylinder.visible = _settings.tool == PrimitiveToolSettings.Tools.CYLINDER
 	$Cylinder/SecondRadius.set_value_no_signal(_settings.second_radius)
 	$Commit.disabled = not _settings.editing
@@ -36,6 +37,10 @@ func _on_subtract_pressed() -> void:
 
 func _on_intersect_pressed() -> void:
 	_settings.op = PrimitiveToolSettings.Op.INTERSECT
+
+
+func _on_pick_layers_toggled(toggled_on: bool) -> void:
+	_settings.pick_visible_layers = toggled_on
 
 
 func _on_smooth_changed(value: float) -> void:

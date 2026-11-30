@@ -26,6 +26,8 @@ func _sync() -> void:
 	$Brush/DitherSeparator.visible = dither
 	$Brush/DitherDensity.visible = dither
 	$Brush/DitherDensity.set_value_no_signal(_settings.dither_density)
+	$PickLayers.visible = tool != _settings.Tools.FILL
+	$PickLayers.set_pressed_no_signal(_settings.pick_visible_layers)
 	$Fill/Connected.set_pressed_no_signal(_settings.connected)
 	$Spray/SpotSize.set_value_no_signal(_settings.spot_diameter)
 	$Spray/SpraySize.set_value_no_signal(_settings.spray_size)
@@ -50,6 +52,10 @@ func _on_pixel_perfect_toggled(toggled_on: bool) -> void:
 
 func _on_dither_density_changed(value: float) -> void:
 	_settings.dither_density = value
+
+
+func _on_pick_layers_toggled(toggled_on: bool) -> void:
+	_settings.pick_visible_layers = toggled_on
 
 
 func _on_connected_toggled(toggled_on: bool) -> void:

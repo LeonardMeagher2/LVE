@@ -59,7 +59,7 @@ The server answers protocol revision `2025-06-18` only. An older revision has no
 The server publishes a short resource index and topic guides:
 
 - `lve://guide` is the index. It points to the topic resources.
-- `lve://guide/setup`, `lve://guide/tools`, `lve://guide/read`, `lve://guide/workspace`, `lve://guide/write`, `lve://guide/export`, `lve://guide/animate`, and `lve://guide/reference` are the topic slices.
+- `lve://guide/setup`, `lve://guide/tools`, `lve://guide/read`, `lve://guide/workspace`, `lve://guide/write`, `lve://guide/export`, `lve://guide/animate`, `lve://guide/layers`, and `lve://guide/reference` are the topic slices.
 - `lve://document-format` is the file format reference.
 
 A client reads a resource with `resources/list` and `resources/read`. The initialize `instructions` field carries a short orientation, the guide map, and a one-line index of every tool generated from the input schemas. Each tool description ends with the guide topic for its workflow.
@@ -69,13 +69,14 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | Tool | Action |
 | --- | --- |
 | `get_state` | Read the compact document, tags, active tag, tool, material, selection count and bounds, symmetry, slice, busy, and undo state. It also returns the content revision and the current frame cell bounds |
-| `inspect_document` | Read a semantic summary of one or more frames: integer bounds, occupied count, materials, connected islands, tags, and transitions. Limit islands to a box or one material. One frame also puts its fields at the root |
-| `get_slice` | Read labeled 2D slices or projections as text. Use it for exact shape and material layout |
-| `get_map` | Read a coarse occupancy grid. Use it to locate content in a large frame |
-| `get_changes` | Read cells changed since a revision. Use the revision from a read or a write |
-| `get_cells` | Read occupied cells in a box as x-runs. Omit min and max to use the frame bounds. Pass next back as cursor to continue |
-| `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options |
-| `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot` |
+| `inspect_document` | Read a semantic summary of one or more frames of the active layer: integer bounds, occupied count, materials, connected islands, tags, and transitions. It does not return exact cells. Limit islands to a box or one material. One frame also puts its fields at the root |
+| `get_slice` | Read labeled 2D slices or projections of the active layer as text. Use it for exact shape and material layout |
+| `get_map` | Read a coarse occupancy grid of the active layer. Use it to locate content in a large frame |
+| `get_changes` | Read cells changed since a revision. Every run names the layer. Use the revision from a read or a write |
+| `get_cells` | Read the active layer's occupied cells in a box as x-runs. Omit min and max to use the frame bounds. Pass next back as cursor to continue |
+| `get_layer_cells` | Read one layer's occupied cells in a box as x-runs. Omit `layer` for the active layer. Uses the same box, material, and cursor options as `get_cells` |
+| `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options. Set `layer` to render one layer; omit it for the visible composite |
+| `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot`, including `layer` |
 | `new_document` | Open an empty document in a new tab |
 | `save_document` | Save the current document as `.lve` or `.lve.png` at an absolute path. Omit `path` to save the open document. A path writes a copy unless `copy` is false. A missing folder is created |
 | `open_document` | Open a saved `.lve` or `.lve.png` document at an absolute path in a new tab |
@@ -98,6 +99,17 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `set_tag_range` | Set one tag's inclusive frame range |
 | `set_active_tag` | Select one tag or clear the selection |
 | `set_tag_loop` | Set one tag's loop mode and repeat count |
+| `get_layers` | Read every layer from bottom to top: index, name, visibility, lock, filled cels, and active state |
+| `select_layer` | Make one layer active by index or name. A name must match one layer |
+| `add_layer` | Add a layer as one undo action. The default index is above the active layer |
+| `duplicate_layer` | Copy one layer and its cels as one undo action |
+| `delete_layer` | Delete one layer as one undo action. The last layer and a locked layer are refused |
+| `rename_layer` | Rename one layer as one undo action. The name cannot be empty |
+| `set_layer_visible` | Show or hide one layer as one undo action |
+| `set_layer_locked` | Lock or unlock one layer as one undo action |
+| `move_layer` | Move one layer to a new index as one undo action |
+| `merge_layer_down` | Merge one layer into the layer below across every frame. The upper cell wins |
+| `move_selection_to_layer` | Move the selection or the current cel to another layer as one undo action |
 | `set_tool` | Select brush, eraser, paint, or fill and set its options |
 | `set_material` | Set the current material, emission, or palette entry |
 | `set_palette` | Replace the document palette in order. One undo action |
@@ -154,7 +166,7 @@ A material or island entry names its material by `key`. The key is `color|metall
 
 A frame above the scan limit uses a chunk-aligned map. `cell_size` is 16, `chunk_aligned` is true, and `approximate` is true. The block coordinates are chunk coordinates. Block `0,0,0` starts at cell 0. Use this map to find a region, then call `get_cells` for exact cells.
 
-`get_changes` returns x-runs. `full_refresh` true means the change journal cannot describe the range. Call `inspect_document` and `get_cells` after a full refresh. `chunk_origins` lists the first cell of every changed chunk. A stroke reports its exact changed cells. A fill reports chunk origins, so read the cells of those chunks with `get_cells`.
+`get_changes` returns x-runs. Each run is `[layer, x_first, x_last, y, z]`. Each entry in `chunk_origins` is `[layer, x, y, z]`. `full_refresh` true means the change journal cannot describe the range. Call `inspect_document` and `get_cells` after a full refresh. A stroke reports its exact changed cells. A fill reports chunk origins, so read the cells of those chunks with `get_cells`.
 
 Every read returns a `revision`. Every write returns the new `revision` and its changed bounds. Pass the last revision to `get_changes`. An undo or redo asks for a full refresh because it has no cell list.
 
@@ -266,9 +278,30 @@ The sheet and the GIF need a visible editor window. A headless run returns an un
 - Use `set_active_tag` to select the tag that playback runs.
 - The new tag becomes active. The last tag and the last frame are kept.
 
+## Layers
+
+- Layer index 0 is the bottom layer. The highest index is the top layer. The timeline shows the top layer first.
+- `get_layers` lists every layer. `get_state` reports only the layer count and the active index.
+- `select_layer` accepts an index or an exact name. A name that matches more than one layer is refused. Use the index.
+- The edit tools use the active layer. Select a layer before you write cells to it.
+- `get_cells` reads the active layer. Use `get_layer_cells` to read another layer by index, and set `layer` on `screenshot` or `model_sheet` to render one layer.
+- `inspect_document` summarizes the active layer's frames. Select the layer first when you need a different layer.
+- Omit `layer` on `screenshot` or `model_sheet` to render the visible composite.
+- A hidden layer stays out of the viewport, the thumbnails, and the export composite. Its cells remain in the document.
+- A locked layer refuses edits, deletes, merges, and target moves. It still allows selection, rename, reorder, and visibility changes.
+- `add_layer` inserts above the active layer by default. The new layer becomes active.
+- `duplicate_layer` copies every cel and adds " copy" to the name. The copy becomes active.
+- `delete_layer` selects the layer below. If the deleted layer is the bottom layer, it selects the layer above.
+- `move_layer` uses the bottom-to-top order. The layer keeps its cels and state. The active layer stays active.
+- `merge_layer_down` covers every frame. The upper cell wins an overlap. The target layer keeps its name and state. It becomes active.
+- `move_selection_to_layer` works on the current frame. An empty selection moves the whole cel. The source layer stays active.
+- Each layer change is one undo action. Selection is not an undo action.
+- `get_changes` lists cell edits and names the layer on every run. A merge reports the target layer's cells.
+- A layer name, order, visibility, lock, add, or delete needs a new `get_layers` or `get_state` read.
+
 ## Limits
 
-The first version supports brush, paint, eraser, fill, primitive shapes, exact writes, selection, screenshots, documents, frames, tags, and export. Terrain, transform, playback, and clipboard are not exposed yet.
+The first version supports brush, paint, eraser, fill, primitive shapes, exact writes, selection, screenshots, documents, frames, tags, layers, and export. Terrain, transform, playback, and clipboard are not exposed yet.
 
 ## Bridge mode
 

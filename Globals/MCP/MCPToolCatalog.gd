@@ -9,7 +9,7 @@ const TOOLS := [
 	},
 	{
 		"name": "inspect_document",
-		"description": "Read a semantic summary of one or more frames: integer cell bounds, occupied count, materials, connected islands, tags, and transitions between consecutive listed frames. A single frame also puts its fields at the root, so materials sits beside frames. Use this before get_cells. Guide: `lve://guide/read`.",
+		"description": "Read a semantic summary of one or more frames of the active layer: integer cell bounds, occupied count, materials, connected islands, tags, and transitions between consecutive listed frames. It does not return exact cells. Use get_cells for those. A single frame also puts its fields at the root, so materials sits beside frames. Use this before get_cells. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -46,7 +46,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_slice",
-		"description": "Read labeled 2D slices or projections of one frame as text. Use it for exact shape and material layout. Guide: `lve://guide/read`.",
+		"description": "Read labeled 2D slices or projections of the active layer as text. Use it for exact shape and material layout. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -79,7 +79,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_map",
-		"description": "Read a coarse occupancy grid of one frame. Use it to locate content before get_cells. Guide: `lve://guide/read`.",
+		"description": "Read a coarse occupancy grid of the active layer. Use it to locate content before get_cells. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -99,7 +99,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_changes",
-		"description": "Read cells changed since a revision. Use the revision from get_state, inspect_document, get_cells, or a write response. Guide: `lve://guide/read`.",
+		"description": "Read cells changed since a revision. Each run starts with its layer. Use the revision from get_state, inspect_document, get_cells, or a write response. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -120,10 +120,38 @@ const TOOLS := [
 	},
 	{
 		"name": "get_cells",
-		"description": "Read occupied cells in an inclusive box as x-runs of [x0, x1, y, z, material_index]. The result is runs, not cells. The material_index points into the returned materials list and is numbered per page, so read it back. Omit min and max to read the frame bounds. When truncated, pass next back as cursor with the same box to continue. Guide: `lve://guide/read`.",
+		"description": "Read the active layer's occupied cells in an inclusive box as x-runs of [x0, x1, y, z, material_index]. The result is runs, not cells. The material_index points into the returned materials list and is numbered per page, so read it back. Omit min and max to read the frame bounds. When truncated, pass next back as cursor with the same box to continue. Guide: `lve://guide/read`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
+				"min": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"max": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"cursor": {
+					"type": "array",
+					"items": {"type": "integer"},
+					"minItems": 3,
+					"maxItems": 3,
+					"description": "Inclusive scan start from a previous next. Use the same min and max.",
+				},
+				"material": {"type": "string", "description": "Only this color, for example #ff0000."},
+				"max_cells": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4096,
+					"description": "Occupied-cell cap. Defaults to 512.",
+				},
+				"frame": {"type": "integer", "minimum": 0},
+			},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "get_layer_cells",
+		"description": "Read occupied cells in one layer and frame as x-runs of [x0, x1, y, z, material_index]. Omit layer to use the active layer. Omit min and max to read the cel bounds. When truncated, pass next back as cursor with the same box to continue. Guide: `lve://guide/read`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layer": {"type": "integer", "minimum": 0, "description": "Layer index from the bottom. Defaults to the active layer."},
 				"min": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
 				"max": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
 				"cursor": {
@@ -152,6 +180,7 @@ const TOOLS := [
 			"type": "object",
 			"properties": {
 				"frame": {"type": "integer", "minimum": 0},
+				"layer": {"type": "integer", "minimum": -1, "description": "Render one document layer. Omit it or use -1 to render the visible composite."},
 				"frames": {
 					"type": "array",
 					"items": {"type": "integer", "minimum": 0},
@@ -201,6 +230,7 @@ const TOOLS := [
 			"type": "object",
 			"properties": {
 				"frame": {"type": "integer", "minimum": 0, "description": "Frame to render. Defaults to frame 0."},
+				"layer": {"type": "integer", "minimum": -1, "description": "Render one document layer. Omit it or use -1 to render the visible composite."},
 				"size": {"type": "integer", "minimum": 64, "maximum": 1024, "description": "Tile edge in pixels. Defaults to 256."},
 				"columns": {"type": "integer", "minimum": 1, "maximum": 8, "description": "Sheet columns. Defaults to 4."},
 				"path": {"type": "string", "description": "An absolute path ending in .png. Defaults to mcp_screenshot.png in the user directory."},
@@ -514,6 +544,124 @@ const TOOLS := [
 		},
 	},
 	{
+		"name": "get_layers",
+		"description": "Read every layer from bottom to top. Each item reports its index, name, visibility, lock, filled cel count, and active state. Layer index 0 is the bottom layer. Guide: `lve://guide/layers`.",
+		"inputSchema": {"type": "object", "additionalProperties": false},
+	},
+	{
+		"name": "select_layer",
+		"description": "Make one layer active by index or name. A name must match one layer. Selection works on hidden and locked layers. The edit tools use the active layer. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layer": {"type": "integer", "minimum": 0, "description": "Layer index from the bottom. 0 is the bottom layer."},
+				"name": {"type": "string", "description": "Exact layer name. It must match one layer."},
+			},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "add_layer",
+		"description": "Add a layer as one undo action. The default index is above the active layer. The new layer becomes active. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"index": {"type": "integer", "minimum": 0, "description": "Insertion index from the bottom. Defaults to above the active layer."},
+				"name": {"type": "string", "description": "Layer name. Defaults to the next available Layer number."},
+			},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "duplicate_layer",
+		"description": "Copy one layer and its cels as one undo action. The copy sits above the source and becomes active. The copy name adds ' copy'. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {"layer": {"type": "integer", "minimum": 0, "description": "Layer to copy. Defaults to the active layer."}},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "delete_layer",
+		"description": "Delete one layer as one undo action. The document keeps one layer. A locked layer is refused. The layer below becomes active. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {"layer": {"type": "integer", "minimum": 0, "description": "Layer to delete. Defaults to the active layer."}},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "rename_layer",
+		"description": "Rename one layer as one undo action. The name is trimmed and cannot be empty. Hidden and locked layers can be renamed. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layer": {"type": "integer", "minimum": 0, "description": "Layer to rename. Defaults to the active layer."},
+				"name": {"type": "string"},
+			},
+			"required": ["name"],
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "set_layer_visible",
+		"description": "Show or hide one layer as one undo action. Hidden layers leave the composite but keep their cells. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layer": {"type": "integer", "minimum": 0, "description": "Layer to change. Defaults to the active layer."},
+				"visible": {"type": "boolean"},
+			},
+			"required": ["visible"],
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "set_layer_locked",
+		"description": "Lock or unlock one layer as one undo action. Edits and target moves refuse a locked layer. Locking the active layer cancels the open edit. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layer": {"type": "integer", "minimum": 0, "description": "Layer to change. Defaults to the active layer."},
+				"locked": {"type": "boolean"},
+			},
+			"required": ["locked"],
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "move_layer",
+		"description": "Move one layer to a new index as one undo action. Indices run from bottom to top. The layer keeps its cels, name, visibility, and lock. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": {"type": "integer", "minimum": 0},
+				"to": {"type": "integer", "minimum": 0, "description": "Final index after the move."},
+			},
+			"required": ["from", "to"],
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "merge_layer_down",
+		"description": "Merge one layer into the layer below as one undo action. The merge covers every frame. The upper cell wins an overlap. Locked layers and the bottom layer are refused. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {"layer": {"type": "integer", "minimum": 1, "description": "Layer to merge down. Defaults to the active layer."}},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "move_selection_to_layer",
+		"description": "Move the current selection or the whole current cel to another layer in the same frame as one undo action. The active layer must be editable. The target must be visible and unlocked. Guide: `lve://guide/layers`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {"target": {"type": "integer", "minimum": 0, "description": "Target layer index from the bottom."}},
+			"required": ["target"],
+			"additionalProperties": false,
+		},
+	},
+	{
 		"name": "set_tool",
 		"description": "Select the real editor tool and set its options. This changes the user's toolbar and option bar. Use brush, eraser, paint, or fill. For fill, set connected false to replace every matching cell in the frame, not only the connected region. Guide: `lve://guide/write`.",
 		"inputSchema": {
@@ -755,6 +903,57 @@ const SCHEMA_TAG := {
 		"repeats": {"type": "integer"},
 	},
 }
+const SCHEMA_LAYER := {
+	"type": "object",
+	"properties": {
+		"index": {"type": "integer"},
+		"name": {"type": "string"},
+		"visible": {"type": "boolean"},
+		"locked": {"type": "boolean"},
+		"filled": {"type": "integer"},
+		"active": {"type": "boolean"},
+	},
+}
+const SCHEMA_LAYER_RESULT := {
+	"type": "object",
+	"properties": {
+		"layer": {"type": "integer"},
+		"layers": {"type": "integer"},
+		"name": {"type": "string"},
+		"visible": {"type": "boolean"},
+		"locked": {"type": "boolean"},
+		"filled": {"type": "integer"},
+		"active": {"type": "boolean"},
+	},
+}
+const SCHEMA_GET_CELLS := {
+	"type": "object",
+	"properties": {
+		"revision": {"type": "integer"},
+		"layer": {"type": "integer"},
+		"frame": {"type": "integer"},
+		"count": {"type": "integer"},
+		"truncated": {"type": "boolean"},
+		"runs": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+		"materials": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"properties": {
+					"color": {"type": "string"},
+					"metallic": {"type": "number"},
+					"roughness": {"type": "number"},
+					"emission": {"type": "string"},
+					"key": {"type": "string"},
+				},
+			},
+		},
+		"scanned_bounds": SCHEMA_BOUNDS,
+		"returned_bounds": SCHEMA_BOUNDS,
+		"next": SCHEMA_CELL,
+		"material": {"type": "string"},
+	},
+}
 const SCHEMA_RUNS := {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}
 const SCHEMA_REGION := {
 	"type": "object",
@@ -966,37 +1165,13 @@ const OUTPUT_SCHEMAS := {
 			"other_frames": {"type": "array", "items": {"type": "integer"}},
 		},
 	},
-	"get_cells": {
-		"type": "object",
-		"properties": {
-			"revision": {"type": "integer"},
-			"frame": {"type": "integer"},
-			"count": {"type": "integer"},
-			"truncated": {"type": "boolean"},
-			"runs": SCHEMA_RUNS,
-			"materials": {
-				"type": "array",
-				"items": {
-					"type": "object",
-					"properties": {
-						"color": {"type": "string"},
-						"metallic": {"type": "number"},
-						"roughness": {"type": "number"},
-						"emission": {"type": "string"},
-						"key": {"type": "string"},
-					},
-				},
-			},
-			"scanned_bounds": SCHEMA_BOUNDS,
-			"returned_bounds": SCHEMA_BOUNDS,
-			"next": SCHEMA_CELL,
-			"material": {"type": "string"},
-		},
-	},
+	"get_cells": SCHEMA_GET_CELLS,
+	"get_layer_cells": SCHEMA_GET_CELLS,
 	"screenshot": {
 		"type": "object",
 		"properties": {
 			"path": {"type": "string"},
+			"layer": {"type": "integer"},
 			"width": {"type": "integer"},
 			"height": {"type": "integer"},
 			"tile_size": {"type": "integer"},
@@ -1020,6 +1195,7 @@ const OUTPUT_SCHEMAS := {
 		"type": "object",
 		"properties": {
 			"path": {"type": "string"},
+			"layer": {"type": "integer"},
 			"width": {"type": "integer"},
 			"height": {"type": "integer"},
 			"tile_size": {"type": "integer"},
@@ -1204,6 +1380,47 @@ const OUTPUT_SCHEMAS := {
 			"to": {"type": "integer"},
 			"mode": {"type": "integer"},
 			"repeats": {"type": "integer"},
+		},
+	},
+	"get_layers": {
+		"type": "object",
+		"properties": {
+			"layers": {"type": "integer"},
+			"active": {"type": "integer"},
+			"items": {"type": "array", "items": SCHEMA_LAYER},
+		},
+	},
+	"select_layer": SCHEMA_LAYER_RESULT,
+	"add_layer": SCHEMA_LAYER_RESULT,
+	"duplicate_layer": SCHEMA_LAYER_RESULT,
+	"delete_layer": {
+		"type": "object",
+		"properties": {"layer": {"type": "integer"}, "layers": {"type": "integer"}},
+	},
+	"rename_layer": SCHEMA_LAYER_RESULT,
+	"set_layer_visible": SCHEMA_LAYER_RESULT,
+	"set_layer_locked": SCHEMA_LAYER_RESULT,
+	"move_layer": {
+		"type": "object",
+		"properties": {
+			"layer": {"type": "integer"},
+			"layers": {"type": "integer"},
+			"name": {"type": "string"},
+			"visible": {"type": "boolean"},
+			"locked": {"type": "boolean"},
+			"filled": {"type": "integer"},
+			"active": {"type": "boolean"},
+			"order": {"type": "array", "items": {"type": "string"}},
+		},
+	},
+	"merge_layer_down": SCHEMA_LAYER_RESULT,
+	"move_selection_to_layer": {
+		"type": "object",
+		"properties": {
+			"layer": {"type": "integer"},
+			"target": {"type": "integer"},
+			"name": {"type": "string"},
+			"moved": {"type": "integer"},
 		},
 	},
 	"set_document_settings": {

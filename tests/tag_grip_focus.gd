@@ -10,13 +10,13 @@ func _ready() -> void:
 
 
 func _grid() -> Node:
-	return main.find_child("FrameGrid", true, false)
+	return main.find_child("TagGrid", true, false)
 
 
 func _range_cells() -> Array:
 	var out: Array = []
 	for child in _grid().get_children():
-		if not child is AnimationFrame:
+		if child is RangeCell:
 			out.append(child)
 	return out
 

@@ -10,6 +10,7 @@ func _ready() -> void:
 	test("can drag frames to reorder them", _frame_reorder, "frame_reorder")
 	test("the timeline scroll follows the focused frame", _follow_focus, "follow_focus")
 	test("stepping frames moves focus to the selected frame", _step_focus, "step_focus")
+	test("a frame cell stays compact without a thumbnail", _thumbnail_size, "frame_cell_size")
 
 
 func before_test() -> void:
@@ -77,6 +78,16 @@ func _step_focus() -> void:
 	)
 
 
+func _thumbnail_size() -> void:
+	step("Then the frame cell holds only the delay", func():
+		var cell: AnimationFrame = _frame_cells()[0]
+		expect(not cell.has_node("%Thumbnail"), "the composite thumbnail is gone")
+		expect(not cell.has_node("%Number"), "the frame number is gone")
+		expect(cell.get_node("%Delay").is_visible_in_tree(), "the delay field shows")
+		expect(cell.size.y < 70.0, "the frame header is compact")
+	)
+
+
 func _frame_delay() -> void:
 	step("Given an editor with two frames", func():
 		_add_frames(1)
@@ -93,8 +104,8 @@ func _frame_delay() -> void:
 	)
 
 	step("Then the current frame delay is 250 ms", func():
-		expect(State.document.frames[1].delay_ms == 250, "the current frame delay is 250 ms")
-		expect(State.document.frames[0].delay_ms == 100, "the other frame delay stays 100 ms")
+		expect(State.document.frame_delay(1) == 250, "the current frame delay is 250 ms")
+		expect(State.document.frame_delay(0) == 100, "the other frame delay stays 100 ms")
 	)
 
 	step("When the user undoes the delay change", func():
@@ -102,7 +113,7 @@ func _frame_delay() -> void:
 	)
 
 	step("Then the delay returns to 100 ms", func():
-		expect(State.document.frames[1].delay_ms == 100, "the delay returns to 100 ms")
+		expect(State.document.frame_delay(1) == 100, "the delay returns to 100 ms")
 	)
 
 	step("When the user redoes the delay change", func():
@@ -110,7 +121,7 @@ func _frame_delay() -> void:
 	)
 
 	step("Then the delay is 250 ms again", func():
-		expect(State.document.frames[1].delay_ms == 250, "the delay is 250 ms again")
+		expect(State.document.frame_delay(1) == 250, "the delay is 250 ms again")
 	)
 
 
@@ -160,9 +171,9 @@ func _frame_reorder() -> void:
 	)
 
 	step("Then the frames are reordered", func():
-		expect(State.document.frames[0].has(Vector3i(2, 0, 0)), "frame three is now first")
-		expect(State.document.frames[1].has(Vector3i(0, 0, 0)), "frame one is now second")
-		expect(State.document.frames[2].has(Vector3i(1, 0, 0)), "frame two is now third")
+		expect(State.document.active_layer().frames[0].has(Vector3i(2, 0, 0)), "frame three is now first")
+		expect(State.document.active_layer().frames[1].has(Vector3i(0, 0, 0)), "frame one is now second")
+		expect(State.document.active_layer().frames[2].has(Vector3i(1, 0, 0)), "frame two is now third")
 	)
 
 	step("When the user undoes the reorder", func():
@@ -170,9 +181,9 @@ func _frame_reorder() -> void:
 	)
 
 	step("Then the frames return to their original order", func():
-		expect(State.document.frames[0].has(Vector3i(0, 0, 0)), "frame one is first again")
-		expect(State.document.frames[1].has(Vector3i(1, 0, 0)), "frame two is second again")
-		expect(State.document.frames[2].has(Vector3i(2, 0, 0)), "frame three is third again")
+		expect(State.document.active_layer().frames[0].has(Vector3i(0, 0, 0)), "frame one is first again")
+		expect(State.document.active_layer().frames[1].has(Vector3i(1, 0, 0)), "frame two is second again")
+		expect(State.document.active_layer().frames[2].has(Vector3i(2, 0, 0)), "frame three is third again")
 	)
 
 	step("When the user redoes the reorder", func():
@@ -180,9 +191,9 @@ func _frame_reorder() -> void:
 	)
 
 	step("Then the frames are reordered again", func():
-		expect(State.document.frames[0].has(Vector3i(2, 0, 0)), "frame three is first again")
-		expect(State.document.frames[1].has(Vector3i(0, 0, 0)), "frame one is second again")
-		expect(State.document.frames[2].has(Vector3i(1, 0, 0)), "frame two is third again")
+		expect(State.document.active_layer().frames[0].has(Vector3i(2, 0, 0)), "frame three is first again")
+		expect(State.document.active_layer().frames[1].has(Vector3i(0, 0, 0)), "frame one is second again")
+		expect(State.document.active_layer().frames[2].has(Vector3i(1, 0, 0)), "frame two is third again")
 	)
 
 	step("When the user drops a frame onto itself", func():
@@ -192,9 +203,9 @@ func _frame_reorder() -> void:
 	)
 
 	step("Then the order does not change", func():
-		expect(State.document.frames[0].has(Vector3i(2, 0, 0)), "the first frame stays first")
-		expect(State.document.frames[1].has(Vector3i(0, 0, 0)), "the second frame stays second")
-		expect(State.document.frames[2].has(Vector3i(1, 0, 0)), "the third frame stays third")
+		expect(State.document.active_layer().frames[0].has(Vector3i(2, 0, 0)), "the first frame stays first")
+		expect(State.document.active_layer().frames[1].has(Vector3i(0, 0, 0)), "the second frame stays second")
+		expect(State.document.active_layer().frames[2].has(Vector3i(1, 0, 0)), "the third frame stays third")
 	)
 
 	step("When the user drags the current frame to the end", func():
@@ -206,7 +217,7 @@ func _frame_reorder() -> void:
 
 	step("Then the current frame follows the dragged frame", func():
 		expect(State.current_frame == 2, "the current frame follows the dragged frame")
-		expect(State.document.frames[0].has(Vector3i(0, 0, 0)), "frame one is now first")
-		expect(State.document.frames[1].has(Vector3i(1, 0, 0)), "frame two is now second")
-		expect(State.document.frames[2].has(Vector3i(2, 0, 0)), "frame three is now third")
+		expect(State.document.active_layer().frames[0].has(Vector3i(0, 0, 0)), "frame one is now first")
+		expect(State.document.active_layer().frames[1].has(Vector3i(1, 0, 0)), "frame two is now second")
+		expect(State.document.active_layer().frames[2].has(Vector3i(2, 0, 0)), "frame three is now third")
 	)

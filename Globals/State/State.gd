@@ -3,12 +3,15 @@ extends Node
 
 signal document_changed()
 signal document_deactivating()
-signal cells_changed(frame: int, affected: Array[Vector3i])
+signal cells_changed(layer: int, frame: int, affected: Array[Vector3i])
 signal document_saved(document: VoxelDocument)
 signal workspace_capture_requested()
-signal chunks_changed(frame: int, affected: Array[Vector3i])
+signal chunks_changed(layer: int, frame: int, affected: Array[Vector3i])
 signal frames_changed()
 signal frame_changed()
+signal layers_changed()
+signal active_layer_changed()
+signal notice(text: String)
 signal is_playing_toggled(toggled_on:bool)
 signal color_changed(color: Color)
 signal material_changed()
@@ -58,6 +61,7 @@ var _erase_jobs: Array[EraseJob] = []
 
 class EraseJob extends VoxelFrame.EditJob:
 	var edited_frame: VoxelFrame
+	var edited_layer := 0
 	var selection_mask := {}
 	var changed_chunks: Array[Vector3i] = []
 
@@ -114,6 +118,334 @@ var active_tag: int:
 		return playback.active_tag
 	set(value):
 		playback.active_tag = value
+
+var active_layer_index: int:
+	get:
+		return document.edit_layer
+	set(value):
+		set_active_layer(value)
+
+
+func set_active_layer(index: int) -> void:
+	if index < 0 or index >= document.layers.size() or index == document.edit_layer:
+		return
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	document.edit_layer = index
+	active_layer_changed.emit()
+
+
+func _cancel_active_edit() -> void:
+	var tx := edits.active_edit()
+	if tx != null:
+		cancel_edit(tx)
+
+
+func active_layer_editable() -> bool:
+	var layer := document.active_layer()
+	return layer != null and layer.visible and not layer.locked
+
+
+func set_layer_visible(index: int, value: bool, record_history := true) -> void:
+	if index < 0 or index >= document.layers.size():
+		return
+	var layer := document.layers[index]
+	if layer.visible == value:
+		return
+	if record_history:
+		undo_redo.create_action("Show Layer" if value else "Hide Layer")
+		undo_redo.add_undo_method(_apply_layer_visible.bind(layer, not value))
+		undo_redo.add_do_method(_apply_layer_visible.bind(layer, value))
+		_commit_history(false)
+	_apply_layer_visible(layer, value)
+
+
+func _apply_layer_visible(layer: VoxelLayer, value: bool) -> void:
+	if layer.visible == value:
+		return
+	layer.visible = value
+	document.invalidate_bounds()
+	document.invalidate_composite()
+	if not value and layer == document.active_layer():
+		edit_context_changing.emit()
+		_cancel_active_edit()
+	layers_changed.emit()
+
+
+func set_layer_locked(index: int, value: bool, record_history := true) -> void:
+	if index < 0 or index >= document.layers.size():
+		return
+	var layer := document.layers[index]
+	if layer.locked == value:
+		return
+	if record_history:
+		undo_redo.create_action("Lock Layer" if value else "Unlock Layer")
+		undo_redo.add_undo_method(_apply_layer_locked.bind(layer, not value))
+		undo_redo.add_do_method(_apply_layer_locked.bind(layer, value))
+		_commit_history(false)
+	_apply_layer_locked(layer, value)
+
+
+func _apply_layer_locked(layer: VoxelLayer, value: bool) -> void:
+	if layer.locked == value:
+		return
+	layer.locked = value
+	if value and layer == document.active_layer():
+		edit_context_changing.emit()
+		_cancel_active_edit()
+	layers_changed.emit()
+
+
+func add_layer(index := -1, layer_name := "") -> int:
+	if document.layers.size() >= VoxelDocument.MAX_LAYERS:
+		notice.emit("The document has the maximum number of layers.")
+		return -1
+	return _insert_layer(document.make_layer(layer_name), index, "Add Layer")
+
+
+func duplicate_layer(index := -1) -> int:
+	if document.layers.size() >= VoxelDocument.MAX_LAYERS:
+		notice.emit("The document has the maximum number of layers.")
+		return -1
+	var source_index := document.edit_layer if index < 0 else index
+	if source_index < 0 or source_index >= document.layers.size():
+		return -1
+	var source := document.layers[source_index]
+	var layer := source.copy_layer()
+	var suffix := " copy"
+	layer.name = source.name.left(VoxelDocument.MAX_LAYER_NAME - suffix.length()) + suffix
+	return _insert_layer(layer, source_index + 1, "Duplicate Layer")
+
+
+func _insert_layer(layer: VoxelLayer, index: int, action: String) -> int:
+	var target := clampi(index if index >= 0 else document.edit_layer + 1, 0, document.layers.size())
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	var previous := document.active_layer()
+	undo_redo.create_action(action)
+	undo_redo.add_undo_method(_apply_layer_removed.bind(layer, previous))
+	undo_redo.add_do_method(_apply_layer_inserted.bind(layer, target, layer))
+	_commit_history(false)
+	_apply_layer_inserted(layer, target, layer)
+	return document.edit_layer
+
+
+func _apply_layer_inserted(layer: VoxelLayer, index: int, active: VoxelLayer) -> void:
+	if not document.layers.has(layer):
+		document.layers.insert(clampi(index, 0, document.layers.size()), layer)
+	var active_index := document.layers.find(active)
+	document.edit_layer = active_index if active_index >= 0 else clampi(document.edit_layer, 0, document.layers.size() - 1)
+	document.invalidate_bounds()
+	document.invalidate_composite()
+	layers_changed.emit()
+	active_layer_changed.emit()
+
+
+func delete_layer(index := -1) -> void:
+	if document.layers.size() <= 1:
+		return
+	var target := document.edit_layer if index < 0 else index
+	if target < 0 or target >= document.layers.size():
+		return
+	var removed := document.layers[target]
+	if removed.locked:
+		notice.emit("The layer is locked.")
+		return
+	var previous := document.active_layer()
+	var next_active := document.layers[target - 1] if target > 0 else document.layers[target + 1]
+	if removed != previous and previous != null:
+		next_active = previous
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	undo_redo.create_action("Delete Layer")
+	undo_redo.add_undo_method(_apply_layer_inserted.bind(removed, target, previous))
+	undo_redo.add_do_method(_apply_layer_removed.bind(removed, next_active))
+	_commit_history(false)
+	_apply_layer_removed(removed, next_active)
+
+
+func _apply_layer_removed(layer: VoxelLayer, active: VoxelLayer) -> void:
+	var index := document.layers.find(layer)
+	if index < 0:
+		return
+	document.layers.remove_at(index)
+	var active_index := document.layers.find(active)
+	document.edit_layer = active_index if active_index >= 0 else clampi(document.edit_layer, 0, document.layers.size() - 1)
+	document.invalidate_bounds()
+	document.invalidate_composite()
+	layers_changed.emit()
+	active_layer_changed.emit()
+
+
+func rename_layer(index: int, layer_name: String) -> void:
+	if index < 0 or index >= document.layers.size():
+		return
+	var name := layer_name.strip_edges()
+	if name.is_empty():
+		return
+	name = name.left(1024)
+	var layer := document.layers[index]
+	if layer.name == name:
+		return
+	undo_redo.create_action("Rename Layer")
+	undo_redo.add_undo_method(_apply_layer_name.bind(layer, layer.name))
+	undo_redo.add_do_method(_apply_layer_name.bind(layer, name))
+	_commit_history(false)
+	_apply_layer_name(layer, name)
+
+
+func _apply_layer_name(layer: VoxelLayer, layer_name: String) -> void:
+	layer.name = layer_name
+	layers_changed.emit()
+
+
+func move_layer(from: int, to: int) -> void:
+	var size := document.layers.size()
+	if from < 0 or from >= size:
+		return
+	var target := clampi(to, 0, size - 1)
+	if target == from:
+		return
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	var before := document.layers.duplicate()
+	var active := document.active_layer()
+	var after := before.duplicate()
+	var layer: VoxelLayer = after[from]
+	after.remove_at(from)
+	after.insert(target, layer)
+	undo_redo.create_action("Move Layer")
+	undo_redo.add_undo_method(_apply_layer_order.bind(before, active))
+	undo_redo.add_do_method(_apply_layer_order.bind(after, active))
+	_commit_history(false)
+	_apply_layer_order(after, active)
+
+
+func _apply_layer_order(order: Array, active: VoxelLayer) -> void:
+	document.layers.assign(order)
+	var active_index := document.layers.find(active)
+	document.edit_layer = active_index if active_index >= 0 else clampi(document.edit_layer, 0, document.layers.size() - 1)
+	document.invalidate_bounds()
+	document.invalidate_composite()
+	layers_changed.emit()
+	active_layer_changed.emit()
+
+
+func merge_layer_down(index := -1) -> void:
+	var source_index := document.edit_layer if index < 0 else index
+	if source_index <= 0 or source_index >= document.layers.size():
+		return
+	var source := document.layers[source_index]
+	var target := document.layers[source_index - 1]
+	if source.locked or target.locked:
+		notice.emit("The layer is locked.")
+		return
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	var previous := document.active_layer()
+	var target_before: Array[VoxelFrame] = target.frames.duplicate()
+	var merged: Array[VoxelFrame] = []
+	for frame_index in target.frames.size():
+		var cel := target.frames[frame_index].copy_frame()
+		var changes := {}
+		if frame_index < source.frames.size():
+			for cell in source.frames[frame_index].positions():
+				changes[cell] = source.frames[frame_index].get_material(cell)
+		if not changes.is_empty():
+			cel.set_cells(changes)
+		merged.append(cel)
+	undo_redo.create_action("Merge Layer Down")
+	undo_redo.add_undo_method(_apply_merged_layer.bind(target, target_before, source, source_index, false, previous))
+	undo_redo.add_do_method(_apply_merged_layer.bind(target, merged, source, source_index, true, target))
+	var target_index := document.layers.find(target)
+	for frame_index in source.frames.size():
+		var cells := source.frames[frame_index].positions()
+		if not cells.is_empty():
+			cells_changed.emit(target_index, frame_index, cells)
+	_commit_history(false)
+	_apply_merged_layer(target, merged, source, source_index, true, target)
+
+
+func _apply_merged_layer(target: VoxelLayer, target_frames: Array[VoxelFrame], source: VoxelLayer, source_index: int, remove_source: bool, active: VoxelLayer) -> void:
+	target.frames.clear()
+	target.frames.append_array(target_frames)
+	if remove_source:
+		var at := document.layers.find(source)
+		if at >= 0:
+			document.layers.remove_at(at)
+	elif not document.layers.has(source):
+		document.layers.insert(clampi(source_index, 0, document.layers.size()), source)
+	var active_index := document.layers.find(active)
+	document.edit_layer = active_index if active_index >= 0 else clampi(document.edit_layer, 0, document.layers.size() - 1)
+	document.invalidate_bounds()
+	document.invalidate_composite()
+	layers_changed.emit()
+	active_layer_changed.emit()
+
+
+func move_selection_to_layer(target_index: int) -> void:
+	if target_index < 0 or target_index >= document.layers.size() or target_index == document.edit_layer:
+		return
+	if not active_layer_editable():
+		_emit_layer_notice()
+		return
+	var target := document.layers[target_index]
+	if not target.visible or target.locked:
+		notice.emit("The target layer is hidden." if not target.visible else "The target layer is locked.")
+		return
+	var frame_index := current_frame
+	var source_cel := get_current_voxel_frame()
+	var target_cel := document.cel(target_index, frame_index)
+	if source_cel == null or target_cel == null:
+		return
+	var selected := selection.capture()
+	var materials := {}
+	if selected.is_empty():
+		for cell in source_cel.positions():
+			materials[cell] = source_cel.get_material(cell)
+	else:
+		for cell: Vector3i in selected:
+			if source_cel.has(cell):
+				materials[cell] = source_cel.get_material(cell)
+	if materials.is_empty():
+		return
+	edit_context_changing.emit()
+	_cancel_active_edit()
+	var source_before := source_cel.capture()
+	var target_before := target_cel.capture()
+	var erased := VoxelFrame.material(Color.TRANSPARENT)
+	var remove := {}
+	for cell in materials:
+		remove[cell] = erased
+	source_cel.set_cells(remove)
+	target_cel.set_cells(materials)
+	document._bounds_dirty = true
+	document.invalidate_composite()
+	var source_layer := document.edit_layer
+	undo_redo.create_action("Move to Layer")
+	undo_redo.add_undo_method(_restore_moved_cells.bind(source_cel, target_cel, source_before, target_before))
+	undo_redo.add_do_method(_restore_moved_cells.bind(source_cel, target_cel, source_cel.capture(), target_cel.capture()))
+	_commit_history(false)
+	var affected: Array[Vector3i] = []
+	affected.assign(materials.keys())
+	cells_changed.emit(source_layer, frame_index, affected)
+	cells_changed.emit(target_index, frame_index, affected)
+	notice.emit("Moved %d cells to %s." % [materials.size(), target.name])
+
+
+func _restore_moved_cells(source_cel: VoxelFrame, target_cel: VoxelFrame, source_snapshot: Dictionary, target_snapshot: Dictionary) -> void:
+	var source_location := document.find_cel(source_cel)
+	var target_location := document.find_cel(target_cel)
+	source_cel.restore(source_snapshot)
+	target_cel.restore(target_snapshot)
+	document._bounds_dirty = true
+	document.invalidate_composite()
+	var none: Array[Vector3i] = []
+	if source_location.x >= 0:
+		cells_changed.emit(source_location.x, source_location.y, none)
+	if target_location.x >= 0:
+		cells_changed.emit(target_location.x, target_location.y, none)
+	selection_changed.emit()
 
 var floor_axis: Vector3.Axis:
 	get:
@@ -299,6 +631,8 @@ func _init() -> void:
 	session.workspace_capture_requested.connect(workspace_capture_requested.emit)
 	session.frames_changed.connect(frames_changed.emit)
 	session.frame_changed.connect(frame_changed.emit)
+	session.layers_changed.connect(layers_changed.emit)
+	session.active_layer_changed.connect(active_layer_changed.emit)
 	session.tag_changed.connect(tag_changed.emit)
 	session.is_playing_toggled.connect(is_playing_toggled.emit)
 	session.tabs_changed.connect(tabs_changed.emit)
@@ -339,11 +673,12 @@ func _ready() -> void:
 	document.palette = material_editing.copy_default_palette()
 	material_editing.select_palette_entry(0)
 	edit_context_changing.connect(_interrupt_erase)
-	cells_changed.connect(func(_frame, _affected): stop())
-	chunks_changed.connect(func(_frame, _affected): stop())
-	cells_changed.connect(func(_frame, _affected): _mark_dirty())
-	chunks_changed.connect(func(_frame, _affected): _mark_dirty())
+	cells_changed.connect(func(_layer, _frame, _affected): stop())
+	chunks_changed.connect(func(_layer, _frame, _affected): stop())
+	cells_changed.connect(func(_layer, _frame, _affected): _mark_dirty())
+	chunks_changed.connect(func(_layer, _frame, _affected): _mark_dirty())
 	frames_changed.connect(_mark_dirty)
+	layers_changed.connect(_mark_dirty)
 	size_changed.connect(_mark_dirty)
 	model_settings_changed.connect(_mark_dirty)
 	palette_changed.connect(_mark_dirty)
@@ -448,8 +783,8 @@ func _emit_document_view_signals() -> void:
 	palette_changed.emit()
 
 
-func _emit_cells_changed(frame_index: int, affected: Array[Vector3i]) -> void:
-	cells_changed.emit(frame_index, affected)
+func _emit_cells_changed(layer_index: int, frame_index: int, affected: Array[Vector3i]) -> void:
+	cells_changed.emit(layer_index, frame_index, affected)
 
 
 func _on_document_created() -> void:
@@ -515,6 +850,8 @@ func remove_plugin(plugin: VoxelPlugin) -> void:
 
 
 func paint(position: Vector3i, cell_material: PackedFloat32Array) -> void:
+	if not active_layer_editable():
+		return
 	var painted: Array[Vector3i] = []
 	if symmetry_axes == 0 and not slice_enabled and not document.has_size() and edits.active_edit() == null:
 		document.paint(current_frame, position, cell_material)
@@ -526,7 +863,7 @@ func paint(position: Vector3i, cell_material: PackedFloat32Array) -> void:
 		document._bounds_dirty = true
 		painted.assign(changes.keys())
 	if not painted.is_empty():
-		cells_changed.emit(current_frame, painted)
+		cells_changed.emit(document.edit_layer, current_frame, painted)
 
 
 func drawing_context() -> VoxelFrame.EditContext:
@@ -586,7 +923,22 @@ func edit_busy(requester: Node = null) -> bool:
 
 
 func begin_edit(frame_index: int = -1) -> VoxelEditTransaction:
+	if not active_layer_editable():
+		_emit_layer_notice()
+		return null
 	return edits.begin_edit(frame_index)
+
+
+func _emit_layer_notice() -> void:
+	var layer := document.active_layer()
+	if layer == null:
+		return
+	if not layer.visible and layer.locked:
+		notice.emit("The active layer is hidden and locked.")
+	elif not layer.visible:
+		notice.emit("The active layer is hidden.")
+	else:
+		notice.emit("The active layer is locked.")
 
 
 func active_edit() -> VoxelEditTransaction:
@@ -780,13 +1132,18 @@ func clear_selection() -> void:
 func erase_selection() -> void:
 	if selection.is_empty() or edit_busy():
 		return
+	if not active_layer_editable():
+		_emit_layer_notice()
+		return
 	var edited_document := document
 	var edited_frame := get_current_voxel_frame()
+	var edited_layer := document.edit_layer
 	_erase_edit = begin_edit()
 	if _erase_edit == null:
 		return
 	var job := EraseJob.new()
 	job.edited_frame = VoxelFrame.job_frame(edited_frame)
+	job.edited_layer = edited_layer
 	job.selection_mask = selection.capture()
 	job.edit_context = _erase_edit.edit_context.duplicate()
 	job.edit_context.bounded_axes = 0
@@ -813,7 +1170,7 @@ func erase_selection() -> void:
 	_erase_operation_id = 0
 	finish_edit(erase_tx, "Erase Selection")
 	if not job.changed_chunks.is_empty():
-		chunks_changed.emit(current_frame, job.changed_chunks)
+		chunks_changed.emit(job.edited_layer, current_frame, job.changed_chunks)
 	finish_operation(operation_id)
 
 
@@ -849,15 +1206,15 @@ func _notification(what: int) -> void:
 
 
 func next_frame() -> void:
-	var n := document.frames.size()
+	var n := document.frame_count()
 	current_frame = (current_frame + 1) % n
 
 
 func prev_frame() -> void:
-	current_frame = posmod(current_frame - 1, document.frames.size())
+	current_frame = posmod(current_frame - 1, document.frame_count())
 
 func get_frame_count() -> int:
-	return document.frames.size()
+	return document.frame_count()
 
 
 func set_smooth_normals(value: bool) -> void:
@@ -893,18 +1250,18 @@ func _apply_mesh_style(value: int) -> void:
 
 
 func get_voxel_frame(frame:int) -> VoxelFrame:
-	if frame < 0 or frame >= document.frames.size():
-		return null
-	return document.frames[frame]
+	return document.cel(document.edit_layer, frame)
 
 func get_current_voxel_frame() -> VoxelFrame:
-	if current_frame < 0 or current_frame >= document.frames.size():
-		return null
-	return document.frames[current_frame]
+	return document.cel(document.edit_layer, current_frame)
+
+
+func get_composite_voxel_frame(frame: int) -> VoxelFrame:
+	return document.composite_frame(frame)
 
 
 func add_frames(count: int, index := -1) -> void:
-	var size := document.frames.size()
+	var size := document.frame_count()
 	var amount := clampi(count, 1, 256)
 	var target := size if index < 0 else clampi(index, 0, size)
 	edit_context_changing.emit()
@@ -913,8 +1270,8 @@ func add_frames(count: int, index := -1) -> void:
 	for added in amount:
 		document.add_frame()
 	if target < size:
-		_move_block(size, amount, target)
-	current_frame = clampi(target + amount - 1, 0, document.frames.size() - 1)
+		document.move_frame_block(size, amount, target)
+	current_frame = clampi(target + amount - 1, 0, document.frame_count() - 1)
 	_record_frame_action("Add Frame" if amount == 1 else "Add Frames", before, _frame_snapshot())
 
 
@@ -936,7 +1293,7 @@ func delete_frame() -> void:
 
 
 func remove_frames(indices: Array) -> void:
-	var size := document.frames.size()
+	var size := document.frame_count()
 	var unique := {}
 	for value in indices:
 		if value is int or value is float:
@@ -957,12 +1314,12 @@ func remove_frames(indices: Array) -> void:
 		document.remove_frame(index)
 		if index < current:
 			removed_before_current += 1
-	current_frame = clampi(current - removed_before_current, 0, document.frames.size() - 1)
+	current_frame = clampi(current - removed_before_current, 0, document.frame_count() - 1)
 	_record_frame_action("Delete Frame" if descending.size() == 1 else "Delete Frames", before, _frame_snapshot())
 
 
 func move_frames(from: int, count: int, to: int) -> void:
-	var size := document.frames.size()
+	var size := document.frame_count()
 	if count < 1 or from < 0 or from + count > size:
 		return
 	var target := clampi(to, 0, size - count)
@@ -970,7 +1327,7 @@ func move_frames(from: int, count: int, to: int) -> void:
 		return
 	edit_context_changing.emit()
 	var before := _frame_snapshot()
-	_move_block(from, count, target)
+	document.move_frame_block(from, count, target)
 	var current := current_frame
 	if current >= from and current < from + count:
 		current += target - from
@@ -987,22 +1344,13 @@ func move_frame(from: int, to: int) -> void:
 	move_frames(from, 1, to)
 
 
-func _move_block(from: int, count: int, to: int) -> void:
-	var frames := document.frames
-	var block := frames.slice(from, from + count)
-	var rest := frames.slice(0, from)
-	rest.append_array(frames.slice(from + count))
-	var reordered: Array[VoxelFrame] = []
-	reordered.append_array(rest.slice(0, to))
-	reordered.append_array(block)
-	reordered.append_array(rest.slice(to))
-	document.frames = reordered
-	document._bounds_dirty = true
-
-
 func _frame_snapshot() -> Dictionary:
+	var layer_frames := []
+	for layer in document.layers:
+		layer_frames.append({"layer": layer, "frames": layer.frames.duplicate()})
 	return {
-		"frames": document.frames.duplicate(),
+		"layers": layer_frames,
+		"delays": document.frame_delays.duplicate(),
 		"ranges": _tag_ranges(),
 		"current": current_frame,
 	}
@@ -1010,18 +1358,23 @@ func _frame_snapshot() -> Dictionary:
 
 func _record_frame_action(action_name: String, before: Dictionary, after: Dictionary) -> void:
 	undo_redo.create_action(action_name)
-	undo_redo.add_undo_method(_restore_frame_layout.bind(before["frames"], before["ranges"], before["current"]))
-	undo_redo.add_do_method(_restore_frame_layout.bind(after["frames"], after["ranges"], after["current"]))
+	undo_redo.add_undo_method(_restore_frame_layout.bind(before["layers"], before["delays"], before["ranges"], before["current"]))
+	undo_redo.add_do_method(_restore_frame_layout.bind(after["layers"], after["delays"], after["ranges"], after["current"]))
 	_commit_history(false)
-	_restore_frame_layout(after["frames"], after["ranges"], after["current"])
+	_restore_frame_layout(after["layers"], after["delays"], after["ranges"], after["current"])
 
 
-func _restore_frame_layout(frames: Array[VoxelFrame], ranges: Array[Vector2i], current: int) -> void:
+func _restore_frame_layout(layer_frames: Array, delays: Array, ranges: Array[Vector2i], current: int) -> void:
 	edit_context_changing.emit()
-	document.frames = frames.duplicate()
+	for entry in layer_frames:
+		var layer: VoxelLayer = entry.layer
+		layer.frames.clear()
+		layer.frames.append_array(entry.frames)
+	document.frame_delays.clear()
+	document.frame_delays.append_array(delays)
 	_set_tag_ranges(ranges)
 	document._bounds_dirty = true
-	current_frame = clampi(current, 0, frames.size() - 1)
+	current_frame = clampi(current, 0, document.frame_count() - 1)
 	frames_changed.emit()
 
 
@@ -1044,7 +1397,7 @@ func set_frame_delay(index: int, ms: int) -> void:
 
 
 func set_frame_delays(indices: Array, ms: int) -> void:
-	var size := document.frames.size()
+	var size := document.frame_count()
 	var previous := {}
 	for value in indices:
 		if not (value is int or value is float):
@@ -1052,8 +1405,8 @@ func set_frame_delays(indices: Array, ms: int) -> void:
 		var index := int(value)
 		if index < 0 or index >= size:
 			continue
-		if document.frames[index].delay_ms != ms:
-			previous[index] = document.frames[index].delay_ms
+		if document.frame_delay(index) != ms:
+			previous[index] = document.frame_delay(index)
 	if previous.is_empty():
 		return
 	var next := {}
@@ -1068,8 +1421,7 @@ func set_frame_delays(indices: Array, ms: int) -> void:
 
 func _apply_frame_delays(delays: Dictionary) -> void:
 	for index in delays:
-		if index >= 0 and index < document.frames.size():
-			document.frames[index].delay_ms = delays[index]
+		document.set_frame_delay(index, delays[index])
 	_mark_dirty()
 	frame_changed.emit()
 
@@ -1077,12 +1429,12 @@ func _apply_frame_delays(delays: Dictionary) -> void:
 func add_tag(tag_name: String, from: int = 0, to: int = -1, mode := AnimationTag.LoopMode.FORWARD, repeats := 0) -> void:
 	var end := to
 	if to < 0:
-		end = document.frames.size() - 1
+		end = document.frame_count() - 1
 	var index := document.tags.size()
 	var tag := AnimationTag.new()
 	tag.name = tag_name
-	tag.from = clampi(from, 0, document.frames.size() - 1)
-	tag.to = clampi(end, tag.from, document.frames.size() - 1)
+	tag.from = clampi(from, 0, document.frame_count() - 1)
+	tag.to = clampi(end, tag.from, document.frame_count() - 1)
 	tag.loop_mode = mode
 	tag.repeats = repeats
 	var prev_active := active_tag
@@ -1127,7 +1479,7 @@ func set_tag_range(from: int, to: int, record_history: bool = true) -> void:
 	var tag := get_active_tag()
 	if tag == null:
 		return
-	var last := document.frames.size() - 1
+	var last := document.frame_count() - 1
 	var new_from := clampi(from, 0, last)
 	var new_to := clampi(to, new_from, last)
 	if tag.from == new_from and tag.to == new_to:
@@ -1260,6 +1612,6 @@ func to_start() -> void:
 func to_end() -> void:
 	var tag = get_active_tag()
 	if tag:
-		current_frame = mini(tag.to, document.frames.size() - 1)
+		current_frame = mini(tag.to, document.frame_count() - 1)
 	else:
-		current_frame = document.frames.size() - 1
+		current_frame = document.frame_count() - 1

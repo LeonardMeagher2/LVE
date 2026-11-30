@@ -44,6 +44,7 @@ func _ready() -> void:
 	test("the HTTP transport answers a POST and opens an SSE stream", _http, "http")
 	test("a screenshot saves a file and returns an image on request", _screenshot, "screenshot")
 	test("a screenshot clip renders only the box", _screenshot_clip, "screenshot_clip")
+	test("a screenshot refuses an unknown frame", _screenshot_frame_errors, "screenshot_frames")
 	test("a model sheet renders the seven standard views", _model_sheet, "model_sheet")
 	test("the compact state stays small", _budget, "budget")
 	test("inspect_document summarizes frames and islands", _inspect, "inspect_document")
@@ -1099,7 +1100,7 @@ func _changes() -> void:
 		expect(not _is_error(changes_response), "get_changes succeeds")
 		expect(not bool(changes_data.get("full_refresh", true)), "the delta is available")
 		expect(int(changes_data.get("count", 0)) == 1, "one cell changed")
-		var changed: Array = _run_cells(changes_data.get("cells", []))
+		var changed: Array = _change_cells(changes_data.get("cells", []))
 		expect(changed == [Vector3i(5, 0, 0)], "the delta names the new cell")
 	)
 	var none_response := await _call("get_changes", {"since": int(second_data.get("revision", -1))})
@@ -1163,6 +1164,18 @@ func _run_cells(runs: Array) -> Array:
 		var x1: int = run[1]
 		var y: int = run[2]
 		var z: int = run[3]
+		for x in range(x0, x1 + 1):
+			cells.append(Vector3i(x, y, z))
+	return cells
+
+
+func _change_cells(runs: Array) -> Array:
+	var cells := []
+	for run in runs:
+		var x0: int = run[1]
+		var x1: int = run[2]
+		var y: int = run[3]
+		var z: int = run[4]
 		for x in range(x0, x1 + 1):
 			cells.append(Vector3i(x, y, z))
 	return cells
@@ -1288,7 +1301,7 @@ func _frames() -> void:
 	var delay_response: Dictionary = await _call("set_frame_delay", {"frame": 1, "ms": 120})
 	step("Then the frame delay is set", func():
 		expect(not _is_error(delay_response), "set_frame_delay succeeds")
-		expect(State.document.frames[1].delay_ms == 120, "the frame delay is 120 ms")
+		expect(State.document.frame_delay(1) == 120, "the frame delay is 120 ms")
 	)
 	var loop_response: Dictionary = await _call("set_tag_loop", {"mode": "ping_pong", "repeats": 0})
 	step("Then the active tag loops both ways", func():
@@ -1341,7 +1354,7 @@ func _edit_frames() -> void:
 	var add_response := await _call("add_frame", {})
 	step("When another empty frame is added", func():
 		expect(not _is_error(add_response), "add_frame succeeds without an index")
-		expect(State.document.frames.size() == 3, "the document holds three frames")
+		expect(State.document.active_layer().frames.size() == 3, "the document holds three frames")
 	)
 	var remove_response := await _call("remove_frame", {"frame": 1})
 	var remove_data := _result_data(remove_response)
@@ -1352,12 +1365,12 @@ func _edit_frames() -> void:
 	var last_remove := await _call("remove_frame", {"frame": 0})
 	step("When the second frame is removed", func():
 		expect(not _is_error(last_remove), "the second removal succeeds")
-		expect(State.document.frames.size() == 1, "one frame remains")
+		expect(State.document.active_layer().frames.size() == 1, "one frame remains")
 	)
 	var refused := await _call("remove_frame", {"frame": 0})
 	step("Then the last frame cannot be removed", func():
 		expect(_is_error(refused), "remove_frame refuses the last frame")
-		expect(State.document.frames.size() == 1, "the document keeps one frame")
+		expect(State.document.active_layer().frames.size() == 1, "the document keeps one frame")
 	)
 
 
@@ -1365,14 +1378,14 @@ func _batch_frames() -> void:
 	var add_response := await _call("add_frame", {"count": 5})
 	step("Then one call adds five frames", func():
 		expect(not _is_error(add_response), "add_frame accepts count")
-		expect(State.document.frames.size() == 6, "six frames exist")
+		expect(State.document.active_layer().frames.size() == 6, "six frames exist")
 		expect(State.undo_redo.get_history_count() == 1, "the block add is one undo action")
 	)
 	var delay_response := await _call("set_frame_delay", {"frames": [0, 1, 2, 3, 4, 5], "ms": 150})
 	step("Then one call sets every delay", func():
 		expect(not _is_error(delay_response), "set_frame_delay accepts frames")
 		for index in 6:
-			expect(State.document.frames[index].delay_ms == 150, "frame %d has 150 ms" % index)
+			expect(State.document.frame_delay(index) == 150, "frame %d has 150 ms" % index)
 		expect(State.undo_redo.get_history_count() == 2, "the delay batch is one undo action")
 	)
 	step("Given distinct delays", func():
@@ -1385,8 +1398,8 @@ func _batch_frames() -> void:
 	step("Then the block moves as one action", func():
 		expect(not _is_error(move_response), "move_frame accepts count")
 		var delays := []
-		for frame in State.document.frames:
-			delays.append(frame.delay_ms)
+		for index in State.document.frame_count():
+			delays.append(State.document.frame_delay(index))
 		expect(delays == [102, 103, 104, 105, 100, 101], "the block lands at the end")
 		expect(int(move_data.get("frames", 0)) == 6, "the frame count stays")
 		expect(State.undo_redo.get_history_count() == 1, "the block move is one undo action")
@@ -1394,18 +1407,18 @@ func _batch_frames() -> void:
 	var remove_response := await _call("remove_frame", {"frames": [0, 2]})
 	step("Then several frames are removed as one action", func():
 		expect(not _is_error(remove_response), "remove_frame accepts frames")
-		expect(State.document.frames.size() == 4, "two frames are gone")
+		expect(State.document.active_layer().frames.size() == 4, "two frames are gone")
 		var delays := []
-		for frame in State.document.frames:
-			delays.append(frame.delay_ms)
+		for index in State.document.frame_count():
+			delays.append(State.document.frame_delay(index))
 		expect(delays == [103, 105, 100, 101], "the remaining order is stable")
-		expect(State.document.frames[State.current_frame].delay_ms == 105, "the current frame stays current after the removal")
+		expect(State.document.frame_delay(State.current_frame) == 105, "the current frame stays current after the removal")
 		expect(State.undo_redo.get_history_count() == 2, "the removal batch is one undo action")
 	)
 	var insert_response := await _call("add_frame", {"count": 2, "index": 1})
 	step("Then an inserted block becomes current", func():
 		expect(not _is_error(insert_response), "add_frame inserts a block")
-		expect(State.document.frames.size() == 6, "two frames are added")
+		expect(State.document.active_layer().frames.size() == 6, "two frames are added")
 		expect(State.current_frame == 2, "the last inserted frame is current")
 	)
 
@@ -1716,6 +1729,18 @@ func _model_sheet() -> void:
 	)
 
 
+func _screenshot_frame_errors() -> void:
+	var frame_error := await _call("screenshot", {"size": 64, "frame": 99})
+	step("Then an unknown frame is refused", func():
+		expect(_is_error(frame_error), "the unknown frame reports an error")
+		expect(_result_text(frame_error).contains("99"), "the error names the frame")
+	)
+	var frames_error := await _call("screenshot", {"size": 64, "frames": [0, 99]})
+	step("Then an unknown storyboard frame is refused", func():
+		expect(_is_error(frames_error), "the unknown storyboard frame reports an error")
+	)
+
+
 func _screenshot_clip() -> void:
 	var test_path := ProjectSettings.globalize_path("user://mcp_test_clip.png")
 	step("Given two separated red cells", func():
@@ -1958,10 +1983,10 @@ func _export_gif() -> void:
 	step("Given two frames with different delays and a missing folder", func():
 		var frame := State.get_current_voxel_frame()
 		frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(Color.RED))
-		frame.delay_ms = 100
+		State.document.set_frame_delay(State.current_frame, 100)
 		State.add_frame()
 		State.get_current_voxel_frame().set_cell(Vector3i(0, 1, 0), VoxelFrame.material(Color.BLUE))
-		State.document.frames[1].delay_ms = 150
+		State.document.set_frame_delay(1, 150)
 		State.document._bounds_dirty = true
 		State.is_playing = true
 		DirAccess.remove_absolute(path)
@@ -2250,7 +2275,7 @@ func _move_current() -> void:
 	step("Given three frames", func():
 		State.add_frame()
 		State.add_frame()
-		expect(State.document.frames.size() == 3, "the document holds three frames")
+		expect(State.document.active_layer().frames.size() == 3, "the document holds three frames")
 	)
 	State.current_frame = 0
 	var response := await _call("move_frame", {"to": 2})
@@ -2310,7 +2335,7 @@ func _resources() -> void:
 		if values is Array:
 			resources = values
 	step("Then the guide index, topic guides, and format are listed", func():
-		expect(resources.size() == 10, "the server lists the index, eight topics, and the format")
+		expect(resources.size() == 11, "the server lists the index, nine topics, and the format")
 		var uris: Array = []
 		for value in resources:
 			var entry: Dictionary = value
@@ -2319,6 +2344,7 @@ func _resources() -> void:
 		expect(uris.has("lve://guide"), "the guide index is listed")
 		expect(uris.has("lve://guide/tools"), "the tools topic is listed")
 		expect(uris.has("lve://guide/workspace"), "the workspace topic is listed")
+		expect(uris.has("lve://guide/layers"), "the layers topic is listed")
 		expect(uris.has("lve://document-format"), "the format is listed")
 	)
 	var read_response: Variant = await server.call("_dispatch_request", {"id": 2, "method": "resources/read", "params": {"uri": "lve://guide"}})

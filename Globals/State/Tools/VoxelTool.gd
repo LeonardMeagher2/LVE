@@ -8,6 +8,7 @@ var _stroke_active := false
 var _cells_dirty := false
 var _affected: Array[Vector3i] = []
 var _edit: VoxelEditTransaction
+var picks_visible_layers := false
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -149,7 +150,7 @@ func _do_flush() -> void:
 	_cells_dirty = false
 	if _affected.is_empty():
 		return
-	State.cells_changed.emit(State.current_frame, _affected)
+	State.cells_changed.emit(State.active_layer_index, State.current_frame, _affected)
 	_affected.clear()
 
 
@@ -198,11 +199,19 @@ func _request(origin: Vector3, dir: Vector3, plane: StrokePlane) -> PickRequest:
 	var req := PickRequest.new()
 	req.origin = origin
 	req.direction = dir
-	req.frame = State.get_current_voxel_frame()
+	req.frame = _pick_frame()
 	req.plane = plane
 	req.forward = _forward()
 	req.slice = State.slice_enabled
 	return req
+
+
+func _pick_frame() -> VoxelFrame:
+	if picks_visible_layers:
+		var composite := State.get_composite_voxel_frame(State.current_frame)
+		if composite != null:
+			return composite
+	return State.get_current_voxel_frame()
 
 
 func pick_start(request: PickRequest) -> PickResult:

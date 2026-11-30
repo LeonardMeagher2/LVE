@@ -103,7 +103,7 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 
 
 func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
-	var pick := VoxelPicking.start_pick(origin, dir, State.get_current_voxel_frame(), _forward(), State.slice_enabled)
+	var pick := VoxelPicking.start_pick(origin, dir, _pick_frame(), _forward(), State.slice_enabled)
 	if pick.add_target != VoxelPicking.NONE:
 		pick.target = pick.add_target
 		if not State.slice_enabled:
@@ -279,7 +279,7 @@ func _commit_line() -> void:
 	State.document._bounds_dirty = true
 	State.finish_edit(tx, "Line")
 	if not job.changed_chunks.is_empty():
-		State.chunks_changed.emit(State.current_frame, job.changed_chunks)
+		State.chunks_changed.emit(State.active_layer_index, State.current_frame, job.changed_chunks)
 
 
 func _cancel_edit() -> void:
@@ -295,7 +295,7 @@ func _cancel_edit() -> void:
 	super._cancel_edit()
 
 
-func _on_cells_changed(_frame: int, _cells: Array[Vector3i]) -> void:
+func _on_cells_changed(_layer: int, _frame: int, _cells: Array[Vector3i]) -> void:
 	if _anchor != VoxelPicking.NONE:
 		_cancel_edit()
 

@@ -84,13 +84,15 @@ layout_mode = 2
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="Panel" type="PanelContainer" parent="Content/VBoxContainer/TabContainer/Editor" unique_id=2057888906]
+[node name="TimelinePanel" type="PanelContainer" parent="Content/VBoxContainer/TabContainer/Editor" unique_id=2057888906]
+unique_name_in_owner = true
 layout_mode = 2
 
-[node name="MarginContainer" type="MarginContainer" parent="Content/VBoxContainer/TabContainer/Editor/Panel" unique_id=911138036]
+[node name="MarginContainer" type="MarginContainer" parent="Content/VBoxContainer/TabContainer/Editor/TimelinePanel" unique_id=911138036]
 layout_mode = 2
 
-[node name="BottomDock" parent="Content/VBoxContainer/TabContainer/Editor/Panel/MarginContainer" unique_id=1466148729 instance=ExtResource("4_trn2v")]
+[node name="BottomDock" parent="Content/VBoxContainer/TabContainer/Editor/TimelinePanel/MarginContainer" unique_id=1466148729 instance=ExtResource("4_trn2v")]
+unique_name_in_owner = true
 layout_mode = 2
 
 [node name="StatusBar" parent="Content/VBoxContainer" unique_id=597734069 instance=ExtResource("5_03owx")]

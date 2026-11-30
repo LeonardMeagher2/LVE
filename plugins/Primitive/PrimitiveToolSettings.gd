@@ -65,6 +65,13 @@ enum Op {
 		roundness = value
 		emit_changed()
 
+@export var pick_visible_layers := true:
+	set(value):
+		if value == pick_visible_layers:
+			return
+		pick_visible_layers = value
+		emit_changed()
+
 var editing := false:
 	set(value):
 		if value == editing:

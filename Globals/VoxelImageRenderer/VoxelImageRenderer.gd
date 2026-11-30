@@ -2,6 +2,7 @@ extends Node
 
 
 signal frame_rendered(frame_index: int, texture: ImageTexture)
+signal cel_rendered(layer_index: int, frame_index: int, texture: ImageTexture)
 
 const VIEWPORT_SCENE := preload("res://Globals/VoxelImageRenderer/RendererViewport.tscn")
 
@@ -15,7 +16,8 @@ var orthographic := true
 var _thumbnail_viewport: SubViewport
 var _thumbnail_renderer: VoxelRenderer
 var _thumbnail_camera: Camera3D
-var _pending_frames: Array[int] = []
+var _pending: Array[Dictionary] = []
+var _pending_keys := {}
 var _processing_queue := false
 var _render_due_ms: Dictionary = {}
 var _queue_revision := 0
@@ -32,60 +34,95 @@ func _ready() -> void:
 	_thumbnail_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	State.frames_changed.connect(_clear_queue)
 	State.document_changed.connect(_clear_queue)
-	State.model_settings_changed.connect(_on_model_settings_changed)
-
-
-func _on_model_settings_changed() -> void:
-	_clear_queue()
-	for frame_index in State.get_frame_count():
-		request_frame_render(frame_index)
 
 
 func request_frame_render(frame_index: int) -> void:
-	_render_due_ms[frame_index] = Time.get_ticks_msec() + RENDER_DELAY_MS
-	if _pending_frames.has(frame_index):
+	_queue_request(-1, frame_index)
+
+
+func request_cel_render(layer_index: int, frame_index: int) -> void:
+	_queue_request(layer_index, frame_index)
+
+
+func _queue_request(layer_index: int, frame_index: int) -> void:
+	var key := "f:%d" % frame_index if layer_index < 0 else "c:%d:%d" % [layer_index, frame_index]
+	_render_due_ms[key] = Time.get_ticks_msec() + RENDER_DELAY_MS
+	if _pending_keys.has(key):
 		return
-	_pending_frames.append(frame_index)
+	_pending.append({
+		"kind": "frame" if layer_index < 0 else "cel",
+		"layer": layer_index,
+		"frame": frame_index,
+		"key": key,
+	})
+	_pending_keys[key] = true
 	if not _processing_queue:
 		_processing_queue = true
 		_process_queue.call_deferred()
 
 
 func _clear_queue() -> void:
-	_pending_frames.clear()
+	_pending.clear()
+	_pending_keys.clear()
 	_render_due_ms.clear()
 	_queue_revision += 1
 
 
 func _process_queue() -> void:
-	while not _pending_frames.is_empty():
-		var frame_index := -1
-		for queued_frame_index in _pending_frames:
-			if Time.get_ticks_msec() >= _render_due_ms.get(queued_frame_index, 0):
-				frame_index = queued_frame_index
+	while not _pending.is_empty():
+		var index := -1
+		for queued_index in _pending.size():
+			var key: String = _pending[queued_index].key
+			if Time.get_ticks_msec() >= _render_due_ms.get(key, 0):
+				index = queued_index
 				break
-		if frame_index == -1:
+		if index == -1:
 			await get_tree().process_frame
 			continue
-		_pending_frames.erase(frame_index)
-		_render_due_ms.erase(frame_index)
-		if frame_index < 0 or frame_index >= State.document.frames.size():
-			continue
+		var request: Dictionary = _pending[index]
+		_pending.remove_at(index)
+		_pending_keys.erase(request.key)
+		_render_due_ms.erase(request.key)
+		var layer_index := int(request.layer)
+		var frame_index := int(request.frame)
 		var render_revision := _queue_revision
-		var requested_frame := State.get_voxel_frame(frame_index)
-		var thumbnail_texture := await _render_frame(frame_index, render_revision)
-		if thumbnail_texture != null and render_revision == _queue_revision and State.get_voxel_frame(frame_index) == requested_frame:
-			frame_rendered.emit(frame_index, thumbnail_texture)
+		var requested_document := State.document
+		if frame_index < 0 or frame_index >= requested_document.frame_count():
+			continue
+		if layer_index < 0:
+			var thumbnail_texture := await _render_frame(frame_index, render_revision)
+			if thumbnail_texture != null and render_revision == _queue_revision and State.document == requested_document and frame_index < State.document.frame_count():
+				frame_rendered.emit(frame_index, thumbnail_texture)
+		elif layer_index < requested_document.layers.size():
+			var cel_texture := await _render_cel(layer_index, frame_index, render_revision)
+			if cel_texture != null and render_revision == _queue_revision and State.document == requested_document and layer_index < State.document.layers.size() and frame_index < State.document.frame_count():
+				cel_rendered.emit(layer_index, frame_index, cel_texture)
 	_processing_queue = false
 
 
 func _render_frame(frame_index: int, render_revision: int) -> ImageTexture:
 	if DisplayServer.get_name() == "headless":
 		return ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
+	_thumbnail_renderer.source_frame = null
 	if _thumbnail_renderer.frame == frame_index:
 		_thumbnail_renderer.refresh()
 	else:
 		_thumbnail_renderer.frame = frame_index
+	return await _capture(render_revision)
+
+
+func _render_cel(layer_index: int, frame_index: int, render_revision: int) -> ImageTexture:
+	if DisplayServer.get_name() == "headless":
+		return ImageTexture.create_from_image(Image.create(1, 1, false, Image.FORMAT_RGBA8))
+	var cel := State.document.cel(layer_index, frame_index)
+	if cel == null:
+		return null
+	_thumbnail_renderer.frame = -1
+	_thumbnail_renderer.source_frame = cel.copy_frame()
+	return await _capture(render_revision)
+
+
+func _capture(render_revision: int) -> ImageTexture:
 	while not _thumbnail_renderer.is_settled():
 		if render_revision != _queue_revision:
 			return null
@@ -162,7 +199,8 @@ func render_document_preview(document: VoxelDocument) -> Image:
 	viewport.size = Vector2i(256, 256)
 	add_child(viewport)
 	var renderer: VoxelRenderer = viewport.get_node("%VoxelRenderer")
-	renderer.source_frame = document.frames[0].copy_frame()
+	var preview_frame := document.composite_frame(0)
+	renderer.source_frame = preview_frame.copy_frame() if preview_frame != null else VoxelFrame.new()
 	var camera: Camera3D = viewport.get_node("Node3D/Camera3D")
 	var light: DirectionalLight3D = viewport.get_node("Node3D/Light")
 	var environment_node: WorldEnvironment = viewport.get_node("Node3D/WorldEnvironment")

@@ -14,6 +14,8 @@ var _source_job: VoxelFrame.EditJob
 var _operation_id := 0
 var _file_document: VoxelDocument
 var _file_path := ""
+var _file_frames: Array[VoxelFrame] = []
+var _file_frame_indices: Array[int] = []
 var _frame_index := -1
 var _source_label := "No stamp source"
 var _center_on_cursor := false
@@ -89,6 +91,7 @@ func open_source_file(path: String) -> void:
 		return
 	_file_document = document
 	_file_path = path
+	_collect_file_frames()
 	_frame_index = -1
 	_selection_source_frame = null
 	_selection_source_mask = {}
@@ -101,11 +104,26 @@ func open_source_file(path: String) -> void:
 		_toolbar.button_pressed = true
 	else:
 		_mount_frame_panel()
-	_frame_panel.show_frames(document.frames)
-	if not document.frames.is_empty():
+	_frame_panel.show_frames(_file_frames)
+	if not _file_frames.is_empty():
 		_frame_panel.select_frame(0)
 		_on_frame_selected(0)
+	else:
+		_options.set_error("The file has no visible voxels.")
 	_sync_options()
+
+
+func _collect_file_frames() -> void:
+	_file_frames.clear()
+	_file_frame_indices.clear()
+	if _file_document == null:
+		return
+	for index in _file_document.frame_count():
+		var composite := _file_document.composite_frame(index)
+		if composite == null or composite.count() == 0:
+			continue
+		_file_frames.append(composite)
+		_file_frame_indices.append(index)
 
 
 func use_current_selection() -> void:
@@ -155,9 +173,9 @@ func _on_center_changed(on: bool) -> void:
 func _recenter_current() -> void:
 	if _source_job:
 		return
-	if _frame_index >= 0 and _file_document != null and _frame_index < _file_document.frames.size():
-		var label := "File: %s / Frame %d" % [_file_path.get_file(), _frame_index + 1]
-		_prepare_stamp(_file_document.frames[_frame_index], {}, label, _frame_index)
+	if _frame_index >= 0 and _frame_index < _file_frames.size():
+		var label := "File: %s / Frame %d" % [_file_path.get_file(), _file_frame_indices[_frame_index] + 1]
+		_prepare_stamp(_file_frames[_frame_index], {}, label, _frame_index)
 	elif _selection_source_frame != null and not _selection_source_mask.is_empty():
 		_prepare_stamp(_selection_source_frame, _selection_source_mask, _selection_label, -1)
 
@@ -165,11 +183,11 @@ func _recenter_current() -> void:
 func _on_frame_selected(index: int) -> void:
 	if _source_job or _file_document == null:
 		return
-	if index < 0 or index >= _file_document.frames.size():
+	if index < 0 or index >= _file_frames.size():
 		return
 	_options.set_error("")
-	var label := "File: %s / Frame %d" % [_file_path.get_file(), index + 1]
-	_prepare_stamp(_file_document.frames[index], {}, label, index)
+	var label := "File: %s / Frame %d" % [_file_path.get_file(), _file_frame_indices[index] + 1]
+	_prepare_stamp(_file_frames[index], {}, label, index)
 
 
 func _prepare_stamp(source_frame: VoxelFrame, mask: Dictionary, label: String, frame_index: int, source_document: VoxelDocument = null, live_frame: VoxelFrame = null) -> void:
@@ -292,8 +310,9 @@ func _restore_state() -> void:
 		_settings.clear_stamp()
 	_options.set_center(_center_on_cursor)
 	if _file_document != null:
-		_frame_panel.show_frames(_file_document.frames)
-		if _frame_index >= 0:
+		_collect_file_frames()
+		_frame_panel.show_frames(_file_frames)
+		if _frame_index >= 0 and _frame_index < _file_frames.size():
 			_frame_panel.select_frame(_frame_index)
 		if _toolbar.button_pressed:
 			_mount_frame_panel()
@@ -306,6 +325,8 @@ func _restore_state() -> void:
 func _clear_runtime_state() -> void:
 	_file_document = null
 	_file_path = ""
+	_file_frames.clear()
+	_file_frame_indices.clear()
 	_frame_index = -1
 	_selection_source_frame = null
 	_selection_source_mask = {}

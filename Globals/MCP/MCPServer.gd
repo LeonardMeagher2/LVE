@@ -116,14 +116,14 @@ func _disconnect_state() -> void:
 		State.tag_changed.disconnect(_on_structure_changed)
 
 
-func _on_cells_changed(frame: int, affected: Array[Vector3i]) -> void:
+func _on_cells_changed(layer: int, frame: int, affected: Array[Vector3i]) -> void:
 	if affected.is_empty():
 		_reset_journal()
 		return
-	_record_cells_change(frame, affected)
+	_record_cells_change(layer, frame, affected)
 
 
-func _record_cells_change(frame: int, affected: Array) -> void:
+func _record_cells_change(layer: int, frame: int, affected: Array) -> void:
 	if affected.is_empty():
 		return
 	_revision += 1
@@ -131,12 +131,12 @@ func _record_cells_change(frame: int, affected: Array) -> void:
 	_content_since_history = true
 	var typed: Array[Vector3i] = []
 	typed.assign(affected)
-	_journal.append({"revision": _revision, "frame": frame, "cells": typed})
+	_journal.append({"revision": _revision, "layer": layer, "frame": frame, "cells": typed})
 	_journal_cells += typed.size()
 	_prune_journal()
 
 
-func _on_chunks_changed(frame: int, affected: Array[Vector3i]) -> void:
+func _on_chunks_changed(layer: int, frame: int, affected: Array[Vector3i]) -> void:
 	if affected.is_empty():
 		return
 	_revision += 1
@@ -145,7 +145,7 @@ func _on_chunks_changed(frame: int, affected: Array[Vector3i]) -> void:
 	var origins: Array[Vector3i] = []
 	for location in affected:
 		origins.append(location * VoxelFrame.CHUNK_SIZE)
-	_journal.append({"revision": _revision, "frame": frame, "chunks": origins})
+	_journal.append({"revision": _revision, "layer": layer, "frame": frame, "chunks": origins})
 	_prune_journal()
 
 
@@ -369,6 +369,8 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, _get_changes(args))
 		"get_cells":
 			return _result_response(id, _get_cells(args))
+		"get_layer_cells":
+			return _result_response(id, _get_layer_cells(args))
 		"screenshot":
 			return _result_response(id, await _screenshot(args))
 		"model_sheet":
@@ -415,6 +417,28 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, _set_tag_range(args))
 		"set_active_tag":
 			return _result_response(id, _set_active_tag(args))
+		"get_layers":
+			return _result_response(id, _get_layers())
+		"select_layer":
+			return _result_response(id, _select_layer(args))
+		"add_layer":
+			return _result_response(id, _add_layer(args))
+		"duplicate_layer":
+			return _result_response(id, _duplicate_layer(args))
+		"delete_layer":
+			return _result_response(id, _delete_layer(args))
+		"rename_layer":
+			return _result_response(id, _rename_layer(args))
+		"set_layer_visible":
+			return _result_response(id, _set_layer_visible(args))
+		"set_layer_locked":
+			return _result_response(id, _set_layer_locked(args))
+		"move_layer":
+			return _result_response(id, _move_layer(args))
+		"merge_layer_down":
+			return _result_response(id, _merge_layer_down(args))
+		"move_selection_to_layer":
+			return _result_response(id, _move_selection_to_layer(args))
 		"set_document_settings":
 			return _result_response(id, _set_document_settings(args))
 		"set_tool":
@@ -477,9 +501,11 @@ func _get_state() -> Dictionary:
 		"revision": _revision,
 		"document": {
 			"name": document.get_file_name(),
-			"frames": document.frames.size(),
+			"frames": document.frame_count(),
 			"frame": State.current_frame,
-			"delay_ms": frame.delay_ms if frame != null else 0,
+			"layers": document.layers.size(),
+			"layer": document.edit_layer,
+			"delay_ms": document.frame_delay(State.current_frame),
 			"palette": document.palette.size(),
 			"bounds": MCPJson.aabb_json(document.bounds()),
 			"frame_bounds": _frame_bounds_array(frame),
@@ -497,12 +523,16 @@ func _get_state() -> Dictionary:
 	})
 
 
-func _get_cells(args: Dictionary) -> Dictionary:
+func _get_cells(args: Dictionary, layer_index := -1) -> Dictionary:
+	var document := State.document
+	var layer := State.active_layer_index if layer_index < 0 else layer_index
+	if layer < 0 or layer >= document.layers.size():
+		return _tool_error("The layer does not exist.")
 	var frame_index := State.current_frame
 	var frame_value: Variant = args.get("frame", null)
 	if frame_value is int or frame_value is float:
 		frame_index = int(frame_value)
-	var frame: VoxelFrame = State.get_voxel_frame(frame_index)
+	var frame: VoxelFrame = document.cel(layer, frame_index)
 	if frame == null:
 		return _tool_error(_frame_error(frame_index))
 	var frame_bounds := _frame_cell_bounds(frame)
@@ -518,6 +548,7 @@ func _get_cells(args: Dictionary) -> Dictionary:
 		if frame_bounds.is_empty():
 			return _tool_ok({
 				"revision": _revision,
+				"layer": layer,
 				"frame": frame_index,
 				"count": 0,
 				"truncated": false,
@@ -624,6 +655,7 @@ func _get_cells(args: Dictionary) -> Dictionary:
 		runs.append([x, x, y, z, material_index])
 	var data := {
 		"revision": _revision,
+		"layer": layer,
 		"frame": frame_index,
 		"count": cells.size(),
 		"truncated": truncated,
@@ -639,6 +671,15 @@ func _get_cells(args: Dictionary) -> Dictionary:
 	if not material_filter.is_empty():
 		data["material"] = material_filter
 	return _tool_ok(data)
+
+
+func _get_layer_cells(args: Dictionary) -> Dictionary:
+	var layer := State.active_layer_index
+	if args.has("layer"):
+		layer = _layer_value_arg(args, "layer", -1)
+		if layer < 0:
+			return _tool_error("layer must be an integer index.")
+	return _get_cells(args, layer)
 
 
 func _inspect_document(args: Dictionary, scan_budget := MAX_SCAN_CELLS) -> Dictionary:
@@ -680,7 +721,7 @@ func _inspect_document(args: Dictionary, scan_budget := MAX_SCAN_CELLS) -> Dicti
 		var occupied := frame.count()
 		var frame_data := {
 			"index": index,
-			"delay_ms": frame.delay_ms,
+			"delay_ms": State.document.frame_delay(index),
 			"occupied": occupied,
 			"bounds": MCPJson.cell_bounds_json(frame.get_bounds()),
 			"empty": occupied == 0,
@@ -716,7 +757,7 @@ func _inspect_document(args: Dictionary, scan_budget := MAX_SCAN_CELLS) -> Dicti
 			transitions.append(_transition_json(indices[transition_index - 1], indices[transition_index], scans))
 	var document_data := {
 		"name": document.get_file_name(),
-		"frames": document.frames.size(),
+		"frames": document.frame_count(),
 		"current_frame": State.current_frame,
 	}
 	if include_palette:
@@ -1031,7 +1072,7 @@ func _get_changes(args: Dictionary) -> Dictionary:
 		return _tool_error("since is required.")
 	var since := int(since_value)
 	var frame_index := _int_arg(args, "frame", State.current_frame)
-	if frame_index < 0 or frame_index >= State.document.frames.size():
+	if frame_index < 0 or frame_index >= State.document.frame_count():
 		return _tool_error(_frame_error(frame_index))
 	if since == _revision:
 		return _tool_ok({
@@ -1044,8 +1085,8 @@ func _get_changes(args: Dictionary) -> Dictionary:
 		})
 	if since < _journal_floor or since > _revision:
 		return _tool_ok({"revision": _revision, "frame": frame_index, "full_refresh": true})
-	var cells := {}
-	var chunks := {}
+	var cells_by_layer := {}
+	var chunks_by_layer := {}
 	var other_frames := {}
 	for entry in _journal:
 		if int(entry.get("revision", 0)) <= since:
@@ -1054,39 +1095,70 @@ func _get_changes(args: Dictionary) -> Dictionary:
 		if entry_frame != frame_index:
 			other_frames[entry_frame] = true
 			continue
+		var entry_layer := int(entry.get("layer", -1))
 		var entry_cells: Variant = entry.get("cells", null)
 		if entry_cells is Array:
+			var layer_cells: Dictionary = cells_by_layer.get(entry_layer, {})
 			for cell in entry_cells:
-				cells[cell] = true
+				layer_cells[cell] = true
+			cells_by_layer[entry_layer] = layer_cells
 		var entry_chunks: Variant = entry.get("chunks", null)
 		if entry_chunks is Array:
+			var layer_chunks: Dictionary = chunks_by_layer.get(entry_layer, {})
 			for cell in entry_chunks:
-				chunks[cell] = true
+				layer_chunks[cell] = true
+			chunks_by_layer[entry_layer] = layer_chunks
 	var box_value: Variant = args.get("box", null)
 	if box_value != null:
 		var box: Variant = MCPJson.parse_box(box_value)
 		if box == null:
 			return _tool_error("box must be [x0, y0, z0, x1, y1, z1] with min <= max.")
-		var filtered := {}
-		for cell in cells:
-			if _cell_in_box(cell, box[0], box[1]):
-				filtered[cell] = true
-		cells = filtered
+		for layer_index in cells_by_layer:
+			var filtered := {}
+			for cell in cells_by_layer[layer_index]:
+				if _cell_in_box(cell, box[0], box[1]):
+					filtered[cell] = true
+			cells_by_layer[layer_index] = filtered
 	var max_cells := clampi(_int_arg(args, "max_cells", 4096), 1, 65536)
-	var sorted := _sorted_cell_keys(cells)
-	var truncated := sorted.size() > max_cells
-	if truncated:
-		sorted.resize(max_cells)
+	var layer_keys: Array = cells_by_layer.keys()
+	layer_keys.sort()
+	var runs: Array = []
+	var included: Array = []
+	var truncated := false
+	for layer_index in layer_keys:
+		for cell: Vector3i in _sorted_cell_keys(cells_by_layer[layer_index]):
+			if included.size() >= max_cells:
+				truncated = true
+				break
+			if not runs.is_empty():
+				var last: Array = runs[-1]
+				if last[0] == layer_index and last[2] + 1 == cell.x and last[3] == cell.y and last[4] == cell.z:
+					last[2] = cell.x
+					included.append(cell)
+					continue
+			runs.append([layer_index, cell.x, cell.x, cell.y, cell.z])
+			included.append(cell)
+		if truncated:
+			break
+	var chunk_origins: Array = []
+	var chunk_keys: Array = chunks_by_layer.keys()
+	chunk_keys.sort()
+	for layer_index in chunk_keys:
+		var remaining := max_cells - chunk_origins.size()
+		if remaining <= 0:
+			break
+		for cell in MCPJson.json_cells(chunks_by_layer[layer_index].keys(), remaining):
+			chunk_origins.append([layer_index, cell[0], cell[1], cell[2]])
 	var data := {
 		"revision": _revision,
 		"frame": frame_index,
 		"from": since,
 		"full_refresh": false,
-		"cells": _runs_from_sorted_cells(sorted),
-		"count": sorted.size(),
+		"cells": runs,
+		"count": included.size(),
 		"truncated": truncated,
-		"chunk_origins": MCPJson.json_cells(chunks.keys(), max_cells),
-		"bounds": MCPJson.bounds_of_cell_array(sorted),
+		"chunk_origins": chunk_origins,
+		"bounds": MCPJson.bounds_of_cell_array(included),
 	}
 	if not other_frames.is_empty():
 		data["other_frames"] = other_frames.keys()
@@ -1267,18 +1339,6 @@ func _sorted_cell_keys(cells: Dictionary) -> Array:
 	return keys
 
 
-func _runs_from_sorted_cells(cells: Array) -> Array:
-	var runs: Array = []
-	for cell in cells:
-		if not runs.is_empty():
-			var last: Array = runs[-1]
-			if last[1] + 1 == cell.x and last[2] == cell.y and last[3] == cell.z:
-				last[1] = cell.x
-				continue
-		runs.append([cell.x, cell.x, cell.y, cell.z])
-	return runs
-
-
 func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
 	var value: Variant = args.get(key, null)
 	if value is bool:
@@ -1304,12 +1364,12 @@ func _frame_indices_arg(args: Dictionary, limit := 64) -> Array:
 			if not (value is int or value is float):
 				return []
 			var index := int(value)
-			if index < 0 or index >= document.frames.size():
+			if index < 0 or index >= document.frame_count():
 				return []
 			indices.append(index)
 		return indices
 	var index := _int_arg(args, "frame", State.current_frame)
-	if index < 0 or index >= document.frames.size():
+	if index < 0 or index >= document.frame_count():
 		return []
 	return [index]
 
@@ -1318,7 +1378,7 @@ func _frame_error(index := -1) -> String:
 	var document := State.document
 	if document == null:
 		return "No document is open."
-	var count := document.frames.size()
+	var count := document.frame_count()
 	if index < 0 or count == 0:
 		return "The open document is %s with %d frames. Pass frame indices from 0 to %d." % [
 			document.get_file_name(), count, count - 1,
@@ -1543,7 +1603,6 @@ func _screenshot_frame(source: VoxelFrame, clip_box: Variant) -> VoxelFrame:
 	var start: Vector3i = box[0]
 	var end: Vector3i = box[1]
 	var clipped := VoxelFrame.new()
-	clipped.delay_ms = source.delay_ms
 	for position in source.positions():
 		if position.x < start.x or position.x > end.x:
 			continue
@@ -1555,9 +1614,19 @@ func _screenshot_frame(source: VoxelFrame, clip_box: Variant) -> VoxelFrame:
 	return clipped
 
 
+func _screenshot_source(frame_index: int, layer_index: int) -> VoxelFrame:
+	if layer_index >= 0:
+		return State.document.cel(layer_index, frame_index)
+	var frame := State.get_composite_voxel_frame(frame_index)
+	return frame if frame != null else VoxelFrame.new()
+
+
 func _screenshot(args: Dictionary) -> Dictionary:
 	if DisplayServer.get_name() == "headless":
 		return _tool_error("The screenshot needs a visible editor window.")
+	var layer := _int_arg(args, "layer", -1)
+	if layer < -1 or layer >= State.document.layers.size():
+		return _tool_error("The layer does not exist.")
 	var size := 256
 	var size_value: Variant = args.get("size", 256)
 	if size_value is int or size_value is float:
@@ -1621,6 +1690,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 				return _tool_error("views must name isometric, low, front, back, left, right, top, or bottom.")
 			views.append(str(value))
 	var frames: Array = []
+	var frame_count := State.document.frame_count()
 	var frames_value: Variant = args.get("frames", null)
 	if frames_value is Array:
 		var frame_source: Array = frames_value
@@ -1630,11 +1700,15 @@ func _screenshot(args: Dictionary) -> Dictionary:
 			if not (value is int or value is float):
 				return _tool_error("frames must hold integers.")
 			var index := int(value)
-			if State.get_voxel_frame(index) == null:
+			if index < 0 or index >= frame_count:
+				return _tool_error(_frame_error(index))
+			if _screenshot_source(index, layer) == null:
 				return _tool_error(_frame_error(index))
 			frames.append(index)
 	var frame_index := _int_arg(args, "frame", State.current_frame)
-	if State.get_voxel_frame(frame_index) == null:
+	if frame_index < 0 or frame_index >= frame_count:
+		return _tool_error(_frame_error(frame_index))
+	if _screenshot_source(frame_index, layer) == null:
 		return _tool_error(_frame_error(frame_index))
 	var view := "isometric"
 	var view_value: Variant = args.get("view", "isometric")
@@ -1656,7 +1730,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 		return _tool_error("focus is not supported with the current view.")
 	var frame_cache := {}
 	for index in frames:
-		frame_cache[index] = _screenshot_frame(State.get_voxel_frame(index), clip_box)
+		frame_cache[index] = _screenshot_frame(_screenshot_source(index, layer), clip_box)
 	var bounds := AABB()
 	if focus_bounds != null:
 		bounds = focus_bounds
@@ -1744,6 +1818,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 		return _tool_error("The screenshot could not be saved: " + error_string(error))
 	var info := {
 		"path": ProjectSettings.globalize_path(path),
+		"layer": layer,
 		"width": composite_width,
 		"height": composite_height,
 		"tile_size": size,
@@ -1896,7 +1971,7 @@ func _open_document(args: Dictionary) -> Dictionary:
 	State.record_opened(document, path)
 	return _tool_ok({
 		"tab": index,
-		"frames": document.frames.size(),
+		"frames": document.frame_count(),
 		"path": ProjectSettings.globalize_path(path),
 	})
 
@@ -2277,13 +2352,13 @@ func _export_gif(args: Dictionary) -> Dictionary:
 
 
 func _add_frame(args: Dictionary) -> Dictionary:
-	var count := State.document.frames.size()
+	var count := State.document.frame_count()
 	var index := _int_arg(args, "index", count)
 	if index < 0 or index > count:
 		return _tool_error("index must be between 0 and the frame count.")
 	var amount := clampi(_int_arg(args, "count", 1), 1, 256)
 	State.add_frames(amount, index)
-	return _tool_ok({"frame": State.current_frame, "frames": State.document.frames.size()})
+	return _tool_ok({"frame": State.current_frame, "frames": State.document.frame_count()})
 
 
 func _remove_frame(args: Dictionary) -> Dictionary:
@@ -2295,14 +2370,14 @@ func _remove_frame(args: Dictionary) -> Dictionary:
 	var unique := {}
 	for index in indices:
 		unique[index] = true
-	if unique.size() >= State.document.frames.size():
+	if unique.size() >= State.document.frame_count():
 		return _tool_error("The document must keep one frame.")
 	State.remove_frames(unique.keys())
-	return _tool_ok({"frame": State.current_frame, "frames": State.document.frames.size()})
+	return _tool_ok({"frame": State.current_frame, "frames": State.document.frame_count()})
 
 
 func _move_frame(args: Dictionary) -> Dictionary:
-	var size := State.document.frames.size()
+	var size := State.document.frame_count()
 	var from := _int_arg(args, "from", State.current_frame)
 	var to := _int_arg(args, "to", -1)
 	var count := clampi(_int_arg(args, "count", 1), 1, 256)
@@ -2316,15 +2391,15 @@ func _move_frame(args: Dictionary) -> Dictionary:
 
 func _duplicate_frame() -> Dictionary:
 	State.duplicate_frame()
-	return _tool_ok({"frame": State.current_frame, "frames": State.document.frames.size()})
+	return _tool_ok({"frame": State.current_frame, "frames": State.document.frame_count()})
 
 
 func _set_frame(args: Dictionary) -> Dictionary:
 	var index := _int_arg(args, "frame", State.current_frame)
-	if index < 0 or index >= State.document.frames.size():
+	if index < 0 or index >= State.document.frame_count():
 		return _tool_error(_frame_error(index))
 	State.current_frame = index
-	return _tool_ok({"frame": index, "delay_ms": State.document.frames[index].delay_ms})
+	return _tool_ok({"frame": index, "delay_ms": State.document.frame_delay(index)})
 
 
 func _set_frame_delay(args: Dictionary) -> Dictionary:
@@ -2360,7 +2435,7 @@ func _add_tag(args: Dictionary) -> Dictionary:
 	var tag_name: String = String(name_value).strip_edges()
 	if tag_name.is_empty():
 		return _tool_error("name is required.")
-	var last := State.document.frames.size() - 1
+	var last := State.document.frame_count() - 1
 	var from := _int_arg(args, "from", 0)
 	var to := _int_arg(args, "to", last)
 	if from < 0 or from > last or to < from or to > last:
@@ -2401,7 +2476,7 @@ func _set_tag_range(args: Dictionary) -> Dictionary:
 	var index := _int_arg(args, "tag", State.active_tag)
 	if index < 0 or index >= State.document.tags.size():
 		return _tool_error("The tag does not exist.")
-	var last := State.document.frames.size() - 1
+	var last := State.document.frame_count() - 1
 	var from := _int_arg(args, "from", -1)
 	var to := _int_arg(args, "to", -1)
 	if from < 0 or from > last or to < from or to > last:
@@ -2425,6 +2500,232 @@ func _set_active_tag(args: Dictionary) -> Dictionary:
 		data["mode"] = tag.loop_mode
 		data["repeats"] = tag.repeats
 	return _tool_ok(data)
+
+
+func _get_layers() -> Dictionary:
+	var document := State.document
+	if document == null:
+		return _tool_error("No document is open.")
+	var items: Array = []
+	for index in document.layers.size():
+		items.append(_layer_json(index))
+	return _tool_ok({"layers": document.layers.size(), "active": document.edit_layer, "items": items})
+
+
+func _select_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	if document == null:
+		return _tool_error("No document is open.")
+	var index := -1
+	if args.has("layer"):
+		index = _layer_value_arg(args, "layer", -1)
+	elif args.has("name"):
+		var name_value: Variant = args["name"]
+		if not (name_value is String):
+			return _tool_error("name must be a string.")
+		var layer_name := String(name_value).strip_edges()
+		if layer_name.is_empty():
+			return _tool_error("name is required.")
+		var matches := []
+		for candidate in document.layers.size():
+			if document.layers[candidate].name == layer_name:
+				matches.append(candidate)
+		if matches.size() > 1:
+			return _tool_error("The layer name is ambiguous. Pass the layer index.")
+		if matches.size() == 1:
+			index = int(matches[0])
+	else:
+		return _tool_error("Pass layer or name.")
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	State.active_layer_index = index
+	return _tool_ok(_layer_result(index))
+
+
+func _add_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var count := document.layers.size()
+	var index := _int_arg(args, "index", document.edit_layer + 1)
+	if index < 0 or index > count:
+		return _tool_error("index must be between 0 and the layer count.")
+	var layer_name := ""
+	if args.has("name"):
+		var name_value: Variant = args["name"]
+		if not (name_value is String):
+			return _tool_error("name must be a string.")
+		layer_name = String(name_value).strip_edges()
+		if layer_name.is_empty():
+			return _tool_error("name is required.")
+	var new_index := State.add_layer(index, layer_name)
+	if new_index < 0 or new_index >= document.layers.size():
+		return _tool_error("The layer could not be added.")
+	return _tool_ok(_layer_result(new_index))
+
+
+func _duplicate_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	var new_index := State.duplicate_layer(index)
+	if new_index < 0 or new_index >= document.layers.size():
+		return _tool_error("The layer could not be duplicated.")
+	return _tool_ok(_layer_result(new_index))
+
+
+func _delete_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	if document.layers.size() <= 1:
+		return _tool_error("The document must keep one layer.")
+	if document.layers[index].locked:
+		return _tool_error("The layer is locked.")
+	State.delete_layer(index)
+	return _tool_ok({"layer": State.active_layer_index, "layers": document.layers.size()})
+
+
+func _rename_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	var name_value: Variant = args.get("name", "")
+	if not (name_value is String):
+		return _tool_error("name must be a string.")
+	var layer_name := String(name_value).strip_edges()
+	if layer_name.is_empty():
+		return _tool_error("name is required.")
+	State.rename_layer(index, layer_name)
+	return _tool_ok(_layer_result(index))
+
+
+func _set_layer_visible(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	var visible_value: Variant = args.get("visible", null)
+	if not (visible_value is bool):
+		return _tool_error("visible must be a boolean.")
+	State.set_layer_visible(index, bool(visible_value))
+	return _tool_ok(_layer_result(index))
+
+
+func _set_layer_locked(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	var locked_value: Variant = args.get("locked", null)
+	if not (locked_value is bool):
+		return _tool_error("locked must be a boolean.")
+	State.set_layer_locked(index, bool(locked_value))
+	return _tool_ok(_layer_result(index))
+
+
+func _move_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var count := document.layers.size()
+	var from := _int_arg(args, "from", -1)
+	var to := _int_arg(args, "to", -1)
+	if from < 0 or from >= count or to < 0 or to >= count:
+		return _tool_error("from and to must name layers.")
+	if from != to:
+		State.move_layer(from, to)
+	var data := _layer_result(State.active_layer_index)
+	data["order"] = _layer_names()
+	return _tool_ok(data)
+
+
+func _merge_layer_down(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var index := _layer_value_arg(args, "layer", document.edit_layer)
+	if index < 0 or index >= document.layers.size():
+		return _tool_error("The layer does not exist.")
+	if index == 0:
+		return _tool_error("The bottom layer cannot merge down.")
+	if document.layers[index].locked or document.layers[index - 1].locked:
+		return _tool_error("The layer is locked.")
+	State.merge_layer_down(index)
+	return _tool_ok(_layer_result(State.active_layer_index))
+
+
+func _move_selection_to_layer(args: Dictionary) -> Dictionary:
+	var document := State.document
+	var target := _layer_value_arg(args, "target", -1)
+	if target < 0 or target >= document.layers.size():
+		return _tool_error("The target layer does not exist.")
+	if target == document.edit_layer:
+		return _tool_error("The target layer is the active layer.")
+	if not State.active_layer_editable():
+		return _tool_error("The active layer is hidden or locked.")
+	var target_layer: VoxelLayer = document.layers[target]
+	if not target_layer.visible:
+		return _tool_error("The target layer is hidden.")
+	if target_layer.locked:
+		return _tool_error("The target layer is locked.")
+	var source_cel := State.get_current_voxel_frame()
+	if source_cel == null:
+		return _tool_error("The current cel does not exist.")
+	var selected := State.selection.capture()
+	var moved := 0
+	if selected.is_empty():
+		moved = source_cel.count()
+	else:
+		for cell in selected:
+			if source_cel.has(cell):
+				moved += 1
+	if moved == 0:
+		return _tool_error("The selection and the current cel are empty.")
+	State.move_selection_to_layer(target)
+	return _tool_ok({"layer": document.edit_layer, "target": target, "name": target_layer.name, "moved": moved})
+
+
+func _layer_json(index: int) -> Dictionary:
+	var layer: VoxelLayer = State.document.layers[index]
+	var filled := 0
+	for cel in layer.frames:
+		if cel.count() > 0:
+			filled += 1
+	return {
+		"index": index,
+		"name": layer.name,
+		"visible": layer.visible,
+		"locked": layer.locked,
+		"filled": filled,
+		"active": index == State.document.edit_layer,
+	}
+
+
+func _layer_result(index: int) -> Dictionary:
+	var data := _layer_json(index)
+	return {
+		"layer": int(data.get("index", index)),
+		"layers": State.document.layers.size(),
+		"name": str(data.get("name", "")),
+		"visible": bool(data.get("visible", true)),
+		"locked": bool(data.get("locked", false)),
+		"filled": int(data.get("filled", 0)),
+		"active": bool(data.get("active", false)),
+	}
+
+
+func _layer_names() -> Array:
+	var names: Array = []
+	for layer in State.document.layers:
+		names.append(layer.name)
+	return names
+
+
+func _layer_value_arg(args: Dictionary, key: String, fallback: int) -> int:
+	var value: Variant = args.get(key, null)
+	if value == null:
+		return fallback
+	if value is int or value is float:
+		return int(value)
+	return -1
 
 
 func _tag_loop_mode(value: Variant) -> int:
@@ -3057,6 +3358,9 @@ func _write_cells(args: Dictionary) -> Dictionary:
 		if frame == null:
 			State.cancel_changes(collected)
 			return _tool_error(_frame_error(int(frame_index)))
+		if not State.active_layer_editable():
+			State.cancel_changes(collected)
+			return _tool_error("The active layer is hidden or locked.")
 		var tx := State.begin_edit(int(frame_index))
 		if tx == null:
 			State.cancel_changes(collected)
@@ -3082,9 +3386,9 @@ func _write_cells(args: Dictionary) -> Dictionary:
 		frame.apply_published(job.changed_chunks, job.edited_frame)
 		State.document._bounds_dirty = true
 		if not job.changed_chunks.is_empty():
-			State.chunks_changed.emit(int(frame_index), job.changed_chunks)
+			State.chunks_changed.emit(State.active_layer_index, int(frame_index), job.changed_chunks)
 		var applied_keys: Array = job.applied_cells.keys()
-		_record_cells_change(int(frame_index), applied_keys)
+		_record_cells_change(State.active_layer_index, int(frame_index), applied_keys)
 		var change := State.finish_edit_collect(tx)
 		if change != null:
 			collected.append(change)
@@ -3177,6 +3481,8 @@ func _set_selection(args: Dictionary) -> Dictionary:
 	var label_value: Variant = args.get("label", null)
 	if label_value is String and not String(label_value).strip_edges().is_empty():
 		label = String(label_value).strip_edges().left(80)
+	if not State.active_layer_editable():
+		return _tool_error("The active layer is hidden or locked.")
 	var tx := State.begin_edit()
 	if tx == null:
 		return _tool_error("The editor is busy with another edit. Retry.")
@@ -3232,7 +3538,7 @@ func _write_frames(args: Dictionary) -> Array:
 		if not (value is int or value is float):
 			return []
 		var index := int(value)
-		if index < 0 or index >= State.document.frames.size():
+		if index < 0 or index >= State.document.frame_count():
 			return []
 		if seen.has(index):
 			continue

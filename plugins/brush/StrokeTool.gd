@@ -103,6 +103,9 @@ class BrushJob extends VoxelFrame.EditJob:
 
 
 		var existing_only := paint_existing
+		var existing_source := edited_frame
+		if edit_context != null and edit_context.reference_frame != null:
+			existing_source = edit_context.reference_frame
 
 
 		var constant_material := erase_existing or uniform
@@ -120,7 +123,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			if dither_enabled:
 
 
-				use = DitherMask.select_offsets(offsets, center, dither_density, edited_frame, dither_origin)
+				use = DitherMask.select_offsets(offsets, center, dither_density, existing_source, dither_origin)
 			elif constant_material and previous != Vector3i.MAX:
 				var delta: Vector3i = center - previous
 				if delta == Vector3i.ZERO:
@@ -133,7 +136,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			previous = center
 			for offset: Vector3i in use:
 				var cell_position := center + offset
-				if not existing_only or edited_frame.has(cell_position):
+				if not existing_only or existing_source.has(cell_position):
 					if erase_existing or uniform:
 						cell_materials[cell_position] = uniform_material
 					else:
@@ -199,6 +202,7 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	State.color_changed.connect(_on_color_changed)
 	_on_color_changed(State.current_color)
+	picks_visible_layers = _settings.pick_visible_layers
 	visible = false
 
 
@@ -258,6 +262,7 @@ func _on_color_changed(_color: Color) -> void:
 
 
 func _on_settings_changed() -> void:
+	picks_visible_layers = _settings.pick_visible_layers
 	if _hover_job:
 		_hover_job.cancel()
 	_on_color_changed(State.current_color)
@@ -303,6 +308,11 @@ func open_stroke() -> VoxelEditTransaction:
 
 
 	_edit_context = tx.edit_context
+	_edit_context.reference_frame = null
+	if picks_visible_layers and _paints_existing() and not _erases():
+		var composite := State.get_composite_voxel_frame(State.current_frame)
+		if composite != null and composite != _source_frame:
+			_edit_context.reference_frame = composite
 	return tx
 
 
@@ -408,13 +418,13 @@ func _finish_edit(job: BrushJob) -> void:
 		_source_frame.apply_published(job.changed_chunks, job.edited_frame)
 		State.document._bounds_dirty = true
 		if not job.changed_chunks.is_empty():
-			State.chunks_changed.emit(State.current_frame, job.changed_chunks)
+			State.chunks_changed.emit(State.active_layer_index, State.current_frame, job.changed_chunks)
 
 
 		var affected_cells: Array[Vector3i] = []
 		affected_cells.assign(job.applied_cells.keys())
 		if not affected_cells.is_empty():
-			State.cells_changed.emit(State.current_frame, affected_cells)
+			State.cells_changed.emit(State.active_layer_index, State.current_frame, affected_cells)
 	State.finish_operation(operation_id)
 	Profile.publish(profile_started_us)
 

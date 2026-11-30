@@ -201,7 +201,7 @@ func _document_no_stale() -> void:
 	)
 	step("When the document is replaced", func():
 		var replacement := VoxelDocument.new()
-		replacement.frames[0].set_cell(Vector3i.ZERO, VoxelFrame.material(Color.GREEN))
+		replacement.active_layer().frames[0].set_cell(Vector3i.ZERO, VoxelFrame.material(Color.GREEN))
 		State.document = replacement
 	)
 	await _context_safety([_watch])
@@ -823,7 +823,7 @@ func _wipe_chunk(location: Vector3i) -> void:
 
 func _emit_cells(cells: Array[Vector3i]) -> void:
 	State.document._bounds_dirty = true
-	State.cells_changed.emit(State.current_frame, cells)
+	State.cells_changed.emit(State.active_layer_index, State.current_frame, cells)
 
 
 func _all_locations() -> Array[Vector3i]:

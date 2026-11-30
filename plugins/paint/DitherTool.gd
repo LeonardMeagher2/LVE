@@ -33,7 +33,7 @@ func _apply_pick(target: Vector3i, hit: Vector3i) -> void:
 
 
 func update_visual(pick: PickResult) -> void:
-	var frame := _current_preview_frame()
+	var frame := _current_preview_source()
 	var density := _active_density()
 	if not is_equal_approx(density, _preview_density) \
 			or pick.target != _preview_center or frame != _preview_frame:
@@ -45,7 +45,7 @@ func update_visual(pick: PickResult) -> void:
 
 
 func _cursor_pattern(pattern: Dictionary) -> Dictionary:
-	var frame := _current_preview_frame()
+	var frame := _current_preview_source()
 	var origin := _current_origin()
 	if pattern.is_empty() or frame == null or origin == VoxelPicking.NONE or _last_pick == null:
 		return {}

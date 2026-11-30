@@ -11,6 +11,7 @@
 [ext_resource type="Texture2D" path="res://icons/cross.svg" id="9_cancel"]
 [ext_resource type="PackedScene" path="res://ui/ValueButton/ValueButton.tscn" id="10_value"]
 [ext_resource type="Texture2D" path="res://icons/sphere.svg" id="11_roundness"]
+[ext_resource type="Texture2D" uid="uid://3y5fx3rgs5aa" path="res://icons/eye.svg" id="12_eye"]
 
 [sub_resource type="ButtonGroup" id="OpGroup"]
 
@@ -46,6 +47,13 @@ icon_alignment = 1
 
 [node name="OpSeparator" type="VSeparator" parent="."]
 layout_mode = 2
+
+[node name="PickLayers" type="Button" parent="."]
+layout_mode = 2
+tooltip_text = "Pick from all visible layers. Off picks only the active layer."
+toggle_mode = true
+icon = ExtResource("12_eye")
+icon_alignment = 1
 
 [node name="Smooth" parent="." instance=ExtResource("10_value")]
 layout_mode = 2
@@ -110,6 +118,7 @@ icon_alignment = 1
 [connection signal="pressed" from="Op/Add" to="." method="_on_add_pressed"]
 [connection signal="pressed" from="Op/Subtract" to="." method="_on_subtract_pressed"]
 [connection signal="pressed" from="Op/Intersect" to="." method="_on_intersect_pressed"]
+[connection signal="toggled" from="PickLayers" to="." method="_on_pick_layers_toggled"]
 [connection signal="value_changed" from="Smooth" to="." method="_on_smooth_changed"]
 [connection signal="value_changed" from="Shell" to="." method="_on_shell_changed"]
 [connection signal="value_changed" from="Roundness" to="." method="_on_roundness_changed"]

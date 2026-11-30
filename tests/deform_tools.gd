@@ -22,6 +22,7 @@ var pose_before := {}
 var pose_bent := {}
 var pose_count := 0
 var pose_base := Vector3i.ZERO
+var lower_frame: VoxelFrame
 
 
 func _ready() -> void:
@@ -32,6 +33,7 @@ func _ready() -> void:
 	test("grab moves a selected source outside the selection and follows it", _grab_selection_destination, "grab_selection_destination")
 	test("grab ignores sources and destinations outside the document size", _grab_stops_at_document_edge, "grab_stops_at_document_edge")
 	test("grab without a source changes nothing", _grab_empty, "grab_empty")
+	test("grab reads and writes only the active layer", _grab_layer, "grab_layer")
 	test("a large grab runs on the worker pool and publishes once", _grab_worker, "grab_worker")
 	test("a grab honors the shared size bound past the old cap", _grab_shared_radius, "grab_shared_radius")
 	test("a queued return to the origin closes the edit", _grab_pending_return, "grab_pending_return")
@@ -312,6 +314,52 @@ func _grab_empty() -> void:
 	step("Then nothing changes and no history is recorded", func():
 		expect(frame.count() == 0, "the empty grab changes nothing")
 		expect(not State.undo_redo.has_undo(), "the empty grab adds no history")
+	)
+
+
+func _grab_layer() -> void:
+	step("Given a five-voxel row on the lower layer and a blank active layer", func():
+		_use(_settings.Tools.GRAB)
+		_settings.size = 9
+		_settings.falloff = 0.5
+		_view("top")
+		press = _pos(Vector3.ZERO)
+		anchor = aim(press).target
+		lower_frame = State.document.cel(0, 0)
+		for x in range(0, 5):
+			lower_frame.set_cell(anchor + Vector3i(x, 0, 0), VoxelFrame.material(Color.RED))
+		State.add_layer()
+		State.document.invalidate_bounds()
+		frame = State.get_current_voxel_frame()
+		sync_viewport()
+	)
+	step("When the user presses the visible row", func():
+		_press(_pos(Vector3(anchor)))
+		expect(tool._stroke_tx == null, "the grab opens no edit on the lower layer")
+	)
+	step("Then the lower row stays", func():
+		expect(lower_frame.count() == 5, "the lower layer keeps five voxels")
+		expect(lower_frame.has(anchor), "the lower row stays in place")
+		expect(frame.count() == 0, "the active layer stays empty")
+	)
+	step("Given the same row on the active layer", func():
+		for x in range(0, 5):
+			frame.set_cell(anchor + Vector3i(x, 0, 0), VoxelFrame.material(Color.BLUE))
+		State.document.invalidate_bounds()
+		sync_viewport()
+	)
+	step("When the user drags the active row", func():
+		var drag_pos := _pos(Vector3(anchor + Vector3i(3, 0, 0)))
+		_press(_pos(Vector3(anchor)))
+		expect(tool._stroke_tx != null, "the grab opens an edit on the active layer")
+		expect(tool._sources.size() == 5, "the grab captures the active row")
+		_motion(drag_pos, drag_pos - _pos(Vector3(anchor)))
+		_release(drag_pos)
+	)
+	step("Then only the active layer moves", func():
+		expect(not frame.has(anchor), "the active row leaves its old cell")
+		expect(lower_frame.has(anchor), "the lower row stays")
+		expect(lower_frame.get_color(anchor) == Color.RED, "the lower row keeps its color")
 	)
 
 

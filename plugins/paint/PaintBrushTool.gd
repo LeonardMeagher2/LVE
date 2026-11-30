@@ -104,7 +104,7 @@ func _cursor_uses_world_cells() -> bool:
 func _cursor_world_cells(center: Vector3i, pattern: Dictionary) -> Dictionary:
 	if center == VoxelPicking.NONE or pattern.is_empty():
 		return {}
-	var frame := _current_preview_frame()
+	var frame := _current_preview_source()
 	var context := _current_preview_context()
 	if frame == null or context == null:
 		return {}
@@ -169,7 +169,15 @@ func is_surface_preview_settled() -> bool:
 
 
 func _current_preview_frame() -> VoxelFrame:
-	return _source_frame if _edit != null and _source_frame != null else State.get_current_voxel_frame()
+	if _edit != null and _source_frame != null:
+		return _source_frame
+	return _pick_frame() if picks_visible_layers else State.get_current_voxel_frame()
+
+
+func _current_preview_source() -> VoxelFrame:
+	if _edit_context != null and _edit_context.reference_frame != null:
+		return _edit_context.reference_frame
+	return _current_preview_frame()
 
 
 func _current_preview_context() -> VoxelFrame.EditContext:
@@ -177,7 +185,7 @@ func _current_preview_context() -> VoxelFrame.EditContext:
 
 
 func _preview_key_for(target: Vector3i) -> Array:
-	var frame := _current_preview_frame()
+	var frame := _current_preview_source()
 	var context := _current_preview_context()
 	if context == null:
 		return [frame, target]
@@ -232,11 +240,11 @@ func _pump_surface_preview() -> void:
 		if job.payload != null:
 			$Cursor.submit_prepared(job.payload)
 			_last_world = job.payload.spots
-			_last_world_frame = _current_preview_frame()
+			_last_world_frame = _current_preview_source()
 		else:
 			$Cursor.show_voxels({})
 			_last_world = {}
-			_last_world_frame = _current_preview_frame()
+			_last_world_frame = _current_preview_source()
 	_start_surface_preview()
 
 

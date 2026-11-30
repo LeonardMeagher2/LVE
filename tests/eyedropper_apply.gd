@@ -29,6 +29,7 @@ class WriterTool extends VoxelTool:
 func _ready() -> void:
 	timeout = 30.0
 	test("the eyedropper changes state but publishes no cell change", _eyedropper_is_state_only, "eyedropper_state_only")
+	test("the eyedropper picks from the visible layers", _visible_layer_pick, "eyedropper_visible_layers")
 	test("the base pick publishes the cells of a writer that returns true", _writer_publishes_cells, "writer_publishes_cells")
 	test("a reentrant material callback keeps an unrelated writer notification", _reentrant_callback_keeps_writer, "reentrant_callback_keeps_writer")
 	test("deactivating the eyedropper releases an open press edit", _switch_releases_press, "switch_releases_press")
@@ -101,6 +102,25 @@ func _eyedropper_is_state_only() -> void:
 		expect(State.current_material == before, "undo restores the material before the sample")
 		expect(State.current_palette_index == 0, "undo restores the palette selection")
 		expect(frame.count() == 1 and _same_material(CELL, sampled), "undo keeps the sampled voxel")
+	)
+
+
+func _visible_layer_pick() -> void:
+	step("Given a voxel under a blank active layer", func():
+		frame.set_cell(CELL, sampled)
+		State.add_layer()
+		State.undo_redo.clear_history()
+		tool = EYEDROPPER.instantiate() as VoxelTool
+		add_child(tool)
+	)
+	step("Then the eyedropper picks and samples the visible composite", func():
+		var composite := State.get_composite_voxel_frame(0)
+		expect(composite != null and composite.has(CELL), "the visible composite holds the voxel")
+		expect(tool._pick_frame() == composite, "the eyedropper pick uses the visible composite")
+		expect(tool.open_stroke() != null, "the eyedropper opens its edit")
+		tool._apply_pick(CELL, CELL)
+		tool.close_stroke()
+		expect(State.current_material == sampled, "the eyedropper samples the visible voxel")
 	)
 
 
@@ -206,12 +226,12 @@ func _on_sample_material_changed() -> void:
 		reenter_writer._apply_pick(REENTER_CELL, REENTER_CELL)
 
 
-func _on_cells_changed(_frame: int, affected: Array[Vector3i]) -> void:
+func _on_cells_changed(_layer: int, _frame: int, affected: Array[Vector3i]) -> void:
 	cells_emits += 1
 	changed_cells.append_array(affected)
 
 
-func _on_chunks_changed(_frame: int, _affected: Array[Vector3i]) -> void:
+func _on_chunks_changed(_layer: int, _frame: int, _affected: Array[Vector3i]) -> void:
 	chunks_emits += 1
 
 

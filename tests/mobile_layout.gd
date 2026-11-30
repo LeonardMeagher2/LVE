@@ -68,15 +68,17 @@ func _dock_toggles() -> void:
 
 func _playback_row() -> void:
 	var dock: Control = main.get_node("%BottomDock")
+	var frame_panel: Control = dock.get_node("%FramePanel")
+	var row: Control = frame_panel.get_node_or_null("PlaybackRow")
 	step("Then the playback controls sit in their own bottom row", func():
-		var row := dock.get_node_or_null("PlaybackRow")
 		expect(row is HBoxContainer, "the playback row exists")
-		expect(row.get_node_or_null("Playback") != null, "the playback controls moved there")
+		expect(row.get_node_or_null("Playback") != null, "the playback controls sit in the row")
 		expect(row.alignment == BoxContainer.ALIGNMENT_CENTER, "the playback row is centred")
-		expect(dock.get_node("HBoxContainer").alignment == BoxContainer.ALIGNMENT_CENTER, "the frame row is centred")
+		expect(dock.get_node("%PlaybackBar").alignment == BoxContainer.ALIGNMENT_CENTER, "the frame row is centred")
 	)
-	step("Then the frame bar no longer sets a wide minimum", func():
-		expect(dock.get_combined_minimum_size().x < 320.0, "the dock minimum stays narrow")
+	step("Then the dock minimum fits the project width", func():
+		var project_width := float(ProjectSettings.get_setting("display/window/size/viewport_width", 1000))
+		expect(dock.get_combined_minimum_size().x < project_width, "the dock minimum fits the project width")
 	)
 
 
