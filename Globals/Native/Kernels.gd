@@ -62,6 +62,17 @@ static func finish_surface(groups: PackedInt32Array, polygons: PackedInt32Array,
 	return []
 
 
+static func assign_uvs(patch_ids: PackedInt32Array, patch_data: PackedInt32Array, atlas_width: int, atlas_height: int) -> PackedVector2Array:
+	if not available():
+		_report_missing()
+		return PackedVector2Array()
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("assign_uvs", patch_ids, patch_data, atlas_width, atlas_height)
+	if result is PackedVector2Array:
+		return result
+	return PackedVector2Array()
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

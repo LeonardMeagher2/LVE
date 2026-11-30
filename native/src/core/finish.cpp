@@ -237,4 +237,32 @@ void finish_surface(
 	}
 }
 
+void assign_uvs(
+		const int32_t *p_patch_ids,
+		int64_t p_count,
+		const int32_t *p_patch_data,
+		int p_patch_count,
+		float p_atlas_width,
+		float p_atlas_height,
+		float *r_out) {
+	for (int64_t index = 0; index < p_count; index++) {
+		const int32_t patch = p_patch_ids[index];
+		if (patch < 0 || patch >= p_patch_count || p_atlas_width <= 0.0f || p_atlas_height <= 0.0f) {
+			r_out[index * 2] = 0.0f;
+			r_out[index * 2 + 1] = 0.0f;
+			continue;
+		}
+		const int32_t *data = p_patch_data + (size_t)patch * 4;
+		const float start_x = (float)data[0] / p_atlas_width;
+		const float start_y = (float)data[1] / p_atlas_height;
+		const float end_x = (float)(data[0] + data[2]) / p_atlas_width;
+		const float end_y = (float)(data[1] + data[3]) / p_atlas_height;
+		const float centre_x = (start_x + end_x) * 0.5f;
+		const float centre_y = (start_y + end_y) * 0.5f;
+		r_out[index * 2] = centre_x;
+		r_out[index * 2 + 1] = 1.0f - centre_y;
+	}
+}
+
 } // namespace lve
+

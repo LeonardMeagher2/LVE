@@ -31,4 +31,13 @@ void finish_surface(
 		bool p_corner_mode,
 		MeshData &r_out);
 
+void assign_uvs(
+		const int32_t *p_patch_ids,
+		int64_t p_count,
+		const int32_t *p_patch_data,
+		int p_patch_count,
+		float p_atlas_width,
+		float p_atlas_height,
+		float *r_out);
+
 } // namespace lve

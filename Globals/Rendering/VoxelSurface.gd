@@ -335,6 +335,31 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	return result
 
 
+static func _native_uvs(patch_ids: PackedInt32Array, bake: RefCounted) -> PackedVector2Array:
+	if bake == null or not LVENativeKernels.available():
+		return PackedVector2Array()
+	var patches: Variant = bake.get(&"patches")
+	var atlas_size: Variant = bake.get(&"size")
+	if not (patches is Array) or not (atlas_size is Vector2i):
+		return PackedVector2Array()
+	var size_value: Vector2i = atlas_size
+	if size_value.x <= 0 or size_value.y <= 0:
+		return PackedVector2Array()
+	var patch_list: Array = patches
+	var patch_data := PackedInt32Array()
+	patch_data.resize(patch_list.size() * 4)
+	var cursor := 0
+	for patch: Dictionary in patch_list:
+		var position: Vector2i = patch.position
+		var patch_size: Vector2i = patch.size
+		patch_data[cursor] = position.x
+		patch_data[cursor + 1] = position.y
+		patch_data[cursor + 2] = patch_size.x
+		patch_data[cursor + 3] = patch_size.y
+		cursor += 4
+	return LVENativeKernels.assign_uvs(patch_ids, patch_data, size_value.x, size_value.y)
+
+
 static func _native_finish_mode(groups: Dictionary, use_corner_table: bool, use_corner_normals: bool, projected: bool) -> int:
 	if projected or not LVENativeKernels.available():
 		return 0
@@ -622,6 +647,12 @@ static func _finish_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -
 	if candidate is PackedVector2Array and candidate.size() == patch_ids.size():
 		local_uvs = candidate
 	var uses_local := not local_uvs.is_empty()
+	if not uses_local:
+		var native: PackedVector2Array = _native_uvs(patch_ids, bake)
+		if native.size() == patch_ids.size():
+			target[Mesh.ARRAY_TEX_UV] = native
+			target[Mesh.ARRAY_TEX_UV2] = null
+			return true
 	var uvs := PackedVector2Array()
 	var samples := {}
 	for index in patch_ids.size():

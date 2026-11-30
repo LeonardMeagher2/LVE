@@ -13,7 +13,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 4;
+constexpr int LVE_NATIVE_VERSION = 5;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -21,6 +21,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_greedy", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_greedy);
 	ClassDB::bind_method(D_METHOD("build_snapshot", "offsets", "grids", "sparse_slots", "sparse_values", "materials", "origin_chunk", "slice_axis", "slice_index", "slice_count", "count_reads"), &LVENative::build_snapshot);
 	ClassDB::bind_method(D_METHOD("finish_surface", "groups", "polygons", "points", "indices", "corner_ids", "corner_mode"), &LVENative::finish_surface);
+	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
 }
 
 int LVENative::native_version() const {
@@ -288,4 +289,24 @@ Array LVENative::finish_surface(const PackedInt32Array &p_groups, const PackedIn
 	result.append(indices);
 	result.append(patch_ids);
 	return result;
+}
+
+PackedVector2Array LVENative::assign_uvs(const PackedInt32Array &p_patch_ids, const PackedInt32Array &p_patch_data, int p_atlas_width, int p_atlas_height) const {
+	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
+
+	PackedVector2Array uvs;
+	if (p_patch_data.size() % 4 != 0 || p_atlas_width <= 0 || p_atlas_height <= 0) {
+		return uvs;
+	}
+	const int patch_count = (int)(p_patch_data.size() / 4);
+	uvs.resize(p_patch_ids.size());
+	lve::assign_uvs(
+			p_patch_ids.ptr(),
+			p_patch_ids.size(),
+			p_patch_data.ptr(),
+			patch_count,
+			(float)p_atlas_width,
+			(float)p_atlas_height,
+			reinterpret_cast<float *>(uvs.ptrw()));
+	return uvs;
 }
