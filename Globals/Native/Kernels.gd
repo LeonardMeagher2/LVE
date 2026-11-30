@@ -128,6 +128,17 @@ static func ray_voxel(origin: Vector3, direction: Vector3, bounds: AABB, locatio
 	return []
 
 
+static func search_region(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, materials: Array, seed: Vector3i, target: PackedFloat32Array, connected: bool, slice_axis: int, slice_first: int, slice_count: int, mask: PackedInt32Array, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("search_region", locations, grids, sparse_slots, sparse_values, materials, seed, target, connected, slice_axis, slice_first, slice_count, mask, cancel)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

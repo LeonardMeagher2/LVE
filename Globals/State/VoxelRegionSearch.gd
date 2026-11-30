@@ -115,11 +115,63 @@ static func find(result: Dictionary, frame: VoxelFrame, seed_cell: Vector3i, tar
 		return true
 	if job and not job.checkpoint(0):
 		return false
+	if connected and slice_axis >= 0 and not _in_slice(seed_cell, slice_axis, slice_index, slice_count):
+		return true
+	var native_result: Variant = _native_find(result, frame, seed_cell, target_material, connected, value, selection_mask, job, stream, slice_axis, slice_index, slice_count)
+	if native_result != null:
+		return bool(native_result)
 	if connected:
-		if slice_axis >= 0 and not _in_slice(seed_cell, slice_axis, slice_index, slice_count):
-			return true
 		return _find_connected(result, frame, seed_cell, target_material, value, selection_mask, job, stream, slice_axis, slice_index, slice_count)
 	return _find_occupied(result, frame, target_material, value, selection_mask, job, stream, slice_axis, slice_index, slice_count)
+
+
+static func _native_find(result: Dictionary, frame: VoxelFrame, seed_cell: Vector3i, target_material: PackedFloat32Array, connected: bool, value: Variant, selection_mask: Dictionary, job: VoxelFrame.EditJob, stream: Callable, slice_axis: int, slice_index: int, slice_count: int) -> Variant:
+	if not LVENativeKernels.available():
+		return null
+	var locations := PackedInt32Array()
+	var grids: Array = []
+	var sparse_slots: Array = []
+	var sparse_values: Array = []
+	var materials: Array = []
+	for chunk: VoxelFrame.Chunk in frame.chunks.values():
+		locations.append(chunk.location.x)
+		locations.append(chunk.location.y)
+		locations.append(chunk.location.z)
+		grids.append(chunk.grid)
+		sparse_slots.append(chunk._sparse_slots)
+		sparse_values.append(chunk._sparse_values)
+		materials.append(chunk.materials)
+	var mask_cells := PackedInt32Array()
+	if not selection_mask.is_empty():
+		for cell_position: Vector3i in selection_mask:
+			mask_cells.append(cell_position.x)
+			mask_cells.append(cell_position.y)
+			mask_cells.append(cell_position.z)
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var native_result: Array = LVENativeKernels.search_region(locations, grids, sparse_slots, sparse_values, materials, seed_cell, target_material, connected, slice_axis, slice_index, slice_count, mask_cells, cancel)
+	if native_result.size() != 2:
+		return null
+	var packed: Variant = native_result[1]
+	if not packed is PackedInt32Array:
+		return null
+	var cells: PackedInt32Array = packed
+	var streaming := stream.is_valid()
+	var batch: Array[Vector3i] = []
+	var index := 0
+	while index + 2 < cells.size():
+		var cell_position := Vector3i(cells[index], cells[index + 1], cells[index + 2])
+		index += 3
+		result[cell_position] = value
+		if streaming:
+			batch.append(cell_position)
+			if batch.size() >= STREAM_BATCH:
+				stream.call(batch)
+				batch = []
+				if job != null and not job.checkpoint(index / 3):
+					return false
+	if streaming and not batch.is_empty():
+		stream.call(batch)
+	return int(native_result[0]) != 0
 
 
 static func _find_connected(result: Dictionary, frame: VoxelFrame, seed_cell: Vector3i, target_material: PackedFloat32Array, value: Variant, selection_mask: Dictionary, job: VoxelFrame.EditJob, stream: Callable, slice_axis := -1, slice_index := 0, slice_count := 1) -> bool:

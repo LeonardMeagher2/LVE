@@ -6,6 +6,7 @@
 #include "core/outline.h"
 #include "core/pick.h"
 #include "core/planar.h"
+#include "core/region.h"
 #include "core/snapshot.h"
 
 #include <godot_cpp/classes/geometry2d.hpp>
@@ -18,7 +19,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 9;
+constexpr int LVE_NATIVE_VERSION = 10;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -32,6 +33,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "skip_normals", "collect_dissolve_edges"), &LVENative::build_marching);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
+	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
 }
 
 int LVENative::native_version() const {
@@ -671,5 +673,111 @@ Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, 
 	result.append(hit.hit);
 	result.append(Vector3i(hit.cell[0], hit.cell[1], hit.cell[2]));
 	result.append(Vector3i(hit.entry[0], hit.entry[1], hit.entry[2]));
+	return result;
+}
+
+namespace {
+
+bool region_cancel(void *p_user, int64_t p_completed) {
+	const Callable *cancel = static_cast<const Callable *>(p_user);
+	if (cancel == nullptr || !cancel->is_valid()) {
+		return true;
+	}
+	const Variant value = cancel->call(p_completed);
+	return (bool)value;
+}
+
+} // namespace
+
+Array LVENative::search_region(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_seed, const PackedFloat32Array &p_target, bool p_connected, int p_slice_axis, int p_slice_first, int p_slice_count, const PackedInt32Array &p_mask, const Callable &p_cancel) const {
+	Array result;
+	if (p_locations.size() % 3 != 0 ||
+			p_target.size() != lve::REGION_MATERIAL_STRIDE ||
+			p_mask.size() % 3 != 0) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != chunk_count ||
+			p_sparse_slots.size() != chunk_count ||
+			p_sparse_values.size() != chunk_count ||
+			p_materials.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	std::vector<PackedFloat32Array> material_values((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		const Variant &materials_variant = p_materials[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				materials_variant.get_type() != Variant::PACKED_FLOAT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		material_values[index] = materials_variant;
+		if (grid_values[index].size() != 0 && grid_values[index].size() != lve::REGION_CHUNK_CELLS) {
+			return result;
+		}
+		if (slot_values[index].size() != sparse_values[index].size()) {
+			return result;
+		}
+		if (material_values[index].size() % lve::REGION_MATERIAL_STRIDE != 0) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::RegionChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::RegionChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		chunk.grid_size = grid_values[index].size();
+		chunk.grid = chunk.grid_size > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.sparse_size = slot_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+		chunk.materials = material_values[index].size() > 0 ? material_values[index].ptr() : nullptr;
+		chunk.materials_size = material_values[index].size();
+	}
+
+	const int32_t seed[3] = { p_seed.x, p_seed.y, p_seed.z };
+	std::vector<int32_t> cells;
+	bool done = false;
+	const bool built = lve::search_region(
+			chunks.data(),
+			chunk_count,
+			seed,
+			p_target.ptr(),
+			p_connected,
+			p_slice_axis,
+			p_slice_first,
+			p_slice_count,
+			p_mask.size() > 0 ? p_mask.ptr() : nullptr,
+			p_mask.size(),
+			p_cancel.is_valid() ? region_cancel : nullptr,
+			(void *)&p_cancel,
+			cells,
+			done);
+	if (!built) {
+		return result;
+	}
+
+	PackedInt32Array cell_values;
+	cell_values.resize((int64_t)cells.size());
+	if (!cells.empty()) {
+		std::memcpy(cell_values.ptrw(), cells.data(), cells.size() * sizeof(int32_t));
+	}
+	result.append(done ? 1 : 0);
+	result.append(cell_values);
 	return result;
 }

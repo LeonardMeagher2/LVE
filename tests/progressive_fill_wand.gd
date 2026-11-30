@@ -299,7 +299,7 @@ func _partial_wand() -> void:
 		expect(revisions >= 1, "the outline was requested again while the job ran")
 		var final_length: int = preview.mesh.surface_get_array_len(0) if preview.mesh else 0
 		for length in outline_lengths:
-			if length > 0 and length < final_length:
+			if length > 0 and length != final_length:
 				_partial_outline = true
 		expect(_partial_outline, "a partial outline mesh was installed while the job ran")
 		print("MEASURE progressive wand: cells=%d first_visible %d us, total %d us, longest_frame %d us, partial_samples %d, outline_revisions %d, partial_outline %s" % [

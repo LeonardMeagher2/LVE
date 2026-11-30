@@ -68,6 +68,9 @@ func _run() -> void:
 	step("Then the warmed search A/B medians are reported", func():
 		_measure_ab()
 	)
+	step("Then the 65536-cell fill is timed against the frozen search", func():
+		_measure_large_fill()
+	)
 	step("When a search job is cancelled at entry and mid-work", func():
 		_expect_cancellation()
 	)
@@ -102,6 +105,7 @@ func _run() -> void:
 
 
 func _expect_frozen_reference() -> void:
+	expect(LVENativeKernels.probe() >= 10, "the native region search is loaded")
 	var source := FileAccess.get_file_as_string("res://tests/region_search_reference.gd")
 	for forbidden in ["VoxelRegionSearch", "Globals/State/VoxelRegionSearch"]:
 		expect(not source.contains(forbidden), "the frozen reference never names %s" % forbidden)
@@ -288,6 +292,50 @@ func _measure_ab() -> void:
 			float(reference_median) / maxf(1.0, float(production_median)), reference_times.size(), production_times.size(),
 		])
 	expect(_ab_order.size() == 10, "the A/B set holds ten shapes")
+
+
+func _measure_large_fill() -> void:
+	var cells := {}
+	var material := VoxelFrame.material(Color.RED)
+	for z in 64:
+		for y in 16:
+			for x in 64:
+				cells[Vector3i(x, y, z)] = material
+	var source := _frame_of(cells)
+	var target := source.get_material(Vector3i.ZERO)
+	var replacement := VoxelFrame.material(Color.GREEN)
+	expect(source.count() == 65536, "the large fill fixture holds 65536 cells")
+	var reference_search := _time_min(func():
+		var frame := source.copy_frame()
+		var matches := {}
+		REFERENCE.find(matches, frame, Vector3i.ZERO, target, true, true)
+		_sink = matches.size()
+	, 3)
+	var production_search := _time_min(func():
+		var frame := source.copy_frame()
+		var matches := {}
+		VoxelRegionSearch.find(matches, frame, Vector3i.ZERO, target, true, true)
+		_sink = matches.size()
+	, 3)
+	var reference_fill := _time_min(func():
+		var frame := source.copy_frame()
+		var matches := {}
+		REFERENCE.find(matches, frame, Vector3i.ZERO, target, true, replacement)
+		frame.set_cells(matches, null, replacement)
+		_sink = frame.count()
+	, 3)
+	var production_fill := _time_min(func():
+		var frame := source.copy_frame()
+		var matches := {}
+		VoxelRegionSearch.find(matches, frame, Vector3i.ZERO, target, true, replacement)
+		frame.set_cells(matches, null, replacement)
+		_sink = frame.count()
+	, 3)
+	print("MEASURE large fill: cells=65536 search reference %d us, production %d us, gain %.2fx; fill reference %d us, production %d us, gain %.2fx; samples=3" % [
+		reference_search, production_search, float(reference_search) / maxf(1.0, float(production_search)),
+		reference_fill, production_fill, float(reference_fill) / maxf(1.0, float(production_fill)),
+	])
+	expect(_sink == 65536, "the large fill covers every cell")
 
 
 func _time_reference(source: VoxelFrame, seed_cell: Vector3i, target: PackedFloat32Array, connected: bool, mask: Dictionary) -> int:
