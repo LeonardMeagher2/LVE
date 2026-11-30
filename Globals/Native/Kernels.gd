@@ -84,6 +84,17 @@ static func planar_loops(points: PackedInt32Array) -> Array:
 	return []
 
 
+static func region_polygons(cells: PackedInt32Array, protected_points: PackedInt32Array, prepared_points: PackedVector2Array, prepared_counts: PackedInt32Array, prepared_units: bool) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("region_polygons", cells, protected_points, prepared_points, prepared_counts, prepared_units)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

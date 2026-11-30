@@ -419,10 +419,83 @@ static var profile := false
 
 static func _triangulate_task(index: int, context: Dictionary) -> void:
 	var group: Dictionary = context["work"][index]
-	var polygons: Array = REGION.triangulate(group.cells, context["protected"][index], context["raw"], group.raw_loops, group.unit_loops)
+	var polygons: Array = _group_polygons(group, context["protected"][index], context["raw"])
 	context["lock"].lock()
 	context["results"][index] = polygons
 	context["lock"].unlock()
+
+
+static func _group_polygons(group: Dictionary, protected: Dictionary, raw: Callable) -> Array:
+	if not group.unit_loops:
+		var native := _native_polygons(group, protected, raw)
+		if not native.is_empty():
+			return native
+	return REGION.triangulate(group.cells, protected, raw, group.raw_loops, group.unit_loops)
+
+
+static func _native_polygons(group: Dictionary, protected: Dictionary, raw: Callable) -> Array:
+	var polygons: Array = []
+	if not LVENativeKernels.available():
+		return polygons
+	if raw.is_valid() and not raw.call(0):
+		return polygons
+	var cells: Dictionary = group.cells
+	if cells.is_empty():
+		return polygons
+	var cell_points := PackedInt32Array()
+	cell_points.resize(cells.size() * 2)
+	var cursor := 0
+	for cell: Vector2i in cells:
+		cell_points[cursor] = cell.x
+		cell_points[cursor + 1] = cell.y
+		cursor += 2
+	var protected_points := PackedInt32Array()
+	protected_points.resize(protected.size() * 2)
+	cursor = 0
+	for point: Vector2i in protected:
+		protected_points[cursor] = point.x
+		protected_points[cursor + 1] = point.y
+		cursor += 2
+	var prepared_points := PackedVector2Array()
+	var prepared_counts := PackedInt32Array()
+	for loop: PackedVector2Array in group.raw_loops:
+		prepared_counts.append(loop.size())
+		prepared_points.append_array(loop)
+	var result: Array = LVENativeKernels.region_polygons(cell_points, protected_points, prepared_points, prepared_counts, group.unit_loops)
+	if result.size() != 6:
+		return polygons
+	if not (result[0] is PackedVector2Array) or not (result[1] is PackedInt32Array):
+		return polygons
+	if not (result[2] is PackedInt32Array) or not (result[3] is PackedInt32Array):
+		return polygons
+	if not (result[4] is PackedInt32Array) or not (result[5] is PackedInt32Array):
+		return polygons
+	var points: PackedVector2Array = result[0]
+	var indices: PackedInt32Array = result[1]
+	var point_offsets: PackedInt32Array = result[2]
+	var point_counts: PackedInt32Array = result[3]
+	var index_offsets: PackedInt32Array = result[4]
+	var index_counts: PackedInt32Array = result[5]
+	if point_offsets.size() != point_counts.size():
+		return polygons
+	if point_offsets.size() != index_offsets.size() or index_offsets.size() != index_counts.size():
+		return polygons
+	for polygon_index in point_offsets.size():
+		var point_start: int = point_offsets[polygon_index]
+		var point_count: int = point_counts[polygon_index]
+		var index_start: int = index_offsets[polygon_index]
+		var index_count: int = index_counts[polygon_index]
+		if point_count <= 0 or point_start < 0 or point_start + point_count > points.size():
+			polygons.clear()
+			return polygons
+		if index_count <= 0 or index_start < 0 or index_start + index_count > indices.size():
+			polygons.clear()
+			return polygons
+		polygons.append({
+			"points": points.slice(point_start, point_start + point_count),
+			"indices": indices.slice(index_start, index_start + index_count),
+		})
+	return polygons
 
 
 static func _profile_add(key: String, started: int) -> void:

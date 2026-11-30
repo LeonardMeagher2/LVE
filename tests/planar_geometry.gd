@@ -43,6 +43,9 @@ var native_error := ""
 var native_cases := 0
 var native_loops_total := 0
 
+var polygons_error := ""
+var polygons_cases := 0
+
 
 func _ready() -> void:
 	timeout = 300.0
@@ -52,6 +55,7 @@ func _ready() -> void:
 	timeout = 30.0
 	test("planar regions preserve occupied cells, holes, and boundary vertices", _planar_regions, "planar_regions")
 	test("the native loop kernel matches the GDScript region on every fixture", _planar_native, "planar_native_loops", {"timeout": 60.0})
+	test("the native polygon kernel matches the GDScript region on every fixture", _planar_native_polygons, "planar_native_polygons", {"timeout": 120.0})
 
 
 func before_test() -> void:
@@ -83,6 +87,8 @@ func before_test() -> void:
 	native_error = ""
 	native_cases = 0
 	native_loops_total = 0
+	polygons_error = ""
+	polygons_cases = 0
 
 
 func _planar_cleanup() -> void:
@@ -1000,7 +1006,14 @@ func _native_fixtures() -> Array[Dictionary]:
 	fixtures.append({"cells": _notch(), "label": "corner notch"})
 	fixtures.append({"cells": _rectangle(Vector2i.ZERO, Vector2i(16, 16)), "label": "solid sixteen by sixteen"})
 	fixtures.append({"cells": _wall80(), "label": "tall wall"})
+	fixtures.append({"cells": _band_hole(), "label": "seventy-wide band with a one-cell hole"})
 	return fixtures
+
+
+func _band_hole() -> Dictionary:
+	var cells := _rectangle(Vector2i.ZERO, Vector2i(70, 3))
+	cells.erase(Vector2i(35, 1))
+	return cells
 
 
 func _limit_row() -> Dictionary:
@@ -1021,3 +1034,56 @@ func _scattered_cells(count: int) -> Dictionary:
 	for index in count:
 		cells[Vector2i((index * 37) % 200 - 100, (index * 61) % 200 - 100)] = true
 	return cells
+
+
+func _planar_native_polygons() -> void:
+	step("Given every mask, the edge fixtures, and the native fixtures", func():
+		_build_cases()
+		native_fixtures = cases.duplicate()
+		native_fixtures.append_array(_native_fixtures())
+		expect(native_fixtures.size() >= 540, "the fixtures cover every mask and both loop paths")
+	)
+	step("When the native region builder and the GDScript region run on each fixture", func():
+		polygons_error = ""
+		polygons_cases = 0
+		for entry: Dictionary in native_fixtures:
+			_check_native_polygons(entry["cells"], entry.get("protected", {}), entry["label"])
+	)
+	step("Then every polygon point, index, and order matches", func():
+		expect(LVENativeKernels.available(), "the native extension is loaded")
+		expect(polygons_cases >= 1600, "every fixture ran in each prepared mode")
+		expect(polygons_error.is_empty(), "the native polygons equal the GDScript polygons on %d runs%s" % [polygons_cases, _detail(polygons_error)])
+	)
+
+
+func _check_native_polygons(cells: Dictionary, protected: Dictionary, label: String) -> void:
+	var loops: Array[PackedVector2Array] = REGION.raw_loops(cells)
+	var units := not loops.is_empty() and REGION._all_unit_squares(loops)
+	var modes: Array[Dictionary] = [
+		{"loops": [], "units": false, "text": "no prepared loops"},
+		{"loops": loops, "units": units, "text": "prepared loops"},
+		{"loops": loops, "units": false, "text": "prepared loops without the unit flag"},
+	]
+	for mode: Dictionary in modes:
+		var prepared: Array = mode["loops"]
+		var group := {"cells": cells, "raw_loops": prepared, "unit_loops": mode["units"]}
+		var expected: Array = REGION.triangulate(cells, protected, Callable(), prepared, mode["units"])
+		var actual: Array = SURFACE._native_polygons(group, protected, Callable())
+		polygons_cases += 1
+		if not polygons_error.is_empty():
+			continue
+		if actual.is_empty() and not expected.is_empty():
+			polygons_error = "%s (%s): the kernel returned no polygons" % [label, mode["text"]]
+			continue
+		if actual != expected:
+			polygons_error = "%s (%s): native %s versus GDScript %s" % [label, mode["text"], _polygon_shape(actual), _polygon_shape(expected)]
+
+
+func _polygon_shape(polygons: Array) -> String:
+	var sizes := PackedInt32Array()
+	for polygon: Dictionary in polygons:
+		var points: PackedVector2Array = polygon["points"]
+		var indices: PackedInt32Array = polygon["indices"]
+		sizes.append(points.size())
+		sizes.append(indices.size())
+	return "%d polygons %s" % [polygons.size(), str(sizes)]

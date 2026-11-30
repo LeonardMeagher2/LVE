@@ -5,6 +5,7 @@
 #include "core/planar.h"
 #include "core/snapshot.h"
 
+#include <godot_cpp/classes/geometry2d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -14,7 +15,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 6;
+constexpr int LVE_NATIVE_VERSION = 7;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -24,6 +25,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("finish_surface", "groups", "polygons", "points", "indices", "corner_ids", "corner_mode"), &LVENative::finish_surface);
 	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
+	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 }
 
 int LVENative::native_version() const {
@@ -354,5 +356,109 @@ Array LVENative::planar_loops(const PackedInt32Array &p_points) const {
 
 	result.append(points);
 	result.append(counts);
+	return result;
+}
+
+namespace {
+
+void triangulate_polygon_engine(const lve::Vec2 *p_points, int32_t p_point_count, std::vector<int32_t> &r_indices) {
+	r_indices.clear();
+	if (p_point_count <= 0 || p_points == nullptr) {
+		return;
+	}
+	PackedVector2Array polygon;
+	polygon.resize(p_point_count);
+	Vector2 *values = polygon.ptrw();
+	for (int32_t index = 0; index < p_point_count; index++) {
+		values[index] = Vector2(p_points[index].x, p_points[index].y);
+	}
+	const PackedInt32Array source = Geometry2D::get_singleton()->triangulate_polygon(polygon);
+	const int64_t count = source.size();
+	if (count <= 0) {
+		return;
+	}
+	const int32_t *source_values = source.ptr();
+	r_indices.assign(source_values, source_values + count);
+}
+
+} // namespace
+
+Array LVENative::region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const {
+	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
+
+	Array result;
+	if (p_cells.size() % 2 != 0 || p_protected.size() % 2 != 0) {
+		return result;
+	}
+
+	std::vector<lve::RegionPolygon> polygons;
+	const bool built = lve::region_polygons(
+			p_cells.size() > 0 ? p_cells.ptr() : nullptr,
+			p_cells.size() / 2,
+			p_protected.size() > 0 ? p_protected.ptr() : nullptr,
+			p_protected.size() / 2,
+			p_prepared_points.size() > 0 ? reinterpret_cast<const float *>(p_prepared_points.ptr()) : nullptr,
+			p_prepared_points.size(),
+			p_prepared_counts.size() > 0 ? p_prepared_counts.ptr() : nullptr,
+			p_prepared_counts.size(),
+			p_prepared_units,
+			&triangulate_polygon_engine,
+			polygons);
+	if (!built) {
+		return result;
+	}
+
+	int64_t total_points = 0;
+	int64_t total_indices = 0;
+	for (size_t index = 0; index < polygons.size(); index++) {
+		total_points += (int64_t)polygons[index].points.size();
+		total_indices += (int64_t)polygons[index].indices.size();
+	}
+
+	const int64_t polygon_count = (int64_t)polygons.size();
+	PackedVector2Array points;
+	points.resize(total_points);
+	PackedInt32Array indices;
+	indices.resize(total_indices);
+	PackedInt32Array point_offsets;
+	point_offsets.resize(polygon_count);
+	PackedInt32Array point_counts;
+	point_counts.resize(polygon_count);
+	PackedInt32Array index_offsets;
+	index_offsets.resize(polygon_count);
+	PackedInt32Array index_counts;
+	index_counts.resize(polygon_count);
+
+	Vector2 *point_values = total_points > 0 ? points.ptrw() : nullptr;
+	int32_t *index_values = total_indices > 0 ? indices.ptrw() : nullptr;
+	int32_t *point_offset_values = polygon_count > 0 ? point_offsets.ptrw() : nullptr;
+	int32_t *point_count_values = polygon_count > 0 ? point_counts.ptrw() : nullptr;
+	int32_t *index_offset_values = polygon_count > 0 ? index_offsets.ptrw() : nullptr;
+	int32_t *index_count_values = polygon_count > 0 ? index_counts.ptrw() : nullptr;
+
+	int64_t point_cursor = 0;
+	int64_t index_cursor = 0;
+	for (size_t index = 0; index < polygons.size(); index++) {
+		const lve::RegionPolygon &polygon = polygons[index];
+		point_offset_values[index] = (int32_t)point_cursor;
+		point_count_values[index] = (int32_t)polygon.points.size();
+		index_offset_values[index] = (int32_t)index_cursor;
+		index_count_values[index] = (int32_t)polygon.indices.size();
+		for (size_t point = 0; point < polygon.points.size(); point++) {
+			point_values[point_cursor] = Vector2(polygon.points[point].x, polygon.points[point].y);
+			point_cursor++;
+		}
+		for (size_t value = 0; value < polygon.indices.size(); value++) {
+			index_values[index_cursor] = polygon.indices[value];
+			index_cursor++;
+		}
+	}
+
+	result.append(points);
+	result.append(indices);
+	result.append(point_offsets);
+	result.append(point_counts);
+	result.append(index_offsets);
+	result.append(index_counts);
 	return result;
 }
