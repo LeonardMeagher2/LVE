@@ -4,6 +4,7 @@ extends RefCounted
 
 const CHECKPOINT_INTERVAL := 4096
 const SURFACE_CELL_REACH := 2
+const SURFACE_CELL_OVERLAP := SURFACE_CELL_REACH + 1
 
 var compared_chunks := 0
 var skipped_chunks := 0
@@ -135,7 +136,7 @@ func _mark(cell: Vector3i) -> void:
 	changed_minimum = changed_minimum.min(cell)
 	changed_maximum = changed_maximum.max(cell)
 	var size := VoxelFrame.CHUNK_SIZE
-	var low := Vector3i(ceili(float(cell.x - size) / size), ceili(float(cell.y - size) / size), ceili(float(cell.z - size) / size))
+	var low := Vector3i(ceili(float(cell.x - size - SURFACE_CELL_OVERLAP) / size), ceili(float(cell.y - size - SURFACE_CELL_OVERLAP) / size), ceili(float(cell.z - size - SURFACE_CELL_OVERLAP) / size))
 	var high := Vector3i(floori(float(cell.x + SURFACE_CELL_REACH) / size), floori(float(cell.y + SURFACE_CELL_REACH) / size), floori(float(cell.z + SURFACE_CELL_REACH) / size))
 	for z in range(low.z, high.z + 1):
 		for y in range(low.y, high.y + 1):

@@ -169,7 +169,6 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
-	var local_uvs := PackedVector2Array()
 	var protect_started := Time.get_ticks_usec()
 	var protected := _protect_groups(groups, checkpoint, raw, projected)
 	_profile_add("protect", protect_started)
@@ -190,35 +189,20 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 		corner_seen.resize(corner_count)
 		use_corner_table = true
 	var vertex_map := PackedInt32Array()
-	var image_started := Time.get_ticks_usec()
-	if projected:
-		var group_index := 0
-		for group: Dictionary in groups.values():
-			if not checkpoint.call(group_index):
-				return []
-			var cells: Dictionary = group.cells
-			var min_cell := Vector2i(1 << 30, 1 << 30)
-			var max_cell := Vector2i(-(1 << 30), -(1 << 30))
-			for cell: Vector2i in cells:
-				min_cell = min_cell.min(cell)
-				max_cell = max_cell.max(cell)
-			group.patch = group_index
-			group.cell_origin = min_cell
-			group.patch_size = max_cell - min_cell + Vector2i.ONE
-			group_index += 1
-	_profile_add("image", image_started)
 	var vertices_started := Time.get_ticks_usec()
+	var group_index := 0
 	for group: Dictionary in groups.values():
 		if not checkpoint.call(0):
 			return []
 		var plane: Vector3i = group.plane
 		var patch: int
 		if projected:
-			patch = group.patch
+			patch = group_index
 		else:
 			patch = bake.add_patch(group.material, Vector2i.ONE, checkpoint)
 			if patch < 0:
 				return []
+		group_index += 1
 		var fallback_normal := Vector3.ZERO
 		fallback_normal[plane.x] = plane.y
 		var flat: bool = not use_corner_normals and group.normals.is_empty()
@@ -303,9 +287,8 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 						group_vertices[dbl] = existing
 						positions.append(position)
 						normals.append(fallback_normal)
-						patch_ids.append(patch)
-						if projected:
-							local_uvs.append(_plane_uv(group, point))
+						if not projected:
+							patch_ids.append(patch)
 					vertex_map.append(existing)
 				else:
 					var key := [dbl, normal, patch]
@@ -328,9 +311,8 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 								position.y = point.y - 0.5
 						positions.append(position)
 						normals.append(normal)
-						patch_ids.append(patch)
-						if projected:
-							local_uvs.append(_plane_uv(group, point))
+						if not projected:
+							patch_ids.append(patch)
 					vertex_map.append(existing)
 			var offset := 0
 			var index_count: int = polygon.indices.size()
@@ -343,16 +325,8 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	result[Mesh.ARRAY_NORMAL] = normals
 	result[Mesh.ARRAY_INDEX] = indices
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
-	if projected:
-		result[Mesh.ARRAY_TEX_UV2] = local_uvs
 	_profile_add("vertices", vertices_started)
 	return result
-
-
-static func _plane_uv(group: Dictionary, point: Vector2) -> Vector2:
-	var origin: Vector2i = group.cell_origin
-	var texel_size: Vector2i = group.patch_size
-	return (point - Vector2(origin)) / Vector2(texel_size)
 
 
 static var profile := false

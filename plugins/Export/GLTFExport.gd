@@ -85,7 +85,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		for frame_index in frames.size():
 			var frame := frames[frame_index]
 			if mesh_style == 1:
-				pending.append({"frame": frame, "frame_index": frame_index, "entries": _marching_entries(frame)})
+				pending.append({"frame": frame, "frame_index": frame_index, "entries": _marching_entries(frame, frame_index == 0)})
 				completed += frame.chunks.size()
 				continue
 			if frame_diff != null:
@@ -179,6 +179,8 @@ class ExportJob extends VoxelFrame.EditJob:
 				baked = _blocky_charts(welded, frames[frame_index])
 				if error != OK:
 					return
+			if frame_diff != null and smooth_normals:
+				_apply_blocky_normals(baked, frames[frame_index])
 			frame_surfaces[frame_index] = baked
 			_profile_add("chart", chart_started)
 			uv_vertex_count += baked[Mesh.ARRAY_VERTEX].size()
@@ -259,14 +261,12 @@ class ExportJob extends VoxelFrame.EditJob:
 		_task_lock.unlock()
 
 
-	func _marching_entries(frame: VoxelFrame) -> Array:
+	func _marching_entries(frame: VoxelFrame, first_frame: bool) -> Array:
 		var entries: Array = []
 		for chunk_location: Vector3i in frame.chunks.keys():
-			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
-			var needs_shape := not (chunk_stable and chunk_shape_cache.has(chunk_location))
-			var needs_reference := not (chunk_stable and chunk_reference_cache.has(chunk_location))
-			if needs_shape or needs_reference:
-				entries.append([chunk_location, needs_shape, needs_reference])
+			if not first_frame and frame_diff != null and frame_diff.is_chunk_stable(chunk_location):
+				continue
+			entries.append([chunk_location, true, true])
 		return entries
 
 
@@ -334,15 +334,22 @@ class ExportJob extends VoxelFrame.EditJob:
 			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
 			var pair: Array = built.get(chunk_location, [])
 			var shape: Array
-			if chunk_stable and chunk_shape_cache.has(chunk_location):
-				shape = chunk_shape_cache[chunk_location] as Array
+			var reference: Array
+			if pair.is_empty():
+				shape = chunk_shape_cache.get(chunk_location, []) as Array
+				reference = chunk_reference_cache.get(chunk_location, []) as Array
+				if shape.is_empty() or reference.is_empty():
+					error = ERR_UNAVAILABLE
+					return
 			else:
-				shape = pair[0]
+				shape = pair[0] as Array
+				reference = pair[1] as Array
+				if pair.size() > 3:
+					shape_us_total += int(pair[2])
+					reference_us_total += int(pair[3])
 				if chunk_stable:
 					chunk_shape_cache[chunk_location] = shape
-			if pair.size() > 3:
-				shape_us_total += int(pair[2])
-				reference_us_total += int(pair[3])
+					chunk_reference_cache[chunk_location] = reference
 			var source_positions: PackedVector3Array = shape[0]
 			if not source_positions.is_empty():
 				var first_vertex := positions.size()
@@ -353,13 +360,6 @@ class ExportJob extends VoxelFrame.EditJob:
 				var source_indices: PackedInt32Array = shape[3]
 				for triangle_index: int in source_indices:
 					indices.append(first_vertex + triangle_index)
-			var reference: Array
-			if chunk_stable and chunk_reference_cache.has(chunk_location):
-				reference = chunk_reference_cache[chunk_location] as Array
-			else:
-				reference = pair[1]
-				if chunk_stable:
-					chunk_reference_cache[chunk_location] = reference
 			var chunk_positions: PackedVector3Array = reference[0]
 			var chunk_indices: PackedInt32Array = reference[1]
 			var chunk_values: PackedFloat32Array = reference[2]
@@ -388,6 +388,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		colors = welded[2]
 		vertex_materials = welded[3]
 		indices = welded[4]
+		payload["full_normals"] = _weld_normals(positions, normals) if smooth_normals and frame_diff != null else {}
 		payload["reference_positions"] = reference_positions
 		payload["reference_indices"] = reference_indices
 		payload["reference_values"] = reference_values
@@ -451,7 +452,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if payload["use_cached_charts"]:
 			return
 		CHART.set_profile(profile and chart_profile, chart_verbose)
-		var job := CHART.prepare_job(payload["positions"], payload["normals"], payload["indices"], PackedInt32Array(), PackedFloat32Array(), payload["frame"], checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], payload["stable_triangles"])
+		var job := CHART.prepare_job(payload["positions"], payload["normals"], payload["indices"], PackedInt32Array(), PackedFloat32Array(), payload["frame"], checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], payload["stable_triangles"], {}, thread_budget)
 		if job.is_empty():
 			error = ERR_UNAVAILABLE
 			return
@@ -494,7 +495,7 @@ class ExportJob extends VoxelFrame.EditJob:
 			if not dynamic_indices.is_empty():
 				var dynamic_positions: PackedVector3Array = dynamic_mesh[0]
 				var dynamic_normals: PackedVector3Array = dynamic_mesh[1]
-				dynamic_baked = CHART.build(dynamic_positions, dynamic_normals, dynamic_indices, PackedInt32Array(), PackedFloat32Array(), payload["frame"], shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"])
+				dynamic_baked = CHART.build(dynamic_positions, dynamic_normals, dynamic_indices, PackedInt32Array(), PackedFloat32Array(), payload["frame"], shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], PackedByteArray(), {}, thread_budget)
 			baked = _combine_chart_arrays(static_chart_cache, dynamic_baked)
 		else:
 			baked = CHART.commit_job(payload["chart_job"], shared_atlas, checkpoint)
@@ -506,8 +507,49 @@ class ExportJob extends VoxelFrame.EditJob:
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE
 			return [Vector3.ZERO, Vector3.ZERO, 0]
+		if smooth_normals and frame_diff != null:
+			_apply_normals(baked, payload["full_normals"])
 		frame_surfaces.append(baked)
 		return [payload["min"], payload["max"], baked[Mesh.ARRAY_VERTEX].size()]
+
+
+	func _weld_normals(positions: PackedVector3Array, normals: PackedVector3Array) -> Dictionary:
+		var result := {}
+		for vertex in positions.size():
+			result[_position_key(positions[vertex])] = normals[vertex]
+		return result
+
+
+	func _apply_normals(arrays: Array, values: Dictionary) -> void:
+		if values.is_empty():
+			return
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		if normals.size() != positions.size():
+			return
+		for vertex in positions.size():
+			var normal: Variant = values.get(_position_key(positions[vertex]))
+			if normal is Vector3:
+				normals[vertex] = normal
+		arrays[Mesh.ARRAY_NORMAL] = normals
+
+
+	func _apply_blocky_normals(arrays: Array, frame: VoxelFrame) -> void:
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		if normals.size() != positions.size():
+			return
+		var values := {}
+		for vertex in positions.size():
+			var key := _position_key(positions[vertex])
+			var value: Variant = values.get(key)
+			if value == null:
+				value = SURFACE._corner_normal(frame, positions[vertex])
+				values[key] = value
+			var normal: Vector3 = value
+			if not normal.is_zero_approx():
+				normals[vertex] = normal
+		arrays[Mesh.ARRAY_NORMAL] = normals
 
 
 	func _is_point_stable(point: Vector3) -> bool:
@@ -832,7 +874,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if geometry[Mesh.ARRAY_VERTEX].is_empty():
 			return []
 		var chart_started := Time.get_ticks_usec()
-		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals, null, PackedByteArray(), surface.cell_materials)
+		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals, null, PackedByteArray(), surface.cell_materials, thread_budget)
 		_profile_add("blocky_chart", chart_started)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE

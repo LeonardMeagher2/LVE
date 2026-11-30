@@ -43,7 +43,7 @@ func _changed_cells() -> void:
 		expect(diff.changed_minimum == Vector3i(1, 0, 0), "the bounds start at the first change")
 		expect(diff.changed_maximum == Vector3i(3, 0, 0), "the bounds end at the last change")
 		expect(not diff.is_chunk_stable(Vector3i(0, 0, 0)), "the changed chunk is unstable")
-		expect(diff.is_chunk_stable(Vector3i(-1, 0, 0)), "a chunk outside the sample reach stays stable")
+		expect(not diff.is_chunk_stable(Vector3i(-1, 0, 0)), "the previous chunk stays inside the sample reach")
 		expect(diff.is_chunk_stable(Vector3i(1, 0, 0)), "the next chunk stays stable")
 		expect(diff.is_chunk_stable(Vector3i(3, 0, 0)), "a distant chunk stays stable")
 	)
@@ -133,6 +133,18 @@ func _chunk_reach() -> void:
 	step("Then only the owning chunk changes", func():
 		expect(not diff.is_chunk_stable(Vector3i(0, 0, 0)), "the owning chunk changes")
 		expect(diff.is_chunk_stable(Vector3i(-1, 0, 0)), "the neighbour chunk stays stable")
+	)
+	step("Given a changed cell three voxels inside a chunk boundary", func():
+		first = VoxelFrame.new()
+		second = VoxelFrame.new()
+		first.set_cell(Vector3i(3, 0, 0), VoxelFrame.material(Color.RED))
+		diff = DIFF.new()
+		diff.compare([first, second])
+	)
+	step("Then the overlap still reaches the previous chunk", func():
+		expect(not diff.is_chunk_stable(Vector3i(0, 0, 0)), "the cell's chunk changes")
+		expect(not diff.is_chunk_stable(Vector3i(-1, 0, 0)), "the previous chunk stays inside the overlap")
+		expect(diff.is_chunk_stable(Vector3i(1, 0, 0)), "the next chunk stays stable")
 	)
 
 

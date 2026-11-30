@@ -49,25 +49,23 @@ func _ensure_tree() -> void:
 	if _tree_built:
 		return
 	_tree_lock.lock()
-	if _tree_built:
-		_tree_lock.unlock()
-		return
-	_tree_built = true
-	var triangle_count := indices.size() / 3
-	if triangle_count == 0 or values.size() != positions.size() * STRIDE:
-		_tree_lock.unlock()
-		return
-	var centroid_started := Time.get_ticks_usec() if profile else 0
-	_order.resize(triangle_count)
-	_centroids.resize(triangle_count)
-	for triangle in triangle_count:
-		_order[triangle] = triangle
-		_centroids[triangle] = (positions[indices[triangle * 3]] + positions[indices[triangle * 3 + 1]] + positions[indices[triangle * 3 + 2]]) / 3.0
-	var centroid_us := Time.get_ticks_usec() - centroid_started if profile else 0
-	var node_started := Time.get_ticks_usec() if profile else 0
-	_build_node(0, triangle_count)
-	if profile:
-		print("MEASURE reference_profile: triangles=%d centroids_ms=%d tree_ms=%d nodes=%d" % [triangle_count, centroid_us / 1000, (Time.get_ticks_usec() - node_started) / 1000, _node_count.size()])
+	if not _tree_built:
+		var triangle_count := indices.size() / 3
+		if triangle_count == 0 or values.size() != positions.size() * STRIDE:
+			_tree_built = true
+		else:
+			var centroid_started := Time.get_ticks_usec() if profile else 0
+			_order.resize(triangle_count)
+			_centroids.resize(triangle_count)
+			for triangle in triangle_count:
+				_order[triangle] = triangle
+				_centroids[triangle] = (positions[indices[triangle * 3]] + positions[indices[triangle * 3 + 1]] + positions[indices[triangle * 3 + 2]]) / 3.0
+			var centroid_us := Time.get_ticks_usec() - centroid_started if profile else 0
+			var node_started := Time.get_ticks_usec() if profile else 0
+			_build_node(0, triangle_count)
+			if profile:
+				print("MEASURE reference_profile: triangles=%d centroids_ms=%d tree_ms=%d nodes=%d" % [triangle_count, centroid_us / 1000, (Time.get_ticks_usec() - node_started) / 1000, _node_count.size()])
+			_tree_built = true
 	_tree_lock.unlock()
 
 

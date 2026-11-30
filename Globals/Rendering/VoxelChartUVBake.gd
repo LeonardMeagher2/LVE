@@ -25,15 +25,15 @@ static func set_profile(value: bool, verbose_value := false) -> void:
 	verbose = verbose_value
 
 
-static func build(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field := false, material_reference = null, stable_triangles := PackedByteArray(), surface_materials: Dictionary = {}) -> Array:
-	var job := prepare_job(positions, normals, indices, corner_materials, material_table, frame, checkpoint, density, smooth_field, material_reference, stable_triangles, surface_materials)
+static func build(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, atlas: RefCounted, checkpoint: Callable, density: float, smooth_field := false, material_reference = null, stable_triangles := PackedByteArray(), surface_materials: Dictionary = {}, thread_budget := 0) -> Array:
+	var job := prepare_job(positions, normals, indices, corner_materials, material_table, frame, checkpoint, density, smooth_field, material_reference, stable_triangles, surface_materials, thread_budget)
 	if job.is_empty():
 		return []
 	bake_job(job)
 	return commit_job(job, atlas, checkpoint)
 
 
-static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, checkpoint: Callable, density: float, smooth_field: bool, material_reference, stable_triangles: PackedByteArray, surface_materials: Dictionary = {}) -> Dictionary:
+static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Array, indices: PackedInt32Array, corner_materials: PackedInt32Array, material_table: PackedFloat32Array, frame: VoxelFrame, checkpoint: Callable, density: float, smooth_field: bool, material_reference, stable_triangles: PackedByteArray, surface_materials: Dictionary = {}, thread_budget := 0) -> Dictionary:
 	var triangle_count := indices.size() / 3
 	if triangle_count == 0 or positions.is_empty():
 		return {}
@@ -101,6 +101,7 @@ static func prepare_job(positions: PackedVector3Array, normals: PackedVector3Arr
 			"task_sum": 0,
 			"task_max": 0,
 			"task_count": 0,
+			"thread_budget": thread_budget,
 		},
 	}
 
@@ -109,7 +110,11 @@ static func bake_job(job: Dictionary) -> void:
 	var charts: Array = job["charts"]
 	var context: Dictionary = job["context"]
 	if charts.size() > 1:
-		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), charts.size(), -1, true, "bake charts")
+		var budget: int = int(context.get("thread_budget", 0))
+		var tasks := -1
+		if budget > 0:
+			tasks = clampi(charts.size(), 1, budget)
+		var group := WorkerThreadPool.add_group_task(_bake_chart_task.bind(context), charts.size(), tasks, true, "bake charts")
 		WorkerThreadPool.wait_for_group_task_completion(group)
 		return
 	_bake_chart_task(0, context)

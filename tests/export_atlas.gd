@@ -24,6 +24,8 @@ func _ready() -> void:
 	test("material chamfers bake from the moved source surface", _material_chamfer)
 	test("static voxels keep their atlas UVs across animation frames", _stable_uvs, "stable_uvs", {"timeout": 30.0})
 	test("static blocky voxels keep their atlas UVs across animation frames", _stable_blocky_uvs, "stable_blocky_uvs", {"timeout": 30.0})
+	test("a stable chunk does not keep a removed voxel", _stale_chunk, "stale_chunk", {"timeout": 30.0})
+	test("static and dynamic surfaces keep one normal at the seam", _split_normals, "split_normals", {"timeout": 30.0})
 	test("the chart projection preserves texel density and face orientation", _texel_density, "texel_density")
 	test("a thin triangle bleeds its own material into the atlas margin", _triangle_bleed, "triangle_bleed")
 	test("a chart edge keeps its own material in the gutter", _cover_edge_material, "cover_edge_material")
@@ -366,6 +368,81 @@ func _stable_blocky_uvs() -> void:
 		print("MEASURE stable_blocky_uvs: atlas=%s patches=%d" % [job.shared_atlas.size, job.shared_atlas.patches.size()])
 	)
 	job = null
+
+
+func _stale_chunk() -> void:
+	var frame_a := VoxelFrame.new()
+	var frame_b := VoxelFrame.new()
+	step("Given two frames with a voxel removed beside a stable chunk", func():
+		frame_a.set_cell(Vector3i(-1, 0, 0), VoxelFrame.material(Color.RED))
+		frame_b.set_cell(Vector3i(-1, 0, 0), VoxelFrame.material(Color.RED))
+		frame_a.set_cell(Vector3i(1, 0, 0), VoxelFrame.material(Color.RED))
+		frame_a.set_cell(Vector3i(20, 0, 0), VoxelFrame.material(Color.RED))
+		frame_b.set_cell(Vector3i(20, 0, 0), VoxelFrame.material(Color.RED))
+		job = EXPORT.ExportJob.new()
+		job.frames.append(frame_a)
+		job.frames.append(frame_b)
+		job.mesh_style = 1
+		job.center_origin = false
+	)
+	step("When the two frames export", func():
+		job.run()
+	)
+	step("Then the removed voxel leaves no surface and the stable chunk stays", func():
+		expect(job.error == OK, "the two-frame export completes")
+		var positions: PackedVector3Array = job.frame_surfaces[1][Mesh.ARRAY_VERTEX]
+		var stale := 0
+		var stable := 0
+		for vertex: Vector3 in positions:
+			if vertex.x > 0.01 and vertex.x < 2.0:
+				stale += 1
+			if vertex.x > 19.0:
+				stable += 1
+		expect(stale == 0, "the removed voxel has no surface (%d vertices)" % stale)
+		expect(stable > 0, "the stable chunk keeps its surface (%d vertices)" % stable)
+	)
+	job = null
+
+
+func _split_normals() -> void:
+	for style in [1, 0]:
+		step("Given a slab and a voxel on its edge for style %d" % style, func():
+			var frame_a := VoxelFrame.new()
+			var frame_b := VoxelFrame.new()
+			for x in 4:
+				for y in 4:
+					frame_a.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
+					frame_b.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
+			frame_a.set_cell(Vector3i(4, 1, 0), VoxelFrame.material(Color.RED))
+			job = EXPORT.ExportJob.new()
+			job.frames.append(frame_a)
+			job.frames.append(frame_b)
+			job.mesh_style = style
+			job.smooth_normals = true
+			job.center_origin = false
+		)
+		step("When the two frames export", func():
+			job.run()
+		)
+		step("Then every shared position keeps one normal", func():
+			expect(job.error == OK, "the export completes")
+			var differing := 0
+			for frame_index in job.frame_surfaces.size():
+				var arrays: Array = job.frame_surfaces[frame_index]
+				var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+				var seen := {}
+				for vertex in positions.size():
+					var key := Vector3i(roundi(positions[vertex].x * 1024.0), roundi(positions[vertex].y * 1024.0), roundi(positions[vertex].z * 1024.0))
+					if seen.has(key):
+						var previous: Vector3 = seen[key]
+						if previous.distance_to(normals[vertex]) > 0.001:
+							differing += 1
+					else:
+						seen[key] = normals[vertex]
+			expect(differing == 0, "the split keeps one normal for each position (%d differ)" % differing)
+		)
+		job = null
 
 
 func _texel_density() -> void:
