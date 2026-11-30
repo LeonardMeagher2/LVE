@@ -194,6 +194,39 @@ static func terrain_smooth_fields(offsets: PackedInt32Array, weights: PackedFloa
 	return []
 
 
+static func terrain_sample_map(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, center_point: Vector3, base_tangent_u: Vector3, base_tangent_v: Vector3, field_centers: PackedFloat32Array, field_origins: PackedFloat32Array, field_normals: PackedFloat32Array, field_tangent_u: PackedFloat32Array, field_tangent_v: PackedFloat32Array, field_directions: PackedFloat32Array, field_masks: PackedInt32Array, disk_u: PackedInt32Array, disk_v: PackedInt32Array, disk_weights: PackedFloat64Array, known_anchors: PackedInt32Array, known_surfaces: PackedInt32Array, known_keys: PackedInt32Array, known_key_surfaces: PackedInt32Array, base_keys: PackedInt32Array, base_values: PackedInt32Array, none_cell: Vector3i, origin_twice: Vector3i, floor_axis: int, floor_cell: int, depth: int, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_sample_map", locations, grids, sparse_slots, sparse_values, center_point, base_tangent_u, base_tangent_v, field_centers, field_origins, field_normals, field_tangent_u, field_tangent_v, field_directions, field_masks, disk_u, disk_v, disk_weights, known_anchors, known_surfaces, known_keys, known_key_surfaces, base_keys, base_values, none_cell, origin_twice, floor_axis, floor_cell, depth, cancel)
+	if result is Array:
+		return result
+	return []
+
+
+static func terrain_collect_steps(anchors: PackedInt32Array, surfaces: PackedInt32Array, points: PackedFloat32Array, normals: PackedFloat32Array, planes: PackedFloat32Array, seeds: PackedInt32Array, weights: PackedFloat64Array, group_by_column: bool, strength: int, none_cell: Vector3i) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_collect_steps", anchors, surfaces, points, normals, planes, seeds, weights, group_by_column, strength, none_cell)
+	if result is Array:
+		return result
+	return []
+
+
+static func terrain_build_steps(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, anchors: PackedInt32Array, surfaces: PackedInt32Array, seeds: PackedInt32Array, normals: PackedFloat32Array, steps: PackedInt32Array, selection: PackedInt32Array, slice_axis: int, slice_index: int, slice_count: int, bounded_axes: int, bounds_min: Vector3i, bounds_max: Vector3i, add: bool, none_cell: Vector3i, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("terrain_build_steps", locations, grids, sparse_slots, sparse_values, anchors, surfaces, seeds, normals, steps, selection, slice_axis, slice_index, slice_count, bounded_axes, bounds_min, bounds_max, add, none_cell, cancel)
+	if result is Array:
+		return result
+	return []
+
+
 static func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, link_limit: int, crease_cosine: float, normal_cosine: float) -> Array:
 	if not available():
 		_report_missing()

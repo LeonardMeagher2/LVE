@@ -23,6 +23,7 @@ func _ready() -> void:
 	test("Surface reads a non-cardinal normal and locks it for the stroke", _surface_gradient, "surface_gradient")
 	test("the native surface walk matches the GDScript walk on a rough fixture", _surface_along_parity, "surface_along_parity")
 	test("the native smooth fields match the GDScript gather for every context", _smooth_fields_parity, "smooth_fields_parity")
+	test("the native sample map matches the GDScript sample map on a rough fixture", _sample_map_parity, "sample_map_parity")
 
 
 func before_test() -> void:
@@ -294,6 +295,55 @@ func _smooth_fields_parity() -> void:
 			mismatches += 1
 	expect(compared >= 40, "the smooth parity covers every context and cancel point")
 	expect(mismatches == 0, "every native smooth field matches the GDScript gather (%d of %d mismatched)" % [mismatches, compared])
+
+
+func _sample_map_parity() -> void:
+	expect(LVENativeKernels.probe() >= 19, "the native sample map is loaded")
+	var changes := {}
+	var material := VoxelFrame.material(Color.WHITE)
+	for x in range(-21, 22):
+		for z in range(-21, 22):
+			var height := posmod(x * 7 + z * 13, 5)
+			for y in range(-1, height + 1):
+				changes[Vector3i(x, y, z)] = material
+	_frame.set_cells(changes)
+	sync_viewport()
+	var base := TerrainFrame.from_face(Vector3i(0, 4, 0), Vector3i(0, 1, 0))
+	var mirror := VoxelFrame.EditContext.new()
+	mirror.axes = 3
+	mirror.origin_twice = Vector3i(1, 0, -3)
+	var contexts: Array = [null, VoxelFrame.EditContext.new(), mirror]
+	var center := Vector3(0.25, 4.75, 0.25)
+	var compared := 0
+	var mismatches := 0
+	for radius in [1, 4, 9, 16]:
+		for falloff in [0.0, 0.5]:
+			for context: VoxelFrame.EditContext in contexts:
+				var native_known := {}
+				var reference_known := {}
+				var native_bases := {}
+				var reference_bases := {}
+				var native := TerrainPreview.compute_sample_map(_frame, base, center, radius, falloff, context, 16, native_known, null, null, native_bases, 1, 0, {})
+				var reference := TerrainPreview._sample_map_body(_frame, base, center, radius, falloff, context, 16, reference_known, null, null, reference_bases, 1, 0, {})
+				compared += 1
+				if native != reference or native_bases != reference_bases:
+					mismatches += 1
+				if reference.is_empty():
+					continue
+				var known_anchors := {}
+				var known_columns := {}
+				for anchor: Vector3i in reference:
+					known_anchors[anchor] = reference[anchor]["surface"]
+					var key: Vector3i = reference[anchor]["base_key"]
+					if not known_columns.has(key):
+						known_columns[key] = reference[anchor]["surface"]
+				var cached_native := TerrainPreview.compute_sample_map(_frame, base, center, radius, falloff, context, 16, known_anchors.duplicate(), null, null, native_bases.duplicate(), 1, 0, known_columns.duplicate())
+				var cached_reference := TerrainPreview._sample_map_body(_frame, base, center, radius, falloff, context, 16, known_anchors.duplicate(), null, null, reference_bases.duplicate(), 1, 0, known_columns.duplicate())
+				compared += 1
+				if cached_native != cached_reference:
+					mismatches += 1
+	expect(compared >= 40, "the sample map parity covers every radius, falloff and context")
+	expect(mismatches == 0, "every native sample map matches the GDScript sample map (%d of %d mismatched)" % [mismatches, compared])
 
 
 func _near_cell(view: String) -> Vector3i:

@@ -25,6 +25,13 @@ static func masks_for(context: VoxelFrame.EditContext) -> Array:
 
 
 static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Dictionary = {}, floor_axis := 1, floor_cell := 0, known_columns: Dictionary = {}) -> Dictionary:
+	var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, base_known, floor_axis, floor_cell, known_columns)
+	if native is Dictionary:
+		return native
+	return _sample_map_body(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, query, base_known, floor_axis, floor_cell, known_columns)
+
+
+static func _sample_map_body(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, query: TerrainQueryContext, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Dictionary:
 	var masks := masks_for(context)
 	var candidates := []
 	var completed := 0
@@ -113,6 +120,150 @@ static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 		candidate["base_surface"] = base
 		candidate["claim"] = surface if surface != VoxelPicking.NONE else candidate["anchor"]
 	return TerrainGeometry.resolve_samples(candidates)
+
+
+static func _append_vector(array: PackedFloat32Array, vector: Vector3) -> void:
+	array.append(vector.x)
+	array.append(vector.y)
+	array.append(vector.z)
+
+
+static func _append_cell(array: PackedInt32Array, cell: Vector3i) -> void:
+	array.append(cell.x)
+	array.append(cell.y)
+	array.append(cell.z)
+
+
+static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Variant:
+	if terrain_frame == null or not LVENativeKernels.available():
+		return null
+	var field_centers := PackedFloat32Array()
+	var field_origins := PackedFloat32Array()
+	var field_normals := PackedFloat32Array()
+	var field_tangent_u := PackedFloat32Array()
+	var field_tangent_v := PackedFloat32Array()
+	var field_directions := PackedFloat32Array()
+	var field_masks := PackedInt32Array()
+	var low := center_point
+	var high := center_point
+	for mask in masks_for(context):
+		var reflected := terrain_frame.reflected(context, mask)
+		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
+		_append_vector(field_centers, center)
+		_append_vector(field_origins, reflected.origin)
+		_append_vector(field_normals, reflected.normal)
+		_append_vector(field_tangent_u, reflected.tangent_u)
+		_append_vector(field_tangent_v, reflected.tangent_v)
+		_append_vector(field_directions, reflected.normal.normalized())
+		field_masks.append(mask)
+		low = Vector3(minf(low.x, center.x), minf(low.y, center.y), minf(low.z, center.z))
+		high = Vector3(maxf(high.x, center.x), maxf(high.y, center.y), maxf(high.z, center.z))
+	var span := 2 * maxi(radius, 1) + 2 * maxi(depth, 0) + 5
+	var view := TerrainGeometry.surface_view(
+		frame,
+		Vector3i(floori(low.x) - span, floori(low.y) - span, floori(low.z) - span),
+		Vector3i(floori(high.x) + span, floori(high.y) + span, floori(high.z) + span))
+	var disk := _weighted_disk(maxi(radius, 1), falloff)
+	var disk_u: PackedInt32Array = disk[0]
+	var disk_v: PackedInt32Array = disk[1]
+	var disk_weights: PackedFloat64Array = disk[2]
+	var known_anchors := PackedInt32Array()
+	var known_surfaces := PackedInt32Array()
+	for anchor: Vector3i in known:
+		var surface: Vector3i = known[anchor]
+		_append_cell(known_anchors, anchor)
+		_append_cell(known_surfaces, surface)
+	var known_keys := PackedInt32Array()
+	var known_key_surfaces := PackedInt32Array()
+	for key: Vector3i in known_columns:
+		var surface: Vector3i = known_columns[key]
+		_append_cell(known_keys, key)
+		_append_cell(known_key_surfaces, surface)
+	var base_keys := PackedInt32Array()
+	var base_values := PackedInt32Array()
+	for key: Vector3i in base_known:
+		var value: Vector3i = base_known[key]
+		_append_cell(base_keys, key)
+		_append_cell(base_values, value)
+	var origin_twice := context.origin_twice if context != null else Vector3i.ZERO
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var native_result: Array = LVENativeKernels.terrain_sample_map(
+		view[0], view[1], view[2], view[3], center_point,
+		terrain_frame.tangent_u, terrain_frame.tangent_v,
+		field_centers, field_origins, field_normals, field_tangent_u, field_tangent_v, field_directions, field_masks,
+		disk_u, disk_v, disk_weights,
+		known_anchors, known_surfaces, known_keys, known_key_surfaces, base_keys, base_values,
+		VoxelPicking.NONE, origin_twice, floor_axis, floor_cell, maxi(depth, 0), cancel)
+	if native_result.size() != 13:
+		return null
+	if int(native_result[0]) == 0:
+		return {}
+	var anchors: PackedInt32Array = native_result[1]
+	var surfaces: PackedInt32Array = native_result[2]
+	var base_surfaces: PackedInt32Array = native_result[3]
+	var seeds: PackedInt32Array = native_result[4]
+	var claims: PackedInt32Array = native_result[5]
+	var keys: PackedInt32Array = native_result[6]
+	var points: PackedFloat32Array = native_result[7]
+	var normals: PackedFloat32Array = native_result[8]
+	var planes: PackedFloat32Array = native_result[9]
+	var weights: PackedFloat64Array = native_result[10]
+	var tracked: PackedByteArray = native_result[11]
+	var new_bases: PackedInt32Array = native_result[12]
+	var count := anchors.size() / 3
+	var samples := {}
+	for index in count:
+		var cursor := index * 3
+		var anchor := Vector3i(anchors[cursor], anchors[cursor + 1], anchors[cursor + 2])
+		samples[anchor] = {
+			"anchor": anchor,
+			"point": Vector3(points[cursor], points[cursor + 1], points[cursor + 2]),
+			"normal": Vector3(normals[cursor], normals[cursor + 1], normals[cursor + 2]),
+			"plane_origin": Vector3(planes[cursor], planes[cursor + 1], planes[cursor + 2]),
+			"weight": weights[index],
+			"surface": Vector3i(surfaces[cursor], surfaces[cursor + 1], surfaces[cursor + 2]),
+			"base_surface": Vector3i(base_surfaces[cursor], base_surfaces[cursor + 1], base_surfaces[cursor + 2]),
+			"seed": Vector3i(seeds[cursor], seeds[cursor + 1], seeds[cursor + 2]),
+			"claim": Vector3i(claims[cursor], claims[cursor + 1], claims[cursor + 2]),
+			"tracked": tracked[index] != 0,
+			"base_key": Vector3i(keys[cursor], keys[cursor + 1], keys[cursor + 2]),
+		}
+	for index in new_bases.size() / 6:
+		var cursor := index * 6
+		base_known[Vector3i(new_bases[cursor], new_bases[cursor + 1], new_bases[cursor + 2])] = Vector3i(new_bases[cursor + 3], new_bases[cursor + 4], new_bases[cursor + 5])
+	return samples
+
+
+static func _weighted_disk(radius: int, falloff: float) -> Array:
+	var key := "%d:%s" % [radius, falloff]
+	_weighted_sphere_lock.lock()
+	var cached: Array = _weighted_disk_cache.get(key, [])
+	_weighted_sphere_lock.unlock()
+	if not cached.is_empty():
+		return cached
+	var offsets := TerrainGeometry.disk_offsets(radius)
+	var inner := TerrainGeometry.disk_inner(radius)
+	var count := offsets.size()
+	var us := PackedInt32Array()
+	us.resize(count)
+	var vs := PackedInt32Array()
+	vs.resize(count)
+	var weights := PackedFloat64Array()
+	weights.resize(count)
+	for index in count:
+		var entry: Dictionary = offsets[index]
+		us[index] = entry["u"]
+		vs[index] = entry["v"]
+		weights[index] = VoxelFalloff.weight_at(entry["distance"], float(radius), falloff, inner)
+	var result := [us, vs, weights]
+	result.make_read_only()
+	_weighted_sphere_lock.lock()
+	_weighted_disk_cache[key] = result
+	_weighted_sphere_lock.unlock()
+	return result
+
+
+static var _weighted_disk_cache := {}
 
 
 static var _weighted_sphere_cache := {}
