@@ -190,6 +190,12 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 		use_corner_table = true
 	var vertex_map := PackedInt32Array()
 	var vertices_started := Time.get_ticks_usec()
+	var native_mode := _native_finish_mode(groups, use_corner_table, use_corner_normals, projected)
+	if native_mode > 0:
+		var native: Array = _native_finish(groups, bake, corner_occupancy, native_mode == 2)
+		if not native.is_empty():
+			_profile_add("vertices", vertices_started)
+			return native
 	var group_index := 0
 	for group: Dictionary in groups.values():
 		if not checkpoint.call(0):
@@ -326,6 +332,60 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	result[Mesh.ARRAY_INDEX] = indices
 	result[Mesh.ARRAY_TEX_UV] = patch_ids
 	_profile_add("vertices", vertices_started)
+	return result
+
+
+static func _native_finish_mode(groups: Dictionary, use_corner_table: bool, use_corner_normals: bool, projected: bool) -> int:
+	if projected or not LVENativeKernels.available():
+		return 0
+	if use_corner_table:
+		return 2
+	if use_corner_normals:
+		return 0
+	for group: Dictionary in groups.values():
+		if not group.normals.is_empty():
+			return 0
+	return 1
+
+
+static func _native_finish(groups: Dictionary, bake: RefCounted, corner_occupancy: Variant, corner_mode: bool) -> Array:
+	var group_data := PackedInt32Array()
+	var polygon_data := PackedInt32Array()
+	var points := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var group_index := 0
+	for group: Dictionary in groups.values():
+		var plane: Vector3i = group.plane
+		var patch: int = bake.add_patch(group.material, Vector2i.ONE)
+		if patch < 0:
+			return []
+		group_data.append(plane.x)
+		group_data.append(plane.y)
+		group_data.append(plane.z)
+		group_data.append(patch)
+		for polygon: Dictionary in group.polygons:
+			var polygon_points: PackedVector2Array = polygon.points
+			var polygon_indices: PackedInt32Array = polygon.indices
+			polygon_data.append(group_index)
+			polygon_data.append(points.size())
+			polygon_data.append(polygon_points.size())
+			polygon_data.append(indices.size())
+			polygon_data.append(polygon_indices.size())
+			points.append_array(polygon_points)
+			indices.append_array(polygon_indices)
+		group_index += 1
+	var corner_ids := PackedInt32Array()
+	if corner_mode and corner_occupancy is PackedInt32Array:
+		corner_ids = corner_occupancy
+	var arrays: Array = LVENativeKernels.finish_surface(group_data, polygon_data, points, indices, corner_ids, corner_mode)
+	if arrays.size() != 4:
+		return []
+	var result := []
+	result.resize(Mesh.ARRAY_MAX)
+	result[Mesh.ARRAY_VERTEX] = arrays[0]
+	result[Mesh.ARRAY_NORMAL] = arrays[1]
+	result[Mesh.ARRAY_INDEX] = arrays[2]
+	result[Mesh.ARRAY_TEX_UV] = arrays[3]
 	return result
 
 

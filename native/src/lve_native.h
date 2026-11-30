@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 
 namespace godot {
@@ -21,6 +22,7 @@ public:
 	int count_values(const PackedInt32Array &p_values) const;
 	Array build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const;
 	Array build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const;
+	Array finish_surface(const PackedInt32Array &p_groups, const PackedInt32Array &p_polygons, const PackedVector2Array &p_points, const PackedInt32Array &p_indices, const PackedInt32Array &p_corner_ids, bool p_corner_mode) const;
 };
 
 } // namespace godot

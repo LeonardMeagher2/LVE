@@ -1,0 +1,240 @@
+#include "finish.h"
+
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
+
+namespace lve {
+
+namespace {
+
+constexpr int CHUNK = VOXEL_CHUNK_SIZE;
+constexpr int PADDED = CHUNK + 2;
+constexpr int CORNER_RANGE = CHUNK + 1;
+constexpr int CORNER_SIDE = CORNER_RANGE;
+
+struct VertexKey {
+	int32_t dbl[3];
+	float normal[3];
+	int32_t patch;
+
+	bool operator==(const VertexKey &p_other) const {
+		if (dbl[0] != p_other.dbl[0] || dbl[1] != p_other.dbl[1] || dbl[2] != p_other.dbl[2]) {
+			return false;
+		}
+		if (normal[0] != p_other.normal[0] || normal[1] != p_other.normal[1] || normal[2] != p_other.normal[2]) {
+			return false;
+		}
+		return patch == p_other.patch;
+	}
+};
+
+struct VertexKeyHash {
+	size_t operator()(const VertexKey &p_key) const {
+		uint64_t hash = 1469598103934665603ull;
+		for (int index = 0; index < 3; index++) {
+			hash = (hash ^ (uint32_t)p_key.dbl[index]) * 1099511628211ull;
+		}
+		for (int index = 0; index < 3; index++) {
+			uint32_t bits = 0;
+			std::memcpy(&bits, &p_key.normal[index], sizeof(bits));
+			if ((bits & 0x7fffffffu) == 0) {
+				bits = 0;
+			}
+			hash = (hash ^ bits) * 1099511628211ull;
+		}
+		hash = (hash ^ (uint32_t)p_key.patch) * 1099511628211ull;
+		return (size_t)hash;
+	}
+};
+
+inline float normalized_length(float p_x, float p_y, float p_z) {
+	return std::sqrt(p_x * p_x + p_y * p_y + p_z * p_z);
+}
+
+inline int round_half_away(double p_value) {
+	return (int)std::llround(p_value);
+}
+
+} // namespace
+
+void finish_surface(
+		const FinishGroup *p_groups,
+		int p_group_count,
+		const FinishPolygon *p_polygons,
+		int p_polygon_count,
+		const float *p_points,
+		const int32_t *p_indices,
+		int p_index_count,
+		const int32_t *p_corner_ids,
+		bool p_corner_mode,
+		MeshData &r_out) {
+	r_out.clear();
+
+	std::vector<float> corner_table;
+	std::vector<unsigned char> corner_seen;
+	if (p_corner_mode) {
+		const int corner_count = CORNER_SIDE * CORNER_SIDE * CORNER_SIDE;
+		corner_table.assign((size_t)corner_count * 3, 0.0f);
+		corner_seen.assign((size_t)corner_count, 0);
+	}
+
+	std::unordered_map<VertexKey, int, VertexKeyHash> vertices;
+	for (int index = 0; index < p_polygon_count; index++) {
+		const int group = p_polygons[index].group;
+		if (group < 0 || group >= p_group_count) {
+			return;
+		}
+	}
+
+	std::vector<int32_t> vertex_map;
+	int polygon_cursor = 0;
+	for (int group_index = 0; group_index < p_group_count; group_index++) {
+		const FinishGroup &group = p_groups[group_index];
+		const bool flat = !p_corner_mode;
+		if (flat) {
+			vertices.clear();
+		}
+		const float plane_z = (float)group.depth2 * 0.5f;
+		const int plane_slot = (int)std::floor((double)group.depth2 * 0.5) + 1;
+		float fallback_normal[3] = { 0.0f, 0.0f, 0.0f };
+		fallback_normal[group.axis] = (float)group.sign;
+		const int second = group.sign > 0 ? 2 : 1;
+		const int third = group.sign > 0 ? 1 : 2;
+
+		while (polygon_cursor < p_polygon_count && p_polygons[polygon_cursor].group == group_index) {
+			const FinishPolygon &polygon = p_polygons[polygon_cursor];
+			polygon_cursor++;
+			if (polygon.point_count <= 0) {
+				continue;
+			}
+			vertex_map.assign((size_t)polygon.point_count, -1);
+			for (int point_index = 0; point_index < polygon.point_count; point_index++) {
+				const float point_x = p_points[(size_t)(polygon.point_offset + point_index) * 2];
+				const float point_y = p_points[(size_t)(polygon.point_offset + point_index) * 2 + 1];
+
+				VertexKey key;
+				key.patch = group.patch;
+				float position[3] = { 0.0f, 0.0f, 0.0f };
+				position[group.axis] = plane_z;
+				if (group.axis == 0) {
+					key.dbl[0] = group.depth2;
+					key.dbl[1] = round_half_away(2.0 * (double)point_x - 1.0);
+					key.dbl[2] = round_half_away(2.0 * (double)point_y - 1.0);
+					position[1] = point_x - 0.5f;
+					position[2] = point_y - 0.5f;
+				} else if (group.axis == 1) {
+					key.dbl[1] = group.depth2;
+					key.dbl[0] = round_half_away(2.0 * (double)point_y - 1.0);
+					key.dbl[2] = round_half_away(2.0 * (double)point_x - 1.0);
+					position[0] = point_y - 0.5f;
+					position[2] = point_x - 0.5f;
+				} else {
+					key.dbl[2] = group.depth2;
+					key.dbl[0] = round_half_away(2.0 * (double)point_x - 1.0);
+					key.dbl[1] = round_half_away(2.0 * (double)point_y - 1.0);
+					position[0] = point_x - 0.5f;
+					position[1] = point_y - 0.5f;
+				}
+
+				float normal[3] = { fallback_normal[0], fallback_normal[1], fallback_normal[2] };
+				if (p_corner_mode) {
+					int cx = 0;
+					int cy = 0;
+					int cz = 0;
+					if (group.axis == 0) {
+						cx = plane_slot;
+						cy = (int)std::floor((double)point_x - 0.5) + 1;
+						cz = (int)std::floor((double)point_y - 0.5) + 1;
+					} else if (group.axis == 1) {
+						cx = (int)std::floor((double)point_y - 0.5) + 1;
+						cy = plane_slot;
+						cz = (int)std::floor((double)point_x - 0.5) + 1;
+					} else {
+						cx = (int)std::floor((double)point_x - 0.5) + 1;
+						cy = (int)std::floor((double)point_y - 0.5) + 1;
+						cz = plane_slot;
+					}
+					if (cx < 0 || cx >= CORNER_SIDE || cy < 0 || cy >= CORNER_SIDE || cz < 0 || cz >= CORNER_SIDE) {
+						normal[0] = fallback_normal[0];
+						normal[1] = fallback_normal[1];
+						normal[2] = fallback_normal[2];
+					} else {
+						const int base = (cz * CORNER_SIDE + cy) * CORNER_SIDE + cx;
+						if (corner_seen[base] == 0) {
+							float corner_x = 0.0f;
+							float corner_y = 0.0f;
+							float corner_z = 0.0f;
+							const int sample_base = cx + PADDED * (cy + PADDED * cz);
+							for (int z = 0; z < 2; z++) {
+								for (int y = 0; y < 2; y++) {
+									for (int x = 0; x < 2; x++) {
+										if (p_corner_ids[sample_base + x + PADDED * y + PADDED * PADDED * z] != 0) {
+											corner_x += 0.5f - (float)x;
+											corner_y += 0.5f - (float)y;
+											corner_z += 0.5f - (float)z;
+										}
+									}
+								}
+							}
+							const float length = normalized_length(corner_x, corner_y, corner_z);
+							if (length > 0.0f) {
+								corner_table[base * 3] = corner_x / length;
+								corner_table[base * 3 + 1] = corner_y / length;
+								corner_table[base * 3 + 2] = corner_z / length;
+								corner_seen[base] = 2;
+							} else {
+								corner_table[base * 3] = 0.0f;
+								corner_table[base * 3 + 1] = 0.0f;
+								corner_table[base * 3 + 2] = 0.0f;
+								corner_seen[base] = 1;
+							}
+						}
+						if (corner_seen[base] == 2) {
+							normal[0] = corner_table[base * 3];
+							normal[1] = corner_table[base * 3 + 1];
+							normal[2] = corner_table[base * 3 + 2];
+						}
+					}
+				}
+
+				key.normal[0] = normal[0];
+				key.normal[1] = normal[1];
+				key.normal[2] = normal[2];
+				auto found = vertices.find(key);
+				int vertex_index = 0;
+				if (found == vertices.end()) {
+					vertex_index = (int)(r_out.positions.size() / 3);
+					vertices.emplace(key, vertex_index);
+					r_out.positions.push_back(position[0]);
+					r_out.positions.push_back(position[1]);
+					r_out.positions.push_back(position[2]);
+					r_out.normals.push_back(normal[0]);
+					r_out.normals.push_back(normal[1]);
+					r_out.normals.push_back(normal[2]);
+					r_out.patch_ids.push_back(group.patch);
+				} else {
+					vertex_index = found->second;
+				}
+				vertex_map[point_index] = vertex_index;
+			}
+
+			for (int index = 0; index + 2 < polygon.index_count; index += 3) {
+				const int first = p_indices[polygon.index_offset + index];
+				const int middle = p_indices[polygon.index_offset + index + second];
+				const int last = p_indices[polygon.index_offset + index + third];
+				if (first < 0 || first >= polygon.point_count ||
+						middle < 0 || middle >= polygon.point_count ||
+						last < 0 || last >= polygon.point_count) {
+					continue;
+				}
+				r_out.indices.push_back(vertex_map[first]);
+				r_out.indices.push_back(vertex_map[middle]);
+				r_out.indices.push_back(vertex_map[last]);
+			}
+		}
+	}
+}
+
+} // namespace lve

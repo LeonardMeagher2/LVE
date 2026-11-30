@@ -1,5 +1,6 @@
 #include "lve_native.h"
 
+#include "core/finish.h"
 #include "core/greedy.h"
 #include "core/snapshot.h"
 
@@ -12,13 +13,14 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 3;
+constexpr int LVE_NATIVE_VERSION = 4;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
 	ClassDB::bind_method(D_METHOD("count_values", "values"), &LVENative::count_values);
 	ClassDB::bind_method(D_METHOD("build_greedy", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_greedy);
 	ClassDB::bind_method(D_METHOD("build_snapshot", "offsets", "grids", "sparse_slots", "sparse_values", "materials", "origin_chunk", "slice_axis", "slice_index", "slice_count", "count_reads"), &LVENative::build_snapshot);
+	ClassDB::bind_method(D_METHOD("finish_surface", "groups", "polygons", "points", "indices", "corner_ids", "corner_mode"), &LVENative::finish_surface);
 }
 
 int LVENative::native_version() const {
@@ -192,5 +194,98 @@ Array LVENative::build_snapshot(const PackedInt32Array &p_offsets, const Array &
 	result.append(material_table);
 	result.append(occupied_planes);
 	result.append(reads);
+	return result;
+}
+
+Array LVENative::finish_surface(const PackedInt32Array &p_groups, const PackedInt32Array &p_polygons, const PackedVector2Array &p_points, const PackedInt32Array &p_indices, const PackedInt32Array &p_corner_ids, bool p_corner_mode) const {
+	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
+
+	Array result;
+	if (p_groups.size() % 4 != 0 || p_polygons.size() % 5 != 0) {
+		return result;
+	}
+	const int group_count = (int)(p_groups.size() / 4);
+	const int polygon_count = (int)(p_polygons.size() / 5);
+	const int64_t point_count = p_points.size();
+	const int64_t index_count = p_indices.size();
+
+	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
+	const int64_t expected_cells = padded_cells * padded_cells * padded_cells;
+	if (p_corner_mode && p_corner_ids.size() != expected_cells) {
+		return result;
+	}
+
+	std::vector<lve::FinishGroup> groups((size_t)group_count);
+	const int32_t *group_values = p_groups.ptr();
+	for (int index = 0; index < group_count; index++) {
+		lve::FinishGroup &group = groups[index];
+		group.axis = group_values[index * 4];
+		group.sign = group_values[index * 4 + 1];
+		group.depth2 = group_values[index * 4 + 2];
+		group.patch = group_values[index * 4 + 3];
+		if (group.axis < 0 || group.axis > 2) {
+			return result;
+		}
+	}
+
+	std::vector<lve::FinishPolygon> polygons((size_t)polygon_count);
+	const int32_t *polygon_values = p_polygons.ptr();
+	for (int index = 0; index < polygon_count; index++) {
+		lve::FinishPolygon &polygon = polygons[index];
+		polygon.group = polygon_values[index * 5];
+		polygon.point_offset = polygon_values[index * 5 + 1];
+		polygon.point_count = polygon_values[index * 5 + 2];
+		polygon.index_offset = polygon_values[index * 5 + 3];
+		polygon.index_count = polygon_values[index * 5 + 4];
+		if (polygon.group < 0 || polygon.group >= group_count ||
+				polygon.point_offset < 0 || polygon.point_count < 0 ||
+				(int64_t)polygon.point_offset + polygon.point_count > point_count ||
+				polygon.index_offset < 0 || polygon.index_count < 0 ||
+				(int64_t)polygon.index_offset + polygon.index_count > index_count) {
+			return result;
+		}
+	}
+
+	lve::MeshData mesh;
+	lve::finish_surface(
+			groups.data(),
+			group_count,
+			polygons.data(),
+			polygon_count,
+			reinterpret_cast<const float *>(p_points.ptr()),
+			p_indices.ptr(),
+			(int)index_count,
+			p_corner_mode ? p_corner_ids.ptr() : nullptr,
+			p_corner_mode,
+			mesh);
+
+	const int vertex_count = (int)(mesh.positions.size() / 3);
+	PackedVector3Array positions;
+	positions.resize(vertex_count);
+	Vector3 *position_values = positions.ptrw();
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	Vector3 *normal_values = normals.ptrw();
+	for (int index = 0; index < vertex_count; index++) {
+		position_values[index] = Vector3(mesh.positions[index * 3], mesh.positions[index * 3 + 1], mesh.positions[index * 3 + 2]);
+		normal_values[index] = Vector3(mesh.normals[index * 3], mesh.normals[index * 3 + 1], mesh.normals[index * 3 + 2]);
+	}
+
+	PackedInt32Array indices;
+	indices.resize((int64_t)mesh.indices.size());
+	if (!mesh.indices.empty()) {
+		std::memcpy(indices.ptrw(), mesh.indices.data(), mesh.indices.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array patch_ids;
+	patch_ids.resize((int64_t)mesh.patch_ids.size());
+	if (!mesh.patch_ids.empty()) {
+		std::memcpy(patch_ids.ptrw(), mesh.patch_ids.data(), mesh.patch_ids.size() * sizeof(int32_t));
+	}
+
+	result.append(positions);
+	result.append(normals);
+	result.append(indices);
+	result.append(patch_ids);
 	return result;
 }

@@ -51,6 +51,17 @@ static func build_snapshot(offsets: PackedInt32Array, grids: Array, sparse_slots
 	return []
 
 
+static func finish_surface(groups: PackedInt32Array, polygons: PackedInt32Array, points: PackedVector2Array, indices: PackedInt32Array, corner_ids: PackedInt32Array, corner_mode: bool) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("finish_surface", groups, polygons, points, indices, corner_ids, corner_mode)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return
