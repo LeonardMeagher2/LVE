@@ -139,6 +139,17 @@ static func search_region(locations: PackedInt32Array, grids: Array, sparse_slot
 	return []
 
 
+static func spray_candidates(center: Vector3i, size: int, min_chunk: Vector3i, max_chunk: Vector3i, row_masks: Array, selection_masks: Array, use_selection: bool, cancel: Callable) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("spray_candidates", center, size, min_chunk, max_chunk, row_masks, selection_masks, use_selection, cancel)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

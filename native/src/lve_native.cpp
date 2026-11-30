@@ -8,6 +8,7 @@
 #include "core/planar.h"
 #include "core/region.h"
 #include "core/snapshot.h"
+#include "core/spray.h"
 
 #include <godot_cpp/classes/geometry2d.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -19,7 +20,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 10;
+constexpr int LVE_NATIVE_VERSION = 11;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -34,6 +35,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
+	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
 }
 
 int LVENative::native_version() const {
@@ -779,5 +781,107 @@ Array LVENative::search_region(const PackedInt32Array &p_locations, const Array 
 	}
 	result.append(done ? 1 : 0);
 	result.append(cell_values);
+	return result;
+}
+
+namespace {
+
+bool spray_cancel(void *p_user, int64_t p_completed) {
+	const Callable *cancel = static_cast<const Callable *>(p_user);
+	if (cancel == nullptr || !cancel->is_valid()) {
+		return true;
+	}
+	const Variant value = cancel->call(p_completed);
+	return (bool)value;
+}
+
+} // namespace
+
+Array LVENative::spray_candidates(const Vector3i &p_center, int p_size, const Vector3i &p_min_chunk, const Vector3i &p_max_chunk, const Array &p_row_masks, const Array &p_selection_masks, bool p_use_selection, const Callable &p_cancel) const {
+	Array result;
+	if (p_size < 1 || p_size > 64 || p_row_masks.size() != p_selection_masks.size()) {
+		return result;
+	}
+	const int64_t nx = (int64_t)p_max_chunk.x - p_min_chunk.x + 1;
+	const int64_t ny = (int64_t)p_max_chunk.y - p_min_chunk.y + 1;
+	const int64_t nz = (int64_t)p_max_chunk.z - p_min_chunk.z + 1;
+	if (nx <= 0 || ny <= 0 || nz <= 0) {
+		return result;
+	}
+	const int64_t chunk_count = nx * ny * nz;
+	if (p_row_masks.size() != chunk_count) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> row_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> selection_values((size_t)chunk_count);
+	std::vector<const int32_t *> row_ptrs((size_t)chunk_count, nullptr);
+	std::vector<const int32_t *> selection_ptrs((size_t)chunk_count, nullptr);
+	std::vector<int64_t> row_sizes((size_t)chunk_count, 0);
+	std::vector<int64_t> selection_sizes((size_t)chunk_count, 0);
+	for (int64_t index = 0; index < chunk_count; index++) {
+		const Variant &row_variant = p_row_masks[index];
+		const Variant &selection_variant = p_selection_masks[index];
+		if (row_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				selection_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		row_values[index] = row_variant;
+		selection_values[index] = selection_variant;
+		row_sizes[index] = row_values[index].size();
+		selection_sizes[index] = selection_values[index].size();
+		if (row_sizes[index] != 0 && row_sizes[index] != lve::SPRAY_ROW_COUNT) {
+			return result;
+		}
+		if (selection_sizes[index] != 0 && selection_sizes[index] != lve::SPRAY_ROW_COUNT) {
+			return result;
+		}
+		row_ptrs[index] = row_sizes[index] > 0 ? row_values[index].ptr() : nullptr;
+		selection_ptrs[index] = selection_sizes[index] > 0 ? selection_values[index].ptr() : nullptr;
+	}
+
+	const int32_t center[3] = { p_center.x, p_center.y, p_center.z };
+	const int32_t min_chunk[3] = { p_min_chunk.x, p_min_chunk.y, p_min_chunk.z };
+	const int32_t max_chunk[3] = { p_max_chunk.x, p_max_chunk.y, p_max_chunk.z };
+
+	std::vector<int32_t> cells;
+	lve::SprayStats stats;
+	bool done = false;
+	const bool built = lve::spray_candidates(
+			center,
+			p_size,
+			min_chunk,
+			max_chunk,
+			row_ptrs.data(),
+			row_sizes.data(),
+			selection_ptrs.data(),
+			selection_sizes.data(),
+			p_use_selection,
+			p_cancel.is_valid() ? spray_cancel : nullptr,
+			(void *)&p_cancel,
+			cells,
+			stats,
+			done);
+	if (!built) {
+		return result;
+	}
+
+	PackedInt32Array cell_values;
+	cell_values.resize((int64_t)cells.size());
+	if (!cells.empty()) {
+		std::memcpy(cell_values.ptrw(), cells.data(), cells.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array stat_values;
+	stat_values.resize(4);
+	int32_t *stat_ptr = stat_values.ptrw();
+	stat_ptr[0] = stats.total;
+	stat_ptr[1] = stats.chunks_scanned;
+	stat_ptr[2] = stats.rows_scanned;
+	stat_ptr[3] = stats.selection_checked;
+
+	result.append(done ? 1 : 0);
+	result.append(cell_values);
+	result.append(stat_values);
 	return result;
 }

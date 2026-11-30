@@ -267,6 +267,7 @@ class Candidates extends RefCounted:
 	var _center := Vector3i.ZERO
 	var _size := 1
 	var _spans: RefCounted = null
+	var _flat := PackedInt32Array()
 	var _selected: Array[Vector3i] = []
 	var _records: Array = []
 	var _use_selection := false
@@ -275,6 +276,9 @@ class Candidates extends RefCounted:
 		rank_calls += 1
 		if _use_selection:
 			return _selected[index]
+		if not _flat.is_empty():
+			var base := index * 3
+			return Vector3i(_flat[base], _flat[base + 1], _flat[base + 2])
 		var low := 0
 		var high := _records.size() - 1
 		while low <= high:
@@ -308,11 +312,13 @@ static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, sel
 	result._spans = spans if spans != null else SphereSpans.build(size)
 	result.surface = surface
 	if selection.is_empty():
-		_build_indexed(center, frame, size, result, job)
+		if not _native_candidates(center, frame, size, null, job, result):
+			_build_indexed(center, frame, size, result, job)
 		return result
 	if selection_index != null:
 		result.selection_index = selection_index
-		_build_indexed(center, frame, size, result, job)
+		if not _native_candidates(center, frame, size, selection_index, job, result):
+			_build_indexed(center, frame, size, result, job)
 		return result
 	if selection.size() <= SELECTION_BUCKET_LIMIT:
 		_build_bucket(center, frame, size, selection, job, result)
@@ -324,8 +330,90 @@ static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, sel
 	result.selection_builds = 1
 	result.selection_work = built.selected_count
 	result.selection_index = built
-	_build_indexed(center, frame, size, result, job)
+	if not _native_candidates(center, frame, size, built, job, result):
+		_build_indexed(center, frame, size, result, job)
 	return result
+
+
+static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, selection_index: RefCounted, job: VoxelFrame.EditJob, result: Candidates) -> bool:
+	if result.surface == null or not LVENativeKernels.available():
+		return false
+	var first := VoxelBrushSize.first_offset(size)
+	var last := VoxelBrushSize.last_offset(size)
+	var low := center + Vector3i.ONE * first
+	var high := center + Vector3i.ONE * last
+	var bounds_min := VoxelFrame.chunk_position(low)
+	var bounds_max := VoxelFrame.chunk_position(high)
+	var needed := {}
+	for x in range(bounds_min.x, bounds_max.x + 1):
+		for y in range(bounds_min.y, bounds_max.y + 1):
+			for z in range(bounds_min.z, bounds_max.z + 1):
+				var location := Vector3i(x, y, z)
+				needed[location] = true
+				for direction in VoxelFrame.DIRECTIONS:
+					needed[location + direction] = true
+	var min_chunk := bounds_min - Vector3i.ONE
+	var max_chunk := bounds_max + Vector3i.ONE
+	var use_selection := selection_index != null
+	var masks: Array = []
+	var selections: Array = []
+	var builds := 0
+	var grid_reads := 0
+	var build_slots := 0
+	for x in range(min_chunk.x, max_chunk.x + 1):
+		for y in range(min_chunk.y, max_chunk.y + 1):
+			for z in range(min_chunk.z, max_chunk.z + 1):
+				var location := Vector3i(x, y, z)
+				if not needed.has(location):
+					masks.append(PackedInt32Array())
+					selections.append(PackedInt32Array())
+					continue
+				var chunk: VoxelFrame.Chunk = frame.chunks.get(location)
+				if chunk == null or chunk.occupied_count == 0:
+					masks.append(PackedInt32Array())
+					selections.append(PackedInt32Array())
+					continue
+				var was_current := chunk.occupancy_index_current()
+				var rows := chunk.occupancy_rows()
+				if not was_current:
+					builds += 1
+					grid_reads += rows.grid_reads
+					build_slots += rows.build_slots
+				masks.append(rows.masks)
+				if use_selection:
+					var bucket: Dictionary = selection_index.masks_for(location)
+					if bucket.is_empty():
+						selections.append(PackedInt32Array())
+					else:
+						var row_masks := PackedInt32Array()
+						row_masks.resize(VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE)
+						for row: int in bucket:
+							row_masks[row] = int(bucket[row])
+						selections.append(row_masks)
+				else:
+					selections.append(PackedInt32Array())
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var native_result: Array = LVENativeKernels.spray_candidates(center, size, min_chunk, max_chunk, masks, selections, use_selection, cancel)
+	if native_result.size() != 3:
+		return false
+	var packed: Variant = native_result[1]
+	var stats: Variant = native_result[2]
+	if not packed is PackedInt32Array or not stats is PackedInt32Array:
+		return false
+	var cells: PackedInt32Array = packed
+	var counts: PackedInt32Array = stats
+	result._flat = cells
+	result.total = counts[0]
+	result.chunks_scanned = counts[1]
+	result.rows_scanned = counts[2]
+	result.selection_checked = counts[3]
+	result.index_builds = builds
+	result.index_grid_reads = grid_reads
+	result.index_build_slots = build_slots
+	if int(native_result[0]) == 0:
+		result.total = 0
+		result._flat = PackedInt32Array()
+	return true
 
 
 static func _build_indexed(center: Vector3i, frame: VoxelFrame, size: int, result: Candidates, job: VoxelFrame.EditJob) -> void:
