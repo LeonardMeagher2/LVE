@@ -73,6 +73,17 @@ static func assign_uvs(patch_ids: PackedInt32Array, patch_data: PackedInt32Array
 	return PackedVector2Array()
 
 
+static func planar_loops(points: PackedInt32Array) -> Array:
+	if not available():
+		_report_missing()
+		return []
+	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)
+	var result: Variant = native.call("planar_loops", points)
+	if result is Array:
+		return result
+	return []
+
+
 static func _report_missing() -> void:
 	if _reported_missing:
 		return

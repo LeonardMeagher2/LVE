@@ -430,11 +430,48 @@ static func _profile_add(key: String, started: int) -> void:
 		print("MEASURE surface_stage: %s_ms=%d" % [key, (Time.get_ticks_usec() - started) / 1000])
 
 
+static func _group_loops(cells: Dictionary, raw: Callable) -> Array[PackedVector2Array]:
+	var native := _native_loops(cells)
+	if not native.is_empty():
+		return native
+	return REGION.raw_loops(cells, raw)
+
+
+static func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
+	var loops: Array[PackedVector2Array] = []
+	if not LVENativeKernels.available():
+		return loops
+	var points := PackedInt32Array()
+	points.resize(cells.size() * 2)
+	var cursor := 0
+	for cell: Vector2i in cells:
+		points[cursor] = cell.x
+		points[cursor + 1] = cell.y
+		cursor += 2
+	var result: Array = LVENativeKernels.planar_loops(points)
+	if result.size() != 2:
+		return loops
+	if not (result[0] is PackedVector2Array) or not (result[1] is PackedInt32Array):
+		return loops
+	var flat: PackedVector2Array = result[0]
+	var counts: PackedInt32Array = result[1]
+	var offset := 0
+	for count: int in counts:
+		if count <= 0 or offset + count > flat.size():
+			loops.clear()
+			return loops
+		loops.append(flat.slice(offset, offset + count))
+		offset += count
+	if offset != flat.size():
+		loops.clear()
+	return loops
+
+
 static func _protect_task(index: int, context: Dictionary) -> void:
 	var group: Dictionary = context["work"][index]
 	var plane: Vector3i = group.plane
 	var axis0: int = plane.x
-	var loops: Array = REGION.raw_loops(group.cells, context["raw"])
+	var loops: Array = _group_loops(group.cells, context["raw"])
 	var turns := 0
 	var positions := {}
 	for loop: PackedVector2Array in loops:

@@ -2,6 +2,7 @@
 
 #include "core/finish.h"
 #include "core/greedy.h"
+#include "core/planar.h"
 #include "core/snapshot.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -13,7 +14,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 5;
+constexpr int LVE_NATIVE_VERSION = 6;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -22,6 +23,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_snapshot", "offsets", "grids", "sparse_slots", "sparse_values", "materials", "origin_chunk", "slice_axis", "slice_index", "slice_count", "count_reads"), &LVENative::build_snapshot);
 	ClassDB::bind_method(D_METHOD("finish_surface", "groups", "polygons", "points", "indices", "corner_ids", "corner_mode"), &LVENative::finish_surface);
 	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
+	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 }
 
 int LVENative::native_version() const {
@@ -309,4 +311,48 @@ PackedVector2Array LVENative::assign_uvs(const PackedInt32Array &p_patch_ids, co
 			(float)p_atlas_height,
 			reinterpret_cast<float *>(uvs.ptrw()));
 	return uvs;
+}
+
+Array LVENative::planar_loops(const PackedInt32Array &p_points) const {
+	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
+
+	Array result;
+	if (p_points.size() % 2 != 0) {
+		return result;
+	}
+	lve::PlanarLoops loops;
+	if (!lve::planar_loops(p_points.ptr(), p_points.size() / 2, loops)) {
+		return result;
+	}
+	if (loops.points.size() % 2 != 0) {
+		return result;
+	}
+	const int64_t point_count = (int64_t)loops.points.size() / 2;
+	int64_t counted = 0;
+	for (size_t index = 0; index < loops.counts.size(); index++) {
+		if (loops.counts[index] <= 0) {
+			return result;
+		}
+		counted += loops.counts[index];
+	}
+	if (counted != point_count) {
+		return result;
+	}
+
+	PackedVector2Array points;
+	points.resize(point_count);
+	Vector2 *point_values = points.ptrw();
+	for (int64_t index = 0; index < point_count; index++) {
+		point_values[index] = Vector2((float)loops.points[(size_t)index * 2], (float)loops.points[(size_t)index * 2 + 1]);
+	}
+
+	PackedInt32Array counts;
+	counts.resize((int64_t)loops.counts.size());
+	if (!loops.counts.empty()) {
+		std::memcpy(counts.ptrw(), loops.counts.data(), loops.counts.size() * sizeof(int32_t));
+	}
+
+	result.append(points);
+	result.append(counts);
+	return result;
 }

@@ -38,6 +38,11 @@ var region_meshes: Array[Array] = []
 var mask_error := ""
 var region_protected := {}
 
+var native_fixtures: Array[Dictionary] = []
+var native_error := ""
+var native_cases := 0
+var native_loops_total := 0
+
 
 func _ready() -> void:
 	timeout = 300.0
@@ -46,6 +51,7 @@ func _ready() -> void:
 	test("compact box paths match the dictionary paths", _planar_paths, "planar_paths")
 	timeout = 30.0
 	test("planar regions preserve occupied cells, holes, and boundary vertices", _planar_regions, "planar_regions")
+	test("the native loop kernel matches the GDScript region on every fixture", _planar_native, "planar_native_loops", {"timeout": 60.0})
 
 
 func before_test() -> void:
@@ -73,6 +79,10 @@ func before_test() -> void:
 	region_meshes = []
 	mask_error = ""
 	region_protected = _protected_collinear()
+	native_fixtures = []
+	native_error = ""
+	native_cases = 0
+	native_loops_total = 0
 
 
 func _planar_cleanup() -> void:
@@ -907,3 +917,107 @@ func _sparse() -> VoxelFrame:
 		for x in 8:
 			frame.set_cell(Vector3i(x * 2, 0, z * 2), cell_material)
 	return frame
+
+
+func _planar_native() -> void:
+	step("Given every mask, the edge fixtures, and the native fixtures", func():
+		_build_cases()
+		native_fixtures = cases.duplicate()
+		native_fixtures.append_array(_native_fixtures())
+		expect(native_fixtures.size() >= 540, "the fixtures cover every mask and both loop paths")
+	)
+	step("When the native kernel and the GDScript region build the loops", func():
+		native_error = ""
+		native_cases = 0
+		native_loops_total = 0
+		for entry: Dictionary in native_fixtures:
+			var cells: Dictionary = entry["cells"]
+			var expected: Array[PackedVector2Array] = REGION.raw_loops(cells)
+			var actual := _native_loops(cells)
+			native_cases += 1
+			native_loops_total += expected.size()
+			if native_error.is_empty() and actual != expected:
+				native_error = "%s: native %s versus GDScript %s" % [entry["label"], _shape(actual), _shape(expected)]
+	)
+	step("Then every loop matches by point count, order, and winding", func():
+		expect(LVENativeKernels.available(), "the native extension is loaded")
+		expect(native_cases >= 540, "every fixture reached the comparison")
+		expect(native_loops_total > 0, "the fixtures hold loops")
+		expect(native_error.is_empty(), "the native loops equal the GDScript loops on %d fixtures%s" % [native_cases, _detail(native_error)])
+	)
+
+
+func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
+	var loops: Array[PackedVector2Array] = []
+	var points := PackedInt32Array()
+	points.resize(cells.size() * 2)
+	var cursor := 0
+	for cell: Vector2i in cells:
+		points[cursor] = cell.x
+		points[cursor + 1] = cell.y
+		cursor += 2
+	var result: Array = LVENativeKernels.planar_loops(points)
+	if result.size() != 2:
+		native_error = "the kernel returned %d values" % result.size()
+		return loops
+	if not (result[0] is PackedVector2Array) or not (result[1] is PackedInt32Array):
+		native_error = "the kernel returned the wrong array types"
+		return loops
+	var flat: PackedVector2Array = result[0]
+	var counts: PackedInt32Array = result[1]
+	var offset := 0
+	for count: int in counts:
+		loops.append(flat.slice(offset, offset + count))
+		offset += count
+	if offset != flat.size():
+		native_error = "the kernel counts cover %d of %d points" % [offset, flat.size()]
+		loops.clear()
+	return loops
+
+
+func _shape(loops: Array) -> String:
+	var sizes := PackedInt32Array()
+	for loop: PackedVector2Array in loops:
+		sizes.append(loop.size())
+	return "%d loops %s" % [loops.size(), str(sizes)]
+
+
+func _native_fixtures() -> Array[Dictionary]:
+	var fixtures: Array[Dictionary] = []
+	fixtures.append({"cells": {}, "label": "empty region"})
+	fixtures.append({"cells": _rectangle(Vector2i.ZERO, Vector2i(64, 3)), "label": "box at the width limit"})
+	fixtures.append({"cells": _rectangle(Vector2i(-7, -5), Vector2i(65, 3)), "label": "box beyond the width limit"})
+	fixtures.append({"cells": _limit_row(), "label": "sixty-three-cell row with one cell below the end"})
+	fixtures.append({"cells": _rectangle(Vector2i(4090, 4090), Vector2i(6, 6)), "label": "box near 4096"})
+	fixtures.append({"cells": {Vector2i(4096, 4096): true}, "label": "single cell at 4096"})
+	fixtures.append({"cells": {Vector2i(-4096, -4096): true}, "label": "single cell at minus 4096"})
+	fixtures.append({"cells": _sparse_pair(), "label": "sparse pair at 4096"})
+	fixtures.append({"cells": _diagonal_cells(16), "label": "sixteen-cell diagonal"})
+	fixtures.append({"cells": _scattered_cells(96), "label": "ninety-six scattered cells"})
+	fixtures.append({"cells": _isolated_cells(), "label": "isolated cells"})
+	fixtures.append({"cells": _holes(), "label": "plate with two holes"})
+	fixtures.append({"cells": _ring7(), "label": "seven-by-seven ring"})
+	fixtures.append({"cells": _notch(), "label": "corner notch"})
+	fixtures.append({"cells": _rectangle(Vector2i.ZERO, Vector2i(16, 16)), "label": "solid sixteen by sixteen"})
+	fixtures.append({"cells": _wall80(), "label": "tall wall"})
+	return fixtures
+
+
+func _limit_row() -> Dictionary:
+	var cells := _rectangle(Vector2i.ZERO, Vector2i(63, 1))
+	cells[Vector2i(63, 1)] = true
+	return cells
+
+
+func _diagonal_cells(count: int) -> Dictionary:
+	var cells := {}
+	for index in count:
+		cells[Vector2i(index, index)] = true
+	return cells
+
+
+func _scattered_cells(count: int) -> Dictionary:
+	var cells := {}
+	for index in count:
+		cells[Vector2i((index * 37) % 200 - 100, (index * 61) % 200 - 100)] = true
+	return cells
