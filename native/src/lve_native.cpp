@@ -2,6 +2,7 @@
 
 #include "core/finish.h"
 #include "core/greedy.h"
+#include "core/marching.h"
 #include "core/planar.h"
 #include "core/snapshot.h"
 
@@ -15,7 +16,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 7;
+constexpr int LVE_NATIVE_VERSION = 8;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -26,6 +27,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
+	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "skip_normals", "collect_dissolve_edges"), &LVENative::build_marching);
 }
 
 int LVENative::native_version() const {
@@ -460,5 +462,85 @@ Array LVENative::region_polygons(const PackedInt32Array &p_cells, const PackedIn
 	result.append(point_counts);
 	result.append(index_offsets);
 	result.append(index_counts);
+	return result;
+}
+
+Array LVENative::build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_skip_normals, bool p_collect_dissolve_edges) const {
+	Array result;
+	if (p_occupancy.size() != lve::MARCH_SAMPLE_CELLS ||
+			p_material_ids.size() != lve::MARCH_SAMPLE_CELLS ||
+			p_present.size() != lve::MARCH_PRESENT_COUNT ||
+			p_materials.size() == 0 ||
+			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0 ||
+			p_occupied <= 0 ||
+			p_occupied >= lve::MARCH_SAMPLE_CELLS ||
+			p_dissolve_link_limit < 3) {
+		return result;
+	}
+
+	lve::MarchingOutput output;
+	lve::build_marching(
+			p_occupancy.ptr(),
+			p_material_ids.ptr(),
+			p_materials.ptr(),
+			lve::VOXEL_MATERIAL_STRIDE,
+			(int)(p_materials.size() / lve::VOXEL_MATERIAL_STRIDE),
+			p_present.ptr(),
+			p_smooth_normals,
+			p_merge_coplanar,
+			p_dissolve_limited,
+			p_dissolve_link_limit,
+			p_skip_normals,
+			p_collect_dissolve_edges,
+			output);
+
+	const int vertex_count = (int)(output.positions.size() / 3);
+	PackedVector3Array positions;
+	positions.resize(vertex_count);
+	Vector3 *position_values = positions.ptrw();
+	PackedVector3Array normals;
+	normals.resize(vertex_count);
+	Vector3 *normal_values = normals.ptrw();
+	PackedColorArray colors;
+	colors.resize(vertex_count);
+	Color *color_values = colors.ptrw();
+	for (int index = 0; index < vertex_count; index++) {
+		position_values[index] = Vector3(output.positions[index * 3], output.positions[index * 3 + 1], output.positions[index * 3 + 2]);
+		normal_values[index] = Vector3(output.normals[index * 3], output.normals[index * 3 + 1], output.normals[index * 3 + 2]);
+		color_values[index] = Color(output.colors[index * 4], output.colors[index * 4 + 1], output.colors[index * 4 + 2], output.colors[index * 4 + 3]);
+	}
+
+	PackedInt32Array indices;
+	indices.resize((int64_t)output.indices.size());
+	if (!output.indices.empty()) {
+		std::memcpy(indices.ptrw(), output.indices.data(), output.indices.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array vertex_materials;
+	vertex_materials.resize((int64_t)output.vertex_materials.size());
+	if (!output.vertex_materials.empty()) {
+		std::memcpy(vertex_materials.ptrw(), output.vertex_materials.data(), output.vertex_materials.size() * sizeof(int32_t));
+	}
+
+	PackedFloat32Array material_table;
+	material_table.resize((int64_t)output.material_table.size());
+	if (!output.material_table.empty()) {
+		std::memcpy(material_table.ptrw(), output.material_table.data(), output.material_table.size() * sizeof(float));
+	}
+
+	result.append(1);
+	result.append(positions);
+	result.append(normals);
+	result.append(colors);
+	result.append(indices);
+	PackedInt64Array dissolve_edges;
+	dissolve_edges.resize((int64_t)output.dissolve_edges.size());
+	if (!output.dissolve_edges.empty()) {
+		std::memcpy(dissolve_edges.ptrw(), output.dissolve_edges.data(), output.dissolve_edges.size() * sizeof(int64_t));
+	}
+
+	result.append(vertex_materials);
+	result.append(material_table);
+	result.append(dissolve_edges);
 	return result;
 }

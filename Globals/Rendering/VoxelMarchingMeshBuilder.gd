@@ -114,6 +114,8 @@ var slice_count := 1
 var per_material := false
 var hard_boundaries := false
 var ignore_materials := false
+var use_native := true
+var trace_native_edges := false
 var _pinned_seams: Dictionary = {}
 var _edge_site := Vector3.ZERO
 var _edge_label := 0
@@ -309,6 +311,8 @@ func _build(occupancy: PackedByteArray, material_ids: PackedInt32Array, material
 		return
 	enclosed_culled = false
 	_pinned_seams.clear()
+	if _native_surface(occupancy, material_ids, materials, present, occupied):
+		return
 	var owners := _build_owners(present)
 	var merged: Array
 	if per_material:
@@ -350,6 +354,44 @@ func _build(occupancy: PackedByteArray, material_ids: PackedInt32Array, material
 	surface_arrays[Mesh.ARRAY_INDEX] = welded[3]
 	surface_arrays[Mesh.ARRAY_TEX_UV] = uvs
 	geometry_bytes = welded[0].size() * (48 if not uvs.is_empty() else 40) + welded[3].size() * 4
+
+
+func _native_surface(occupancy: PackedByteArray, material_ids: PackedInt32Array, materials: PackedFloat32Array, present: PackedByteArray, occupied: int) -> bool:
+	if per_material or not use_native or not LVENativeKernels.available():
+		return false
+	if material_ids.size() != occupancy.size() or present.size() != 27:
+		return false
+	var started := Time.get_ticks_usec() if profile else 0
+	var result: Array = LVENativeKernels.build_marching(
+		occupancy, material_ids, materials, present, occupied,
+		smooth_normals, merge_coplanar, dissolve_limited, dissolve_link_limit, skip_normals, trace_native_edges
+	)
+	if result.is_empty():
+		return false
+	if profile:
+		cells_us += Time.get_ticks_usec() - started
+	var vertices: PackedVector3Array = result[1]
+	var vertex_normals: PackedVector3Array = result[2]
+	var vertex_colors: PackedColorArray = result[3]
+	var native_indices: PackedInt32Array = result[4]
+	var native_materials: PackedInt32Array = result[5]
+	var native_table: PackedFloat32Array = result[6]
+	if trace_native_edges:
+		var native_edges: PackedInt64Array = result[7]
+		_dissolve_edge_set.clear()
+		for edge: int in native_edges:
+			_dissolve_edge_set[edge] = true
+	vertex_materials = native_materials
+	material_table = native_table
+	var uvs := _build_atlas_uvs(native_materials, native_table) if not skip_atlas else PackedVector2Array()
+	surface_arrays.resize(Mesh.ARRAY_MAX)
+	surface_arrays[Mesh.ARRAY_VERTEX] = vertices
+	surface_arrays[Mesh.ARRAY_NORMAL] = vertex_normals
+	surface_arrays[Mesh.ARRAY_COLOR] = vertex_colors
+	surface_arrays[Mesh.ARRAY_INDEX] = native_indices
+	surface_arrays[Mesh.ARRAY_TEX_UV] = uvs
+	geometry_bytes = vertices.size() * (48 if not uvs.is_empty() else 40) + native_indices.size() * 4
+	return true
 
 
 func _set_empty() -> void:
@@ -3206,12 +3248,3 @@ static func _point_in_triangle(point: Vector2, first: Vector2, second: Vector2, 
 	var second_side := (third - second).cross(point - second)
 	var third_side := (first - third).cross(point - third)
 	return (first_side >= 0.0 and second_side >= 0.0 and third_side >= 0.0) or (first_side <= 0.0 and second_side <= 0.0 and third_side <= 0.0)
-
-
-
-
-
-
-
-
-

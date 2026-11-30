@@ -54,6 +54,7 @@ func before_test() -> void:
 	_dissolver = dissolved_builder
 	dissolved_builder.smooth_normals = true
 	dissolved_builder.merge_coplanar = true
+	dissolved_builder.trace_native_edges = true
 	dissolved_builder.source_frame = _frame
 	dissolved_builder.chunk_location = Vector3i.ZERO
 	dissolved_builder.run()
