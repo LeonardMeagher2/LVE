@@ -39,6 +39,8 @@ func _ready() -> void:
 	test("a boundary cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk, "march_style_crosstalk")
 	test("a near-face cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk_near_face, "march_style_crosstalk_near_face")
 	test("only a surface on the pending seam waits for its neighbour", _seam_gate, "march_seam_gate")
+	test("an edge cell updates the neighbour chunk it changes", _edge_neighbour, "march_edge_neighbour")
+	test("a cell three steps from the face still reaches the upper chunk", _reach_two, "march_reach_two")
 	test("a stale inflight key does not block a pending surface", _stale_inflight, "march_style_stale_inflight")
 	test("the settings modal stores one undoable style change", _style_undo, "march_style_undo")
 
@@ -495,6 +497,77 @@ func _style_crosstalk_near_face() -> void:
 		expect(_view.closed(), "the combined surface has no boundary")
 		expect(_view.duplicates() == 0, "no triangle is emitted twice")
 	)
+
+
+func _edge_neighbour() -> void:
+	step("Given a plate across a chunk boundary in the low-poly style", func():
+		var cells := {}
+		var material := VoxelFrame.material(Color.WHITE)
+		for z in range(6, 11):
+			for x in range(-16, 32):
+				cells[Vector3i(x, 8, z)] = material
+		_view = VIEW.new(self)
+		_view.apply(cells, 1)
+	)
+	await _view.settle()
+	step("When the user paints the cell inside the lower chunk edge", func():
+		State.paint(Vector3i(1, 8, 8), VoxelFrame.material(Color.RED))
+	)
+	await _view.settle()
+	step("Then the lower neighbour matches a fresh build of the same frame", func():
+		_neighbour_matches(Vector3i(-1, 0, 0), "lower")
+	)
+
+
+func _reach_two() -> void:
+	step("Given one voxel on each side of a chunk boundary", func():
+		var material := VoxelFrame.material(Color.WHITE)
+		_view = VIEW.new(self)
+		_view.apply({
+			Vector3i(13, 13, 13): material,
+			Vector3i(16, 13, 13): material,
+		}, 1)
+	)
+	await _view.settle()
+	step("When the user erases the lower voxel", func():
+		State.paint(Vector3i(13, 13, 13), VoxelFrame.material(Color.TRANSPARENT))
+	)
+	await _view.settle()
+	step("Then the upper neighbour carries the surface of a fresh build", func():
+		_neighbour_matches(Vector3i(1, 0, 0), "upper")
+	)
+
+
+func _neighbour_matches(neighbour: Vector3i, label: String) -> void:
+	var instance: MeshInstance3D = _view.renderer._chunk_instances.get(neighbour)
+	expect(instance != null, "the %s neighbour is displayed" % label)
+	if instance == null:
+		return
+	var displayed: Array = instance.mesh.surface_get_arrays(0)
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.smooth_normals = State.document.smooth_normals
+	builder.source_frame = _view.renderer._get_frame()
+	builder.chunk_location = neighbour
+	builder.run()
+	var reference: Array = builder.surface_arrays
+	expect(displayed[Mesh.ARRAY_VERTEX] == reference[Mesh.ARRAY_VERTEX], "the %s positions match the reference" % label)
+	expect(displayed[Mesh.ARRAY_INDEX] == reference[Mesh.ARRAY_INDEX], "the %s triangles match the reference" % label)
+	expect(_colours_match(displayed[Mesh.ARRAY_COLOR], reference[Mesh.ARRAY_COLOR]), "the %s colours match the reference" % label)
+
+
+func _colours_match(first: PackedColorArray, second: PackedColorArray) -> bool:
+	if first.size() != second.size():
+		return false
+	for index in first.size():
+		if absf(first[index].r - second[index].r) > 0.005:
+			return false
+		if absf(first[index].g - second[index].g) > 0.005:
+			return false
+		if absf(first[index].b - second[index].b) > 0.005:
+			return false
+		if absf(first[index].a - second[index].a) > 0.005:
+			return false
+	return true
 
 
 func _seam_gate() -> void:

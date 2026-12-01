@@ -261,7 +261,8 @@ func _flush_updates() -> void:
 			_request_chunk(active_frame, chunk_location + offset, requested)
 	for chunk_location in chunks:
 		_request_chunk(active_frame, chunk_location, requested)
-		if reach > 0:
+	if reach > 0 and cells.is_empty():
+		for chunk_location in chunks:
 			for neighbor in VoxelFrame.neighbor_chunks(chunk_location):
 				_request_chunk(active_frame, neighbor, requested)
 	_report_activity()
