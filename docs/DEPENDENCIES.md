@@ -146,7 +146,7 @@ flowchart LR
   TGA -->|"8 args"| TSA["terrain_surface_along: 8 -> 2 found and cell"]
 ```
 
-`terrain_sample_map` is the widest call in the library. `Globals/Native/Kernels.gd` line 200 names the 29 parameters. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1167 hold sixteen size checks between them, and line 1170 holds the axis and depth range check. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds thirteen of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
+`terrain_sample_map` is the widest call in the library. `Globals/Native/Kernels.gd` line 210 names the 29 parameters. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1167 hold sixteen size checks between them, and line 1170 holds the axis and depth range check. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds thirteen of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
 
 `apply_change_set` returns 12 slots at `native/src/lve_native.cpp` lines 1621 to 1632. `Globals/State/Document/VoxelFrame.gd` reads all of them at lines 948 to 977. The constant flag, the two always-empty sparse arrays and the repeated `occupied == 0` flag are gone.
 
@@ -326,10 +326,11 @@ No workflow runs the suite. `.github/workflows/build-presets.yml` builds the nat
 ```mermaid
 flowchart TD
   subgraph CPP["inside native/src/core"]
-    M1["marching.cpp:28-33 dissolve constants"]
-    M3["marching.cpp:694-710 dissolve state"]
-    S3["simplify.cpp:1488 dissolve_straight"]
-    S4["simplify.cpp:1604 dissolve_flat_faces"]
+    D1["dissolve_rule.h:15-27 dissolve constants"]
+    D2["dissolve_rule.h:135 fan_cut, :316 fan_triangulate"]
+    M3["marching.cpp:692-706 dissolve state"]
+    S3["simplify.cpp:1224 dissolve_straight"]
+    S4["simplify.cpp:1340 dissolve_flat_faces"]
     U1["surface.cpp:183 append_unit_square"]
     U2["planar.cpp:763 unit_faces"]
     U3["planar.cpp:780 unit_square_faces"]
@@ -346,9 +347,10 @@ flowchart TD
     G6["VoxelSurface.gd unit-loop groups use REGION"]
   end
 
-  M1 -.->|"same six values"| G1
-  M3 -.->|"same vertex dissolve"| S3
-  M3 -.->|"same vertex dissolve"| S4
+  D1 -.->|"same six values"| G1
+  M3 -.->|"fan gate and walk"| D2
+  S3 -.->|"scalar gates"| D2
+  S4 -.->|"scalar gates"| D2
   F1 --> L1
   F1 --> L2
   L1 -.->|"records rebuilt in GDScript"| G5
@@ -361,7 +363,9 @@ flowchart TD
 
 `round_half_away` lives in `native/src/core/rounding.h`. `surface.cpp` called the same rule `round_double`, and `finish.cpp` re-implemented it with a truncate and a compare. Both now call the one helper.
 
-`marching.cpp` and `simplify.cpp` also both remove vertices to flatten a surface. `marching.cpp` keeps the state in the `dissolve_*` members at lines 694 to 710. `simplify.cpp` has `dissolve_straight` at 1488 and `dissolve_flat_faces` at 1604. Six `DISSOLVE_*` constants appear in `marching.cpp` lines 28 to 33, and seven in `VoxelMarchingMeshBuilder.gd` lines 52 to 58. Only `DISSOLVE_LINK_LIMIT` is read from the GDScript copy, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them.
+`marching.cpp` and `simplify.cpp` both remove vertices to flatten a surface. The rule and the fan triangulator now live in `native/src/core/dissolve_rule.h`. `fan_cut` at line 135 answers whether an ear can be cut, `fan_triangulate` at line 316 runs the ear and closest-apex walk, and the scalar gates serve all four sites. The vertex queue walk stays duplicated: `marching.cpp:2894` walks a `Surfaces` and reports its edge set, and the simplifier walks a `Mesh` with its own compaction, so merging the loop means merging the mesh types. `marching.cpp` keeps its state in the members at 692 to 706. `simplify.cpp` has `dissolve_straight` at 1224 and `dissolve_flat_faces` at 1340.
+
+Six `DISSOLVE_*` values live in `dissolve_rule.h` lines 15 to 27. `VoxelMarchingMeshBuilder.gd` lines 52 to 58 restate seven of them, and only `DISSOLVE_LINK_LIMIT` is read, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them.
 
 A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`, and `surface.cpp` line 183 and `planar.cpp` line 786 both call it. `planar.cpp` line 775 keeps `0,1,2,0,2,3`, which is the other diagonal. The two orders describe the same quad, and the second one cannot move to the helper without changing the mesh.
 
@@ -380,7 +384,7 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 1 | The dead write fallback that called `Chunk.apply_changes` is gone. The write reports the missing kernel and stops | `c45476c` | `erase_parity`, `fill_wand`, `paint_strokes`, `golden_native` |
 | 2 | The two scenes that measured `_collect_groups` and `run_groups` now build groups through `_groups_from_arrays`. `normal_geometry` runs 21 checks instead of 1 | `e124bfa` | both scenes, no `SCRIPT ERROR` |
 | 4 | The runner runs every scene. `MAX_FAILURES` of 0 means no cap | `f6fa096` | a full run reaches 187 scenes |
-| 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 314 lines | `b65f47b` | `golden_native`, `native_probe` |
+| 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 324 lines | `b65f47b` | `golden_native`, `native_probe` |
 | 11 | `vec_math.h` holds the one copy of `Vec2`, `Vec3`, `Vec3i`, `Col`, the operators and the helpers. `marching.cpp` drops from 3466 to 3319 lines, `simplify.cpp` from 2062 to 1927 | `73b0a87` | `marching.json` (189), `simplify.json` (20) |
 | 13 | `rounding.h` holds `round_half_away`. `surface.cpp` and `finish.cpp` use it instead of two other names | `73b0a87` | `mesher.json` (64) |
 | 6 | `Kernels.gd` gains a test-only switch for the cached availability. `tests/native_fallbacks` compares six bodies with their kernels, 58 checks | `8622aa6` | `native_fallbacks`, `terrain_normals`, `golden_native`, `surface_rendering` |
@@ -389,14 +393,15 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 3 | `expand_offsets` returns five slots on both paths, with the cancel flag in slot 0 | `0a2148a` | `fill_wand`, `golden_native`, `erase_parity` |
 | 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `golden_native`, `spray_perf`, `region_search_parity` |
 | 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for the two sites that shared it. The other diagonal stays apart | `57ff509` | `golden_native`, `planar_geometry` |
+| 12 | `dissolve_rule.h` holds the seven limits, the term gates and the fan triangulator. `marching.cpp` 3319 to 3054 lines, `simplify.cpp` 1927 to 1663. The queue walk stays per mesh type | `b88978b` | `marching.json` (189), `simplify.json` (20), `marching_dissolve`, `export_simplification` |
 | 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
 
 ### 5.2 Open targets
 
 | Id | Target | Evidence | Change | Proof | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:200`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
-| 12 | Vertex dissolve implemented twice | `marching.cpp:694-710`, `simplify.cpp:1488` and `:1604` | One rule with two thin adapters | `marching_dissolve` | High. This is the visual quality path |
+| 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:210`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
+| 16 | The vertex queue walk is duplicated. The rule and the fan triangulator are shared, the loop is not | `marching.cpp:2894` walks a `Surfaces`, `simplify.cpp` walks a `Mesh` with its own compaction | One walk behind a mesh adapter | `marching_dissolve`, `golden_native`, `export_simplification` | High. Moving the state machine is the visual quality path |
 
 ### 5.3 Considered and dropped
 
