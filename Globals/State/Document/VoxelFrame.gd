@@ -905,7 +905,8 @@ func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_m
 		var start := chunk if chunk else Chunk.new()
 		var outcome: Array = _apply_changes_native(start, chunk_slots, chunk_ids, changes.materials, uniform_material, chunk_origin, copy_for_write)
 		if outcome.is_empty():
-			outcome = start.apply_changes(_change_set_chunk_dictionary(changes, index), chunk_origin, copy_for_write, uniform_material)
+			push_error("The change-set write stopped: the native kernel returned no result. Build the extension in native/ with `scons` and reopen the project.")
+			return []
 		var face_bits: int = outcome[1]
 		completed += chunk_slots.size()
 		if outcome[2] == 0:
@@ -975,19 +976,6 @@ func _apply_changes_native(start: Chunk, chunk_slots: PackedInt32Array, chunk_id
 			if target.occupied_count > 0 and target.materials.size() > target.occupied_count * MATERIAL_STRIDE * 2:
 				target._compact()
 	return [target, int(result[4]), changed]
-
-
-func _change_set_chunk_dictionary(changes: VoxelChangeSet, index: int) -> Dictionary:
-	var cells := {}
-	var location := Vector3i(changes.locations[index * 3], changes.locations[index * 3 + 1], changes.locations[index * 3 + 2])
-	var origin := location * CHUNK_SIZE
-	var chunk_slots: PackedInt32Array = changes.slots[index]
-	var chunk_ids: PackedInt32Array = changes.ids[index]
-	for entry in chunk_slots.size():
-		var slot := chunk_slots[entry]
-		var local := Vector3i(slot % CHUNK_SIZE, (slot / CHUNK_SIZE) % CHUNK_SIZE, slot / (CHUNK_SIZE * CHUNK_SIZE))
-		cells[origin + local] = changes.material(chunk_ids[entry])
-	return cells
 
 
 static func _face_bits(local_cell: Vector3i, reach := 0) -> int:
