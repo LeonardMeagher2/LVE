@@ -8,6 +8,7 @@ const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
 const MARCHING_PATH := "res://tests/golden/marching.json"
 const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
+const GIF_PATH := "res://tests/golden/gif.json"
 
 var _mismatches: Array[String] = []
 
@@ -18,6 +19,7 @@ func _ready() -> void:
 	test("picking matches its frozen output", _picking, "golden_picking")
 	test("marching matches its frozen output", _marching, "golden_marching")
 	test("the simplifier matches its frozen output", _simplify, "golden_simplify")
+	test("the GIF codec matches its frozen output", _gif, "golden_gif")
 
 
 func _outline() -> void:
@@ -132,6 +134,18 @@ func _simplify() -> void:
 			if actual != entry:
 				_mismatches.append("%s %s changed" % [entry.get("operation", ""), entry.get("fixture", "")])
 		expect(_mismatches.is_empty(), "the simplifier keeps its frozen output%s" % _first_mismatch())
+	)
+
+
+func _gif() -> void:
+	var golden := _golden(GIF_PATH)
+	var entry: Dictionary = golden.get("case", {})
+	step("Given the frozen GIF output", func():
+		expect(not golden.is_empty(), "the GIF golden file exists")
+	)
+	step("Then the index pass, the LZW stream and the file keep their bytes", func():
+		var actual := FIXTURES.gif_entry()
+		expect(actual == entry, "the GIF codec keeps its frozen bytes")
 	)
 
 

@@ -336,7 +336,7 @@ flowchart TD
   ENC --> FIN["GifEncoder.finish"]
 ```
 
-Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. `GifEncoder.use_native` and `lzw_encode` both check the native result and fall back to `_index_image_reference` and `lzw_encode_reference`.
+Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. The GDScript reference is gone. `tests/golden/gif.json` holds the index bytes, the LZW stream and the whole file.
 
 ---
 

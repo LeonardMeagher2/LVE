@@ -8,6 +8,7 @@ const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
 const MARCHING_PATH := "res://tests/golden/marching.json"
 const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
+const GIF_PATH := "res://tests/golden/gif.json"
 
 
 func _ready() -> void:
@@ -15,7 +16,8 @@ func _ready() -> void:
 	var picking_written := _capture_picking()
 	var marching_written := _capture_marching()
 	var simplify_written := _capture_simplify()
-	get_tree().quit(0 if outline_written and picking_written and marching_written and simplify_written else 1)
+	var gif_written := _capture_gif()
+	get_tree().quit(0 if outline_written and picking_written and marching_written and simplify_written and gif_written else 1)
 
 
 func _capture_outline() -> bool:
@@ -83,6 +85,10 @@ func _capture_simplify() -> bool:
 		for operation: Array in operations:
 			entries.append(FIXTURES.simplify_entry(fixture_index, operation[0], operation[1]))
 	return _write(SIMPLIFY_PATH, {"cases": entries})
+
+
+func _capture_gif() -> bool:
+	return _write(GIF_PATH, {"case": FIXTURES.gif_entry()})
 
 
 func _floats(vertices: PackedVector3Array) -> Array[float]:

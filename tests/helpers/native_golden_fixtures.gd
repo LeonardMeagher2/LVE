@@ -4,6 +4,7 @@ extends RefCounted
 const MATERIAL := Color.WHITE
 const MARCHING := preload("res://tests/helpers/marching_fixture.gd")
 const SIMPLIFIER := preload("res://Globals/Rendering/VoxelMeshSimplifier.gd")
+const GIF_ENCODER := preload("res://plugins/Export/GifEncoder.gd")
 
 
 static func hash_bytes(values: PackedByteArray) -> int:
@@ -180,6 +181,35 @@ static func _simplify_grid(size: int, bumpy: bool, split_seams: bool, gradient: 
 		colors.append_array(colors.duplicate())
 		materials.append_array(materials.duplicate())
 	return [positions, normals, colors, materials, indices]
+
+
+static func gif_entry() -> Dictionary:
+	var base_colors := PackedColorArray([Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW, Color.MAGENTA, Color.CYAN])
+	var image := Image.create(9, 7, false, Image.FORMAT_RGBA8)
+	for x in 9:
+		for y in 7:
+			if (x * 3 + y) % 4 == 0:
+				image.set_pixel(x, y, base_colors[1 + (x + y) % (base_colors.size() - 1)])
+			else:
+				var value := (x * 37 + y * 53 + x * y * 11) % 256
+				image.set_pixel(x, y, Color8(value, 255 - value, (value * 3) % 256))
+	var indices := PackedByteArray()
+	for index in 5000:
+		indices.append((index * 17 + index / 7) % 256)
+	var encoder := GIF_ENCODER.new(9, 7, 0, base_colors)
+	var indexed: PackedByteArray = encoder._index_image(image)
+	var stream: PackedByteArray = GIF_ENCODER.lzw_encode(indices, 8)
+	var gif_encoder := GIF_ENCODER.new(9, 7, 3, base_colors)
+	gif_encoder.add_frame(image, 120)
+	var gif: PackedByteArray = gif_encoder.finish()
+	return {
+		"indexed": str(indexed.size()),
+		"indexed_hash": str(hash_bytes(indexed)),
+		"lzw": str(stream.size()),
+		"lzw_hash": str(hash_bytes(stream)),
+		"gif": str(gif.size()),
+		"gif_hash": str(hash_bytes(gif)),
+	}
 
 
 static func _random_marching_cells() -> Dictionary:

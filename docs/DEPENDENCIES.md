@@ -293,7 +293,6 @@ flowchart TD
     G1["VoxelMarchingMeshBuilder.gd:53-58 dissolve constants"]
     G5["VoxelSurface.gd:412 _native_finish rebuilds records"]
     G6["VoxelSurface.gd:472 _native_polygons vs REGION.triangulate"]
-    G9["GifEncoder.gd:77 and 162 reference codecs"]
   end
 
   M1 -.->|"same six values"| G1
@@ -308,7 +307,6 @@ flowchart TD
   R1 -.->|"three rounding rules"| R2
   R2 -.->|"three rounding rules"| R3
   G6 -.->|"fallback"| G5
-  G9 -.-> G1
 ```
 
 `marching.cpp` and `simplify.cpp` each carry a private copy of the same small vector library. Both define `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key`, and `clampd`. `marching.cpp` lines 90 to 199 and `simplify.cpp` lines 52 to 165 hold the two copies.
@@ -326,7 +324,6 @@ A unit square polygon is written three times. `surface.cpp` line 182 emits corne
 | Target | File and line | What it costs today | What removing it buys | Risk |
 | --- | --- | --- | --- | --- |
 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:197`, `native/src/lve_native.cpp:1151` | Twelve packed arrays are rebuilt for every dab, `TerrainPreview.gd:140-187`. Sixteen size checks run on every call, `lve_native.cpp:1153-1169` | One `TerrainSampleRequest` object or one packed buffer per group. The call becomes readable and the rebuild becomes one loop | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks or a bad call writes out of bounds |
-| `use_native` flag in `GifEncoder` plus tests | `GifEncoder.gd:15` | A per-call branch and a test-only switch that the release path never flips | One code path, one way to test | Low now. The outline, picking, greedy, marching and simplify twins are gone. Delete the GIF twin, then the flag |
 | `available()` guard repeated in every kernel | `Globals/Native/Kernels.gd:13-322`, plus 18 call sites outside the tests | Every kernel repeats the same prologue, the same `_report_missing` call, and the same result type check | One load check at startup and one shared guard in the facade. The 27 kernel bodies keep only the binding call and the unpack | Medium. A missing library must still fail with one clear message, not one per call |
 | Surface key hashes whole chunks | `ui/Viewport/VoxelRenderer.gd:318-338`, `Globals/State/Document/VoxelFrame.gd:545-556` | `_signature` calls `content_key` for up to 27 neighbors. Each miss hashes 4096 ints plus the material table | A revision stamp per chunk, bumped by `set_change_set`. The request becomes O(neighbors) instead of O(neighbors times 4096) | Medium. The cache key must stay content based. Two chunks with the same revision but different content must never share a key |
 | Six dissolve constants in two languages | `native/src/core/marching.cpp:26-31`, `Globals/Rendering/VoxelMarchingMeshBuilder.gd:53-58` | Six values must change in two files or the native and the twin disagree | One source, generated or exported by a getter | Low. The parity test would catch a drift, but only after the change |

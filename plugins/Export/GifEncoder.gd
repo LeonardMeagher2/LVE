@@ -12,7 +12,6 @@ var _loop_count: int
 var _bytes := PackedByteArray()
 var _palette: RefCounted
 var _closed := false
-var use_native := true
 
 
 class BitWriter extends RefCounted:
@@ -67,29 +66,10 @@ func finish() -> PackedByteArray:
 
 func _index_image(image: Image) -> PackedByteArray:
 	var data := image.get_data()
-	if use_native:
-		var native := LVENativeKernels.gif_index_image(data, _width, _height, _palette.packed_values(), EXPORT_PALETTE.ALPHA_THRESHOLD)
-		if not native.is_empty():
-			return native
-	return _index_image_reference(image)
-
-
-func _index_image_reference(image: Image) -> PackedByteArray:
-	var data := image.get_data()
-	var count := _width * _height
-	var indices := PackedByteArray()
-	indices.resize(count)
-	var offset := 0
-	var pixel := 0
-	while pixel < count:
-		if data[offset + 3] < EXPORT_PALETTE.ALPHA_THRESHOLD:
-			indices[pixel] = 0
-		else:
-			var key: int = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16)
-			indices[pixel] = _palette.nearest(key)
-		offset += 4
-		pixel += 1
-	return indices
+	var native := LVENativeKernels.gif_index_image(data, _width, _height, _palette.packed_values(), EXPORT_PALETTE.ALPHA_THRESHOLD)
+	if native.is_empty():
+		push_error("The native GIF index kernel returned no bytes")
+	return native
 
 
 func _write_header() -> void:
@@ -137,7 +117,7 @@ func _write_frame(delay_ms: int, indices: PackedByteArray) -> void:
 	_bytes.append(0x00)
 	_bytes.append(8)
 
-	var compressed := lzw_encode(indices, 8) if use_native else lzw_encode_reference(indices, 8)
+	var compressed := lzw_encode(indices, 8)
 	var offset := 0
 	while offset < compressed.size():
 		var size := mini(255, compressed.size() - offset)
@@ -154,41 +134,8 @@ func _append_u16(value: int) -> void:
 
 static func lzw_encode(indices: PackedByteArray, min_code_size: int) -> PackedByteArray:
 	var native := LVENativeKernels.gif_lzw_encode(indices, min_code_size)
-	if not native.is_empty():
-		return native
-	return lzw_encode_reference(indices, min_code_size)
+	if native.is_empty():
+		push_error("The native LZW kernel returned no bytes")
+	return native
 
 
-static func lzw_encode_reference(indices: PackedByteArray, min_code_size: int) -> PackedByteArray:
-	var writer := BitWriter.new()
-	var clear := 1 << min_code_size
-	var end := clear + 1
-	var code_size := min_code_size + 1
-	var next_code := end + 1
-	var table := {}
-	writer.put(clear, code_size)
-	if indices.is_empty():
-		writer.put(end, code_size)
-		return writer.flush()
-	var prefix: int = indices[0]
-	for index in range(1, indices.size()):
-		var value: int = indices[index]
-		var key := (prefix << 8) | value
-		if table.has(key):
-			prefix = int(table[key])
-			continue
-		writer.put(prefix, code_size)
-		if next_code < MAX_CODE:
-			if next_code == (1 << code_size) and code_size < MAX_CODE_BITS:
-				code_size += 1
-			table[key] = next_code
-			next_code += 1
-		else:
-			writer.put(clear, code_size)
-			table.clear()
-			code_size = min_code_size + 1
-			next_code = end + 1
-		prefix = value
-	writer.put(prefix, code_size)
-	writer.put(end, code_size)
-	return writer.flush()
