@@ -10,6 +10,8 @@
 
 #include "mesh_data.h"
 
+#include "rounding.h"
+
 namespace lve {
 
 namespace {
@@ -36,9 +38,7 @@ inline float cross_f(const Vec2 &p_first, const Vec2 &p_second) {
 	return first - second;
 }
 
-inline int32_t round_double(double p_value) {
-	return (int32_t)std::llround(p_value);
-}
+
 
 struct MaterialKey {
 	float values[STRIDE];
@@ -139,16 +139,16 @@ bool cell_turn_position(const Group &p_group, const Vec2 &p_point, int32_t *r_db
 	r_dbl[2] = 0;
 	if (p_group.axis == 0) {
 		r_dbl[0] = p_group.depth2;
-		r_dbl[1] = round_double(2.0 * (double)p_point.x - 1.0);
-		r_dbl[2] = round_double(2.0 * (double)p_point.y - 1.0);
+		r_dbl[1] = round_half_away(2.0 * (double)p_point.x - 1.0);
+		r_dbl[2] = round_half_away(2.0 * (double)p_point.y - 1.0);
 	} else if (p_group.axis == 1) {
 		r_dbl[1] = p_group.depth2;
-		r_dbl[0] = round_double(2.0 * (double)p_point.y - 1.0);
-		r_dbl[2] = round_double(2.0 * (double)p_point.x - 1.0);
+		r_dbl[0] = round_half_away(2.0 * (double)p_point.y - 1.0);
+		r_dbl[2] = round_half_away(2.0 * (double)p_point.x - 1.0);
 	} else {
 		r_dbl[2] = p_group.depth2;
-		r_dbl[0] = round_double(2.0 * (double)p_point.x - 1.0);
-		r_dbl[1] = round_double(2.0 * (double)p_point.y - 1.0);
+		r_dbl[0] = round_half_away(2.0 * (double)p_point.x - 1.0);
+		r_dbl[1] = round_half_away(2.0 * (double)p_point.y - 1.0);
 	}
 	return r_dbl[0] >= -COORD_OFFSET && r_dbl[0] < COORD_LIMIT &&
 			r_dbl[1] >= -COORD_OFFSET && r_dbl[1] < COORD_LIMIT &&

@@ -1,5 +1,7 @@
 #include "marching.h"
 
+#include "vec_math.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,158 +65,9 @@ const int CORNER_OFFSETS[8][3] = {
 
 const int COMPONENT_STEPS[4] = { -1, 1, -4, 4 };
 
-struct Vec2 {
-	float x;
-	float y;
-};
-
-struct Vec3 {
-	float x;
-	float y;
-	float z;
-};
-
-struct Vec3i {
-	int32_t x;
-	int32_t y;
-	int32_t z;
-};
-
-struct Col {
-	float r;
-	float g;
-	float b;
-	float a;
-};
-
-inline Vec2 vec2(float p_x, float p_y) {
-	Vec2 value = { p_x, p_y };
-	return value;
-}
-
-inline Vec3 vec3(float p_x, float p_y, float p_z) {
-	Vec3 value = { p_x, p_y, p_z };
-	return value;
-}
-
-inline Vec3i vec3i(int32_t p_x, int32_t p_y, int32_t p_z) {
-	Vec3i value = { p_x, p_y, p_z };
-	return value;
-}
-
-inline Col col4(float p_r, float p_g, float p_b, float p_a) {
-	Col value = { p_r, p_g, p_b, p_a };
-	return value;
-}
-
-inline Vec2 operator+(Vec2 p_a, Vec2 p_b) { return vec2(p_a.x + p_b.x, p_a.y + p_b.y); }
-inline Vec2 operator-(Vec2 p_a, Vec2 p_b) { return vec2(p_a.x - p_b.x, p_a.y - p_b.y); }
-inline Vec2 operator*(Vec2 p_a, float p_b) { return vec2(p_a.x * p_b, p_a.y * p_b); }
-inline Vec2 operator/(Vec2 p_a, float p_b) { return vec2(p_a.x / p_b, p_a.y / p_b); }
-
-inline Vec3 operator+(Vec3 p_a, Vec3 p_b) { return vec3(p_a.x + p_b.x, p_a.y + p_b.y, p_a.z + p_b.z); }
-inline Vec3 operator-(Vec3 p_a, Vec3 p_b) { return vec3(p_a.x - p_b.x, p_a.y - p_b.y, p_a.z - p_b.z); }
-inline Vec3 operator*(Vec3 p_a, float p_b) { return vec3(p_a.x * p_b, p_a.y * p_b, p_a.z * p_b); }
-inline Vec3 operator/(Vec3 p_a, float p_b) { return vec3(p_a.x / p_b, p_a.y / p_b, p_a.z / p_b); }
-inline Vec3 operator-(Vec3 p_a) { return vec3(-p_a.x, -p_a.y, -p_a.z); }
-
-inline Vec3i operator+(Vec3i p_a, Vec3i p_b) { return vec3i(p_a.x + p_b.x, p_a.y + p_b.y, p_a.z + p_b.z); }
-inline Vec3i operator-(Vec3i p_a, Vec3i p_b) { return vec3i(p_a.x - p_b.x, p_a.y - p_b.y, p_a.z - p_b.z); }
-inline Vec3i operator*(Vec3i p_a, int32_t p_b) { return vec3i(p_a.x * p_b, p_a.y * p_b, p_a.z * p_b); }
-inline bool operator==(Vec3i p_a, Vec3i p_b) { return p_a.x == p_b.x && p_a.y == p_b.y && p_a.z == p_b.z; }
-
-inline Col operator+(Col p_a, Col p_b) { return col4(p_a.r + p_b.r, p_a.g + p_b.g, p_a.b + p_b.b, p_a.a + p_b.a); }
-inline Col operator*(Col p_a, float p_b) { return col4(p_a.r * p_b, p_a.g * p_b, p_a.b * p_b, p_a.a * p_b); }
-
-inline float dot(Vec2 p_a, Vec2 p_b) {
-	const float x = p_a.x * p_b.x;
-	const float y = p_a.y * p_b.y;
-	return x + y;
-}
-
-inline float cross(Vec2 p_a, Vec2 p_b) {
-	const float first = p_a.x * p_b.y;
-	const float second = p_a.y * p_b.x;
-	return first - second;
-}
-
-inline float length_squared(Vec2 p_value) { return dot(p_value, p_value); }
-inline float length(Vec2 p_value) { return std::sqrt(length_squared(p_value)); }
-inline float distance_squared_to(Vec2 p_a, Vec2 p_b) { return length_squared(p_a - p_b); }
-inline float distance_to(Vec2 p_a, Vec2 p_b) { return length(p_a - p_b); }
-
-inline float dot(Vec3 p_a, Vec3 p_b) {
-	const float x = p_a.x * p_b.x;
-	const float y = p_a.y * p_b.y;
-	const float z = p_a.z * p_b.z;
-	return x + y + z;
-}
-
-inline Vec3 cross(Vec3 p_a, Vec3 p_b) {
-	const float first_x = p_a.y * p_b.z;
-	const float second_x = p_a.z * p_b.y;
-	const float first_y = p_a.z * p_b.x;
-	const float second_y = p_a.x * p_b.z;
-	const float first_z = p_a.x * p_b.y;
-	const float second_z = p_a.y * p_b.x;
-	return vec3(first_x - second_x, first_y - second_y, first_z - second_z);
-}
-
-inline float length_squared(Vec3 p_value) { return dot(p_value, p_value); }
-inline float length(Vec3 p_value) { return std::sqrt(length_squared(p_value)); }
-inline float distance_squared_to(Vec3 p_a, Vec3 p_b) { return length_squared(p_a - p_b); }
-inline float distance_to(Vec3 p_a, Vec3 p_b) { return length(p_a - p_b); }
-
-inline Vec3 normalized(Vec3 p_value) {
-	const float magnitude = length(p_value);
-	return p_value / magnitude;
-}
-
-inline Vec3 lerp(Vec3 p_from, Vec3 p_to, float p_weight) {
-	return p_from + (p_to - p_from) * p_weight;
-}
-
-inline Vec2 lerp(Vec2 p_from, Vec2 p_to, float p_weight) {
-	return p_from + (p_to - p_from) * p_weight;
-}
-
-inline int round_int(double p_value) { return (int)std::llround(p_value); }
-
-inline int32_t position_key_component(float p_value) {
-	return (int32_t)std::llround((double)p_value * 1024.0);
-}
-
-inline Vec3i position_key(Vec3 p_point) {
-	return vec3i(position_key_component(p_point.x), position_key_component(p_point.y), position_key_component(p_point.z));
-}
-
-inline Vec3i normal_key(Vec3 p_normal) {
-	return position_key(p_normal);
-}
-
-inline double clampd(double p_value, double p_min, double p_max) {
-	return p_value < p_min ? p_min : (p_value > p_max ? p_max : p_value);
-}
-
 inline int32_t sign_int(int32_t p_value) {
 	return p_value > 0 ? 1 : (p_value < 0 ? -1 : 0);
 }
-
-struct Vec3iHash {
-	size_t operator()(const Vec3i &p_key) const {
-		uint64_t hash = 1469598103934665603ull;
-		hash = (hash ^ (uint32_t)p_key.x) * 1099511628211ull;
-		hash = (hash ^ (uint32_t)p_key.y) * 1099511628211ull;
-		hash = (hash ^ (uint32_t)p_key.z) * 1099511628211ull;
-		return (size_t)hash;
-	}
-};
-
-struct Vec3iEqual {
-	bool operator()(const Vec3i &p_first, const Vec3i &p_second) const {
-		return p_first == p_second;
-	}
-};
 
 inline int edge_faces_bits(int p_edge, int p_face) {
 	return (1 << p_face);
@@ -1245,7 +1098,7 @@ private:
 			edge_sample(p_cell, p_loop[(size_t)index]);
 			r_data.labels[index] = edge_label;
 			r_data.site_points[index] = edge_site;
-			r_data.sites[index] = vec3i(round_int((double)edge_site.x), round_int((double)edge_site.y), round_int((double)edge_site.z));
+			r_data.sites[index] = vec3i(round_half_away((double)edge_site.x), round_half_away((double)edge_site.y), round_half_away((double)edge_site.z));
 		}
 		int constant_axis = -1;
 		for (int axis = 0; axis < 3; axis++) {
@@ -1565,7 +1418,7 @@ private:
 			return false;
 		}
 		const float inside_values[3] = { inside.x, inside.y, inside.z };
-		const int side = sign_int(round_int((double)inside_values[constant_axis] * 2.0));
+		const int side = sign_int(round_half_away((double)inside_values[constant_axis] * 2.0));
 		if (side == 0) {
 			return false;
 		}
@@ -1574,8 +1427,8 @@ private:
 		int behind_count = 0;
 		for (int index = 0; index < 4; index++) {
 			const float values[3] = { p_data.points[index].x, p_data.points[index].y, p_data.points[index].z };
-			int behind_values[3] = { round_int((double)values[0]), round_int((double)values[1]), round_int((double)values[2]) };
-			behind_values[constant_axis] = round_int((double)values[constant_axis] + (double)side * 0.5);
+			int behind_values[3] = { round_half_away((double)values[0]), round_half_away((double)values[1]), round_half_away((double)values[2]) };
+			behind_values[constant_axis] = round_half_away((double)values[constant_axis] + (double)side * 0.5);
 			const Vec3i behind_cell = vec3i(behind_values[0], behind_values[1], behind_values[2]);
 			const Vec3i sample = behind_cell + vec3i(SAMPLE_PADDING, SAMPLE_PADDING, SAMPLE_PADDING);
 			if (sample.x < 0 || sample.y < 0 || sample.z < 0 || sample.x >= SAMPLE_SIZE || sample.y >= SAMPLE_SIZE || sample.z >= SAMPLE_SIZE) {
@@ -1683,8 +1536,8 @@ private:
 		const int opposite = (outlier + 2) % 4;
 		const float outlier_values[3] = { p_data.points[outlier].x, p_data.points[outlier].y, p_data.points[outlier].z };
 		const float opposite_values[3] = { p_data.points[opposite].x, p_data.points[opposite].y, p_data.points[opposite].z };
-		const int first_step = sign_int(round_int((double)opposite_values[first_axis] - (double)outlier_values[first_axis]));
-		const int second_step = sign_int(round_int((double)opposite_values[second_axis] - (double)outlier_values[second_axis]));
+		const int first_step = sign_int(round_half_away((double)opposite_values[first_axis] - (double)outlier_values[first_axis]));
+		const int second_step = sign_int(round_half_away((double)opposite_values[second_axis] - (double)outlier_values[second_axis]));
 		if (first_step == 0 || second_step == 0) {
 			return false;
 		}
@@ -2386,8 +2239,8 @@ private:
 				if (length_squared(winding) >= 0.0000000001f) {
 					const Vec3 face = normalized(winding);
 					const Vec3 centre = (first + second + third) / 3.0f;
-					const int32_t plus_values[3] = { round_int((double)centre.x + (double)face.x * 0.3), round_int((double)centre.y + (double)face.y * 0.3), round_int((double)centre.z + (double)face.z * 0.3) };
-					const int32_t minus_values[3] = { round_int((double)centre.x - (double)face.x * 0.3), round_int((double)centre.y - (double)face.y * 0.3), round_int((double)centre.z - (double)face.z * 0.3) };
+					const int32_t plus_values[3] = { round_half_away((double)centre.x + (double)face.x * 0.3), round_half_away((double)centre.y + (double)face.y * 0.3), round_half_away((double)centre.z + (double)face.z * 0.3) };
+					const int32_t minus_values[3] = { round_half_away((double)centre.x - (double)face.x * 0.3), round_half_away((double)centre.y - (double)face.y * 0.3), round_half_away((double)centre.z - (double)face.z * 0.3) };
 					const Vec3i plus = vec3i(plus_values[0] + SAMPLE_PADDING, plus_values[1] + SAMPLE_PADDING, plus_values[2] + SAMPLE_PADDING);
 					const Vec3i minus = vec3i(minus_values[0] + SAMPLE_PADDING, minus_values[1] + SAMPLE_PADDING, minus_values[2] + SAMPLE_PADDING);
 					if (plus.x >= 0 && plus.y >= 0 && plus.z >= 0 && plus.x < SAMPLE_SIZE && plus.y < SAMPLE_SIZE && plus.z < SAMPLE_SIZE &&
@@ -2432,8 +2285,8 @@ private:
 					if (length_squared(winding) >= 0.0000000001f) {
 						const Vec3 face = normalized(winding);
 						const Vec3 centre = (first + second + third) / 3.0f;
-						const int32_t plus_values[3] = { round_int((double)centre.x + (double)face.x * 0.3), round_int((double)centre.y + (double)face.y * 0.3), round_int((double)centre.z + (double)face.z * 0.3) };
-						const int32_t minus_values[3] = { round_int((double)centre.x - (double)face.x * 0.3), round_int((double)centre.y - (double)face.y * 0.3), round_int((double)centre.z - (double)face.z * 0.3) };
+						const int32_t plus_values[3] = { round_half_away((double)centre.x + (double)face.x * 0.3), round_half_away((double)centre.y + (double)face.y * 0.3), round_half_away((double)centre.z + (double)face.z * 0.3) };
+						const int32_t minus_values[3] = { round_half_away((double)centre.x - (double)face.x * 0.3), round_half_away((double)centre.y - (double)face.y * 0.3), round_half_away((double)centre.z - (double)face.z * 0.3) };
 						const Vec3i plus = vec3i(plus_values[0] + SAMPLE_PADDING, plus_values[1] + SAMPLE_PADDING, plus_values[2] + SAMPLE_PADDING);
 						const Vec3i minus = vec3i(minus_values[0] + SAMPLE_PADDING, minus_values[1] + SAMPLE_PADDING, minus_values[2] + SAMPLE_PADDING);
 						if (plus.x >= 0 && plus.y >= 0 && plus.z >= 0 && plus.x < SAMPLE_SIZE && plus.y < SAMPLE_SIZE && plus.z < SAMPLE_SIZE &&
@@ -2532,9 +2385,9 @@ private:
 		}
 		normal = -normalized(normal);
 		r_triangle_normals[(size_t)p_triangle] = normal;
-		r_triangle_keys[base] = round_int((double)normal.x * 1024.0);
-		r_triangle_keys[base + 1] = round_int((double)normal.y * 1024.0);
-		r_triangle_keys[base + 2] = round_int((double)normal.z * 1024.0);
+		r_triangle_keys[base] = round_half_away((double)normal.x * 1024.0);
+		r_triangle_keys[base + 1] = round_half_away((double)normal.y * 1024.0);
+		r_triangle_keys[base + 2] = round_half_away((double)normal.z * 1024.0);
 	}
 
 	static void register_merge_triangle(int32_t p_triangle, const std::vector<int32_t> &p_triangles, std::unordered_map<int32_t, std::vector<int32_t>> &r_vertex_triangles) {
@@ -2697,9 +2550,9 @@ private:
 			} else {
 				normal = -normalized(normal);
 				r_triangle_normals.push_back(normal);
-				r_triangle_keys.push_back(round_int((double)normal.x * 1024.0));
-				r_triangle_keys.push_back(round_int((double)normal.y * 1024.0));
-				r_triangle_keys.push_back(round_int((double)normal.z * 1024.0));
+				r_triangle_keys.push_back(round_half_away((double)normal.x * 1024.0));
+				r_triangle_keys.push_back(round_half_away((double)normal.y * 1024.0));
+				r_triangle_keys.push_back(round_half_away((double)normal.z * 1024.0));
 			}
 			register_merge_triangle(triangle_index, r_triangles, r_vertex_triangles);
 		}

@@ -1,5 +1,7 @@
 #include "finish.h"
 
+#include "rounding.h"
+
 #include <cmath>
 #include <cstring>
 #include <unordered_map>
@@ -109,17 +111,7 @@ inline float normalized_length(float p_x, float p_y, float p_z) {
 	return std::sqrt(p_x * p_x + p_y * p_y + p_z * p_z);
 }
 
-inline int round_half_away(double p_value) {
-	const int truncated = (int)p_value;
-	const double fraction = p_value - (double)truncated;
-	if (fraction >= 0.5) {
-		return truncated + 1;
-	}
-	if (fraction <= -0.5) {
-		return truncated - 1;
-	}
-	return truncated;
-}
+
 
 } // namespace
 
