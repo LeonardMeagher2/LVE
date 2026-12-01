@@ -250,12 +250,10 @@ flowchart TD
   MASKS --> JOB["VoxelPreview preview job"]
   JOB --> NAT["LVENativeKernels.build_outline"]:::native
   NAT --> VERTS["completed flag and PackedVector3Array"]
-  JOB -.->|"empty native result"| REF["VoxelPreview._outline_from_masks_reference"]:::twin
-  REF --> VERTS
   VERTS --> INSTALL["VoxelPreview._install_surface"]
 ```
 
-`_native_outline` flattens the three 16 by 16 masks of each chunk into one `Array`. The kernel needs `locations` in triples and `grids` in groups of three. A mask that is not a `PackedInt32Array` aborts the call and sends the job to the twin.
+`_native_outline` flattens the three 16 by 16 masks of each chunk into one `Array`. The kernel needs `locations` in triples and `grids` in groups of three. A mask that is not a `PackedInt32Array` stops the call and the preview reports the error. The GDScript reference is gone. `tests/golden/outline.json` holds the expected vertices.
 
 ### 4.2 Mouse ray to cell
 
@@ -272,15 +270,13 @@ flowchart TD
   RV --> NORD["VoxelFrame.get_bounds"]
   NORD --> NRV["LVENativeKernels.ray_voxel"]:::native
   NRV --> HIT["hit flag, cell, entry face"]
-  RV -.->|"short result"| REF["VoxelPicking._ray_voxel_reference"]:::twin
-  REF --> HIT
   HIT --> NONE{"hit"}
   NONE -- "no hit, slice" --> SLICEP["VoxelPicking.slice_pick"]
   NONE -- "no hit, no slice" --> GROUND["VoxelPicking.ground_pick"]
   HIT -- "yes" --> RES["PickResult target and add_target"]
 ```
 
-`ray_voxel` runs on every pick, so a dragging pointer pays it once per sample. Diagram 1.2 shows the same per-sample pattern on the draw side.
+`ray_voxel` runs on every pick, so a dragging pointer pays it once per sample. Diagram 1.2 shows the same per-sample pattern on the draw side. The GDScript reference is gone. `tests/golden/picking.json` holds the expected hit and entry face for every fixture ray.
 
 ---
 

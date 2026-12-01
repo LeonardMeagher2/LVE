@@ -20,12 +20,7 @@ func _capture_outline() -> bool:
 	var entries: Array = []
 	for index in shapes.size():
 		var selection: VoxelSelection = shapes[index]
-		var masks := selection.mask_chunks()
-		var native: PackedVector3Array = PREVIEW._outline_from_masks(masks)
-		var reference: PackedVector3Array = PREVIEW._outline_from_masks_reference(masks)
-		if native != reference:
-			push_error("The native outline differs from the reference for %s" % names[index])
-			return false
+		var native: PackedVector3Array = PREVIEW._outline_from_masks(selection.mask_chunks())
 		var values := _floats(native)
 		var entry := {
 			"name": names[index],
@@ -51,17 +46,10 @@ func _capture_picking() -> bool:
 		var hits: Array = []
 		for ray: Array in FIXTURES.picking_rays(bounds):
 			var native: Array = PICKING._native_ray_voxel(ray[0], ray[1], frame, bounds, ray[2], ray[3], ray[4])
-			var reference := PICKING._ray_voxel_reference(ray[0], ray[1], frame, bounds, ray[2], ray[3], ray[4])
 			if native.size() != 3:
 				push_error("The native picking kernel failed for %s" % names[frame_index])
 				return false
 			var hit := bool(native[0])
-			if hit != (reference.hit != VoxelPicking.NONE):
-				push_error("The native picking hit differs from the reference for %s" % names[frame_index])
-				return false
-			if hit and (native[1] != reference.hit or native[2] != reference.entry):
-				push_error("The native picking cell differs from the reference for %s" % names[frame_index])
-				return false
 			if hit:
 				hits.append([1, native[1].x, native[1].y, native[1].z, native[2].x, native[2].y, native[2].z])
 			else:

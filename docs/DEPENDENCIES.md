@@ -200,7 +200,6 @@ flowchart TD
     OLP["outline_parity"]
     ERP["erase_parity"]
     MRP["mesher_read_parity"]
-    NHP["native_hot_paths_parity"]
     EXS["export_simplification"]
     GIF["gif_export"]
     PGE["planar_geometry"]
@@ -226,8 +225,6 @@ flowchart TD
     T1["Chunk.apply_changes"]
     T2["VoxelMarchingMeshBuilder full body"]
     T3["_find_connected _find_occupied"]
-    T4["VoxelPreview._outline_from_masks_reference"]
-    T5["VoxelPicking._ray_voxel_reference"]
     T6["VoxelChangeSet._add_offsets_fallback"]
     T7["VoxelSurface._finish and REGION.triangulate"]
     T8["VoxelMeshSimplifier inline bodies"]
@@ -243,9 +240,6 @@ flowchart TD
   CSP --> T1
   MNP --> T2
   RSP --> T3
-  OLP --> T4
-  NHP --> T4
-  NHP --> T5
   ERP --> T1
   MRP --> T7
   EXS --> T8
@@ -262,8 +256,6 @@ flowchart TD
   CAP -->|"writes"| GPJ
   GN -->|"compares"| GOJ
   GN -->|"compares"| GPJ
-  GOJ -.->|"covers build_outline"| T4
-  GPJ -.->|"covers ray_voxel"| T5
 
   SW --> T15
   MSP --> T2
@@ -275,9 +267,9 @@ flowchart TD
 
 `outline_parity`, `erase_parity`, `region_search_parity`, and `terrain_occupancy` compare a hash of the twin file with a stored value. They fail when the twin changes. `tests/erase_parity.gd` line 107 and `tests/region_search_parity.gd` line 107 hold that check.
 
-The golden files cover two kernels only: `build_outline` and `ray_voxel`. `tests/golden/capture_native.gd` refuses to write a file when the native output differs from the twin, so a golden file proves parity at the moment of capture.
+The golden files cover two kernels: `build_outline` and `ray_voxel`. Both twins are deleted. `tests/golden/capture_native.gd` writes the native output, and `golden_native` compares the production entry points with the frozen file. The goldens were captured while the twins still existed and agreed with them.
 
-Kernels with no twin and no golden: `build_snapshot`, `build_greedy` for dense chunks, and the `count_values` probe. `VoxelMeshBuilder._native_snapshot` returns an empty array when the library is missing, and `_snapshot` pushes an error. The textured mesh path then reads an empty array at `VoxelMeshBuilder.gd` line 48. `VoxelMeshBuilder._greedy_dense` pushes the same error and returns the empty result, so a blocky mesh also needs the library. `build_surface`, `finish_surface`, and `assign_uvs` do keep twins, at `VoxelSurface.gd` lines 235, 441, and 802. Confirm the intended fallback before you remove the library from a build.
+Kernels with no twin and no golden: `build_snapshot`, `build_greedy` for dense chunks, and the `count_values` probe. `VoxelMeshBuilder._native_snapshot` returns an empty array when the library is missing, and `_snapshot` pushes an error. The textured mesh path then reads an empty array at `VoxelMeshBuilder.gd` line 48. `VoxelMeshBuilder._greedy_dense` pushes the same error and returns the empty result, so a blocky mesh also needs the library. `mesher_read_parity` holds a frozen body for both, at `tests/mesher_read_reference.gd`. `build_surface`, `finish_surface`, and `assign_uvs` do keep twins, at `VoxelSurface.gd` lines 235, 441, and 802. Confirm the intended fallback before you remove the library from a build.
 
 ---
 
@@ -311,8 +303,6 @@ flowchart TD
     G4["VoxelMeshSimplifier.gd:635 inline merge body"]
     G5["VoxelSurface.gd:412 _native_finish rebuilds records"]
     G6["VoxelSurface.gd:472 _native_polygons vs REGION.triangulate"]
-    G7["VoxelPreview.gd:578 outline reference"]
-    G8["VoxelPicking.gd:154 ray reference"]
     G9["GifEncoder.gd:77 and 162 reference codecs"]
   end
 
@@ -331,7 +321,6 @@ flowchart TD
   R2 -.->|"three rounding rules"| R3
   G3 -.-> G5
   G6 -.->|"fallback"| G5
-  G7 -.-> G8
   G9 -.-> G1
 ```
 

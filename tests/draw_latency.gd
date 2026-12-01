@@ -128,15 +128,14 @@ func _run() -> void:
 		print("MEASURE frame copy: %d us, bounds rescan: %d us" % [copy_us, bounds_us])
 	)
 
-	step("When a 65536-cell selection outline is built by both paths", func():
+	step("When a 65536-cell selection outline is built", func():
 		var selection := VoxelSelection.new()
 		selection.from_box(Vector3i.ZERO, Vector3i(63, 31, 31))
 		var masks := selection.mask_chunks()
-		var reference_us := _time_repeat(func(): PREVIEW_SCRIPT._outline_from_masks_reference(masks), 3)
 		var native_us := _time_repeat(func(): PREVIEW_SCRIPT._outline_from_masks(masks), 3)
 		var vertices: PackedVector3Array = PREVIEW_SCRIPT._outline_from_masks(masks)
-		print("MEASURE outline 65536: cells %d gdscript %d us, native %d us, vertices %d" % [
-			selection.count(), reference_us, native_us, vertices.size(),
+		print("MEASURE outline 65536: cells %d native %d us, vertices %d" % [
+			selection.count(), native_us, vertices.size(),
 		])
 	)
 
