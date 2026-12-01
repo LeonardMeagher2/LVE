@@ -70,14 +70,7 @@ func run() -> void:
 			push_error("The native textured surface returned no mesh")
 			_clear_surface()
 			return
-		surface_arrays = surface.arrays
-		atlas = surface.atlas
-		atlas_size = atlas.size
-		if atlas.albedo:
-			atlas_albedo = atlas.albedo.get_data()
-			atlas_orm = atlas.orm.get_data()
-			atlas_emission = atlas.emission.get_data()
-		geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+		_take_atlas(surface)
 		return
 	var greedy_started_us := Time.get_ticks_usec() if profile else 0
 	var greedy: Array
@@ -103,14 +96,18 @@ func run() -> void:
 		surface.run(surface_arrays, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals)
 		if profile:
 			finish_us += Time.get_ticks_usec() - surface_started_us
-		surface_arrays = surface.arrays
-		atlas = surface.atlas
-		atlas_size = atlas.size
-		if atlas.albedo:
-			atlas_albedo = atlas.albedo.get_data()
-			atlas_orm = atlas.orm.get_data()
-			atlas_emission = atlas.emission.get_data()
-		geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+		_take_atlas(surface)
+
+
+func _take_atlas(surface) -> void:
+	surface_arrays = surface.arrays
+	atlas = surface.atlas
+	atlas_size = atlas.size
+	if atlas.albedo:
+		atlas_albedo = atlas.albedo.get_data()
+		atlas_orm = atlas.orm.get_data()
+		atlas_emission = atlas.emission.get_data()
+	geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
 
 
 func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
@@ -159,14 +156,7 @@ func _finish_enclosed(frame: VoxelFrame) -> void:
 	if texture_materials:
 		var surface := SURFACE.new()
 		surface.run(surface_arrays, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals)
-		surface_arrays = surface.arrays
-		atlas = surface.atlas
-		atlas_size = atlas.size
-		if atlas.albedo:
-			atlas_albedo = atlas.albedo.get_data()
-			atlas_orm = atlas.orm.get_data()
-			atlas_emission = atlas.emission.get_data()
-		geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+		_take_atlas(surface)
 
 
 func _clear_surface() -> void:
