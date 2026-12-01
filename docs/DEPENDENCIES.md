@@ -150,7 +150,7 @@ flowchart LR
 
 `apply_change_set` returns 12 slots at `native/src/lve_native.cpp` lines 1621 to 1632. `Globals/State/Document/VoxelFrame.gd` reads all of them at lines 948 to 977. The constant flag, the two always-empty sparse arrays and the repeated `occupied == 0` flag are gone.
 
-`expand_offsets` returns five slots after a successful call, and seven when the job cancels. The cancel shape puts empty placeholders in slots 1 to 4, and `VoxelChangeSet._add_offsets` reads none of them, because slot 0 is false. The two shapes are one hazard for the next caller.
+`expand_offsets` returns five slots on both paths. A cancel sets slot 0 to false and leaves the four payload slots empty, so `VoxelChangeSet._add_offsets` returns before it reads them.
 
 ### 2.2 Mesh and export kernels
 
@@ -330,9 +330,9 @@ flowchart TD
     M3["marching.cpp:694-710 dissolve state"]
     S3["simplify.cpp:1488 dissolve_straight"]
     S4["simplify.cpp:1604 dissolve_flat_faces"]
-    U1["surface.cpp:182 append_unit_square"]
-    U2["planar.cpp:761 unit_faces"]
-    U3["planar.cpp:778 unit_square_faces"]
+    U1["surface.cpp:183 append_unit_square"]
+    U2["planar.cpp:763 unit_faces"]
+    U3["planar.cpp:780 unit_square_faces"]
     P1["planar.h:15 Vec2"]
     P2["vec_math.h:11 Vec2"]
     F1["finish.cpp:118 finish_surface"]
@@ -363,7 +363,7 @@ flowchart TD
 
 `marching.cpp` and `simplify.cpp` also both remove vertices to flatten a surface. `marching.cpp` keeps the state in the `dissolve_*` members at lines 694 to 710. `simplify.cpp` has `dissolve_straight` at 1488 and `dissolve_flat_faces` at 1604. Six `DISSOLVE_*` constants appear in `marching.cpp` lines 28 to 33, and seven in `VoxelMarchingMeshBuilder.gd` lines 52 to 58. Only `DISSOLVE_LINK_LIMIT` is read from the GDScript copy, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them.
 
-A unit square polygon is written three times. `surface.cpp` line 182 emits corners `3,0,1,1,2,3`. `planar.cpp` line 773 emits `0,1,2,0,2,3`. `planar.cpp` line 784 emits `3,0,1,1,2,3`. Two winding conventions describe the same quad.
+A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`, and `surface.cpp` line 183 and `planar.cpp` line 786 both call it. `planar.cpp` line 775 keeps `0,1,2,0,2,3`, which is the other diagonal. The two orders describe the same quad, and the second one cannot move to the helper without changing the mesh.
 
 `finish_surface` has one implementation, at `finish.cpp` line 118. The duplication sits above it. `build_surface` finishes a plan internally. `VoxelSurface._native_finish` rebuilds the group and polygon records in GDScript and then calls the `finish_surface` binding. Both doors end in the same C++ loop, and the second one pays for a second pass over the same face hits.
 
@@ -386,17 +386,17 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 6 | `Kernels.gd` gains a test-only switch for the cached availability. `tests/native_fallbacks` compares six bodies with their kernels, 58 checks | `8622aa6` | `native_fallbacks`, `terrain_normals`, `golden_native`, `surface_rendering` |
 | 7 | `VoxelFrame.pack_chunks(locations, chunks)` replaces the four hand-written packing loops. The helper never reads `chunk.location` | `eac1904` | `golden_native`, `fill_wand`, `paint_strokes`, `region_search_parity`, `terrain_normals`, `terrain_occupancy` |
 | 9 | The planar cleanup moves to `VoxelSurfaceCleanup.gd` and the UV pass to `VoxelSurfaceUv.gd`. `VoxelSurface.gd` drops from 805 to 534 lines and keeps one-line delegates | `a96f497` | `mesher.json` (64), `planar_geometry`, `surface_rendering`, the three export scenes |
+| 3 | `expand_offsets` returns five slots on both paths, with the cancel flag in slot 0 | `0a2148a` | `fill_wand`, `golden_native`, `erase_parity` |
+| 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `golden_native`, `spray_perf`, `region_search_parity` |
+| 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for the two sites that shared it. The other diagonal stays apart | `57ff509` | `golden_native`, `planar_geometry` |
 | 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
 
 ### 5.2 Open targets
 
 | Id | Target | Evidence | Change | Proof | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 3 | `expand_offsets` returns two shapes | `native/src/lve_native.cpp:2063-2069` returns seven slots, `:2099-2103` returns five | Return five slots on both paths. Keep the cancel flag in slot 0 | `fill_wand` cancel case, `change_set.json` | Low. The caller reads slots 1 to 4 and ignores the rest |
 | 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:200`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
-| 10 | `16` and `9` are restated in six headers | `16` at `mesh_data.h:8`, `change_set.h:8`, `region.h:8`, `expand.h:8`, `terrain.h:8`, `spray.h:8`. `9` at `mesh_data.h:9`, `change_set.h:10`, `region.h:10` | One header that the others include | `probe()` and the version gate | High. This is the storage format. A mismatch corrupts saved files |
 | 12 | Vertex dissolve implemented twice | `marching.cpp:694-710`, `simplify.cpp:1488` and `:1604` | One rule with two thin adapters | `marching_dissolve` | High. This is the visual quality path |
-| 14 | A unit square is emitted in three places | `surface.cpp:182` and `planar.cpp:784` both emit `3,0,1,1,2,3`. `planar.cpp:773` emits `0,1,2,0,2,3` | One emitter with one documented winding | `mesher.json`, `planar_geometry` region cases | Medium. A swapped winding flips the face |
 
 ### 5.3 Considered and dropped
 
