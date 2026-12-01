@@ -340,7 +340,7 @@ flowchart TD
 
   subgraph GD["GDScript copies"]
     G1["VoxelMarchingMeshBuilder.gd:52-58 dissolve constants"]
-    G5["VoxelSurface.gd:397 _native_finish rebuilds records"]
+    G5["VoxelSurface.gd:378 _native_finish rebuilds records"]
     G6["VoxelSurface.gd unit-loop groups use REGION"]
   end
 
@@ -381,6 +381,8 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 314 lines | `b65f47b` | `golden_native`, `native_probe` |
 | 11 | `vec_math.h` holds the one copy of `Vec2`, `Vec3`, `Vec3i`, `Col`, the operators and the helpers. `marching.cpp` drops from 3466 to 3319 lines, `simplify.cpp` from 2062 to 1927 | `73b0a87` | `marching.json` (189), `simplify.json` (20) |
 | 13 | `rounding.h` holds `round_half_away`. `surface.cpp` and `finish.cpp` use it instead of two other names | `73b0a87` | `mesher.json` (64) |
+| 7 | `VoxelFrame.pack_chunks(locations, chunks)` replaces the four hand-written packing loops. The helper never reads `chunk.location` | `eac1904` | `golden_native`, `fill_wand`, `paint_strokes`, `region_search_parity`, `terrain_normals`, `terrain_occupancy` |
+| 9 | The planar cleanup moves to `VoxelSurfaceCleanup.gd` and the UV pass to `VoxelSurfaceUv.gd`. `VoxelSurface.gd` drops from 805 to 534 lines and keeps one-line delegates | `a96f497` | `mesher.json` (64), `planar_geometry`, `surface_rendering`, the three export scenes |
 | 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
 
 ### 5.2 Open targets
@@ -390,8 +392,6 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 3 | `expand_offsets` returns two shapes | `native/src/lve_native.cpp:2063-2069` returns seven slots, `:2099-2103` returns five | Return five slots on both paths. Keep the cancel flag in slot 0 | `fill_wand` cancel case, `change_set.json` | Low. The caller reads slots 1 to 4 and ignores the rest |
 | 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:200`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
 | 6 | Nine GDScript bodies sit behind a kernel, and six have no direct test | `TerrainPreview._sample_map_body` and `_smooth_fields_body`, `TerrainGeometry._surface_along_body`, `TerrainTool._apply_samples_body`, `TerrainPrep.collect_steps`, `SprayOccupancyIndex._build_indexed`, `VoxelSurface._finish`, `_finish_uvs` and `_group_loops` | Keep each body. Add a test hook that clears the cached `_available` in `Kernels.gd`, then compare every body with its kernel | `terrain_normals` covers three. The hook extends that to nine | Medium. The bodies must stay, because the editor can start with a stale library |
-| 7 | The chunk grid view is rebuilt by four modules | `VoxelChangeSet.gd:152-165`, `VoxelPicking.gd:137-148`, `VoxelRegionSearch.gd:130-142`, `TerrainGeometry.gd:249-263`. `PrimitiveField.gd:803-812` reads the same fields for another purpose | One `VoxelFrame.pack_chunks(chunks)` that returns the four arrays | `change_set.json`, `mesher.json`, `picking.json`, `region_search_parity` | Medium. The three sites take the location from the dictionary key and one from `chunk.location`. A packer must not change which source wins |
-| 9 | `VoxelSurface` holds seven jobs in 805 lines | the finish loop `:185-357`, the native bridge and the planar cleanup `:359-681`, the UV pass `:772-805` | Split the planar cleanup, the finish and the UV pass into three files | `mesher.json` (64 cases), `planar_geometry` region cases | High. The renderer and two exports call these statics |
 | 10 | `16` and `9` are restated in six headers | `16` at `mesh_data.h:8`, `change_set.h:8`, `region.h:8`, `expand.h:8`, `terrain.h:8`, `spray.h:8`. `9` at `mesh_data.h:9`, `change_set.h:10`, `region.h:10` | One header that the others include | `probe()` and the version gate | High. This is the storage format. A mismatch corrupts saved files |
 | 12 | Vertex dissolve implemented twice | `marching.cpp:694-710`, `simplify.cpp:1488` and `:1604` | One rule with two thin adapters | `marching_dissolve` | High. This is the visual quality path |
 | 14 | A unit square is emitted in three places | `surface.cpp:182` and `planar.cpp:784` both emit `3,0,1,1,2,3`. `planar.cpp:773` emits `0,1,2,0,2,3` | One emitter with one documented winding | `mesher.json`, `planar_geometry` region cases | Medium. A swapped winding flips the face |
