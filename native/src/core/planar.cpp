@@ -8,6 +8,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "unit_square.h"
+
 namespace lve {
 
 namespace {
@@ -781,7 +783,7 @@ void unit_square_faces(const std::vector<Loop> &p_loops, int64_t p_cell_count, c
 	for (size_t index = 0; index < p_loops.size(); index++) {
 		RegionPolygon polygon;
 		polygon.points = p_loops[index];
-		polygon.indices = { 3, 0, 1, 1, 2, 3 };
+		append_unit_square_order(polygon.indices);
 		r_out.push_back(std::move(polygon));
 	}
 	if ((int64_t)r_out.size() != p_cell_count) {

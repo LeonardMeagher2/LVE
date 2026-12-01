@@ -11,6 +11,7 @@
 #include "mesh_data.h"
 
 #include "rounding.h"
+#include "unit_square.h"
 
 namespace lve {
 
@@ -196,12 +197,7 @@ void append_unit_square(const Cell &p_cell, SurfacePlan &r_plan, int32_t p_group
 	r_plan.points.push_back(row + 1.0f);
 	r_plan.points.push_back(column);
 	r_plan.points.push_back(row + 1.0f);
-	r_plan.indices.push_back(3);
-	r_plan.indices.push_back(0);
-	r_plan.indices.push_back(1);
-	r_plan.indices.push_back(1);
-	r_plan.indices.push_back(2);
-	r_plan.indices.push_back(3);
+	append_unit_square_order(r_plan.indices);
 	r_plan.polygons.push_back(record);
 }
 
