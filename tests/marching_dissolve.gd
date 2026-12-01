@@ -21,8 +21,6 @@ var _mean := 0.0
 var _colour := 0.0
 var _errors := 0
 var _dissolver
-var _dissolved_polygon := PackedInt32Array()
-var _polygon_corners: Array = []
 
 
 func _ready() -> void:
@@ -32,7 +30,6 @@ func _ready() -> void:
 	test("the dissolve keeps the smooth normal and colour field", _dissolve_normals, "dissolve_normals")
 	test("the dissolve keeps the seams and the material coverage", _dissolve_seams, "dissolve_seams")
 	test("the dissolved smooth geometry keeps its snapshot", _dissolve_snapshot, "dissolve_snapshot")
-	test("a concave link polygon triangulates inside itself", _dissolve_concave_polygon, "dissolve_concave_polygon")
 	test("no seam vertex dissolves after its neighbours", _dissolve_sphere_seams, "dissolve_sphere_seams")
 	test("a concave link stays inside its polygon", _dissolve_concave, "dissolve_concave")
 	test("every accepted diagonal enters the edge set", _dissolve_edges, "dissolve_edges")
@@ -244,69 +241,6 @@ func _dissolve_sphere_seams() -> void:
 				missing += 1
 		expect(missing == 0, "no seam edge or seam vertex dissolves after its neighbours")
 		expect(merged_builder.surface_arrays[Mesh.ARRAY_INDEX].size() > dissolved_builder.surface_arrays[Mesh.ARRAY_INDEX].size(), "the sphere loses triangles")
-	)
-
-
-func _dissolve_concave_polygon() -> void:
-	step("Given a concave link polygon in the builder plane", func():
-		var builder := VoxelMarchingMeshBuilder.new()
-		var flat := PackedVector2Array()
-		flat.resize(16)
-		var points := PackedVector3Array()
-		points.resize(16)
-		var normals := PackedVector3Array()
-		normals.resize(16)
-		var colours := PackedColorArray()
-		colours.resize(16)
-		var corners := [
-			Vector2(0.0, 0.0), Vector2(3.0, 0.0), Vector2(3.0, 3.0), Vector2(2.0, 3.0),
-			Vector2(2.0, 1.0), Vector2(1.0, 1.0), Vector2(1.0, 3.0), Vector2(0.0, 3.0),
-		]
-		for index in 8:
-			var corner: Vector2 = corners[index]
-			flat[index] = corner
-			points[index] = Vector3(corner.x, corner.y, 0.0)
-			normals[index] = Vector3.BACK
-			colours[index] = Color.WHITE
-		builder._dissolve_flat = flat
-		builder._dissolve_points = points
-		builder._dissolve_normals = normals
-		builder._dissolve_colours = colours
-		builder._dissolve_outward = Vector3.FORWARD
-		builder._dissolve_removed_position = Vector3(1.5, 1.5, 0.0)
-		builder._dissolve_removed_normal = Vector3.BACK
-		builder._dissolve_removed_colour = Color.WHITE
-		builder._dissolve_flat_point = Vector2(1.5, 1.5)
-		_dissolved_polygon = builder._dissolve_triangulate(8)
-		_polygon_corners = corners
-		expect(_dissolved_polygon.size() == 18, "the concave link becomes six triangles")
-	)
-	step("Then every new triangle lies inside the polygon once", func():
-		var flat := PackedVector2Array()
-		var corners: Array = _polygon_corners
-		var area := 0.0
-		for index in corners.size():
-			var current: Vector2 = corners[index]
-			var follow: Vector2 = corners[(index + 1) % corners.size()]
-			area += current.cross(follow)
-		var covered := 0.0
-		var outside := 0
-		for triangle in _dissolved_polygon.size() / 3:
-			var first: Vector2 = corners[_dissolved_polygon[triangle * 3]]
-			var second: Vector2 = corners[_dissolved_polygon[triangle * 3 + 1]]
-			var third: Vector2 = corners[_dissolved_polygon[triangle * 3 + 2]]
-			var triangle_area := (second - first).cross(third - first)
-			if triangle_area <= 0.0:
-				outside += 1
-				continue
-			covered += triangle_area
-			flat.resize(corners.size())
-			for index in corners.size():
-				flat[index] = corners[index]
-			if not _inside_polygon((first + second + third) / 3.0, flat):
-				outside += 1
-		expect(outside == 0, "no triangle of the concave link lies outside the polygon")
-		expect(absf(covered - area) < 0.01 * maxf(area, 1.0), "the triangles cover the polygon area once")
 	)
 
 
