@@ -2061,12 +2061,10 @@ Array LVENative::expand_offsets(const PackedInt32Array &p_offsets, const PackedI
 	if (!built) {
 		if (output.canceled) {
 			result.append(false);
-			result.append(true);
 			result.append(PackedInt32Array());
 			result.append(Array());
 			result.append(Array());
 			result.append(0);
-			result.append(p_materials);
 		}
 		return result;
 	}
