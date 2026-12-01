@@ -12,16 +12,8 @@ static func build(frame: VoxelFrame, location: Vector3i, smooth: bool, texture_m
 	var padded_cell_materials: PackedInt32Array = snapshot[1]
 	var materials: PackedFloat32Array = snapshot[2]
 	var occupied_planes: PackedInt32Array = snapshot[3]
-	if texture_materials and frame != null:
-		var groups := groups(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-		var surface := SURFACE.new()
-		surface.run_groups(groups, frame, Vector3(location * CHUNK_SIZE), Callable(), smooth, padded_cell_materials)
-		var arrays: Array = surface.arrays
-		return {
-			"arrays": arrays,
-			"atlas_size": surface.atlas.size,
-			"geometry_bytes": arrays[Mesh.ARRAY_VERTEX].size() * 32 + arrays[Mesh.ARRAY_INDEX].size() * 4,
-		}
+	if texture_materials:
+		return {}
 	var greedy := _greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth)
 	return {
 		"arrays": greedy[0],

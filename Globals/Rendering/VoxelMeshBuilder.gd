@@ -63,35 +63,15 @@ func run() -> void:
 		var surface := SURFACE.new()
 		var native_started_us := Time.get_ticks_usec() if profile else 0
 		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
-		if surface.error == OK:
-			if profile:
-				finish_us += Time.get_ticks_usec() - native_started_us
-				group_count += surface.group_count
-			surface_arrays = surface.arrays
-			atlas = surface.atlas
-			atlas_size = atlas.size
-			if atlas.albedo:
-				atlas_albedo = atlas.albedo.get_data()
-				atlas_orm = atlas.orm.get_data()
-				atlas_emission = atlas.emission.get_data()
-			geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+		if profile:
+			finish_us += Time.get_ticks_usec() - native_started_us
+			group_count += surface.group_count
+		if surface.error != OK:
+			push_error("The native textured surface returned no mesh")
+			_clear_surface()
 			return
-		var collect_started_us := Time.get_ticks_usec() if profile else 0
-		var groups: Dictionary
-		if sparse:
-			groups = _collect_groups_sparse(_sparse_layers(chunk), padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-		else:
-			groups = _collect_groups(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-		if profile:
-			scan_us += Time.get_ticks_usec() - collect_started_us
-			group_count += groups.size()
-		var surface_started_us := Time.get_ticks_usec() if profile else 0
-		var fallback := SURFACE.new()
-		fallback.run_groups(groups, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals, padded_cell_materials)
-		if profile:
-			finish_us += Time.get_ticks_usec() - surface_started_us
-		surface_arrays = fallback.arrays
-		atlas = fallback.atlas
+		surface_arrays = surface.arrays
+		atlas = surface.atlas
 		atlas_size = atlas.size
 		if atlas.albedo:
 			atlas_albedo = atlas.albedo.get_data()
@@ -156,55 +136,21 @@ func _greedy_sparse(padded_cell_colors: PackedColorArray, padded_cell_materials:
 	return native
 
 
-static func _sparse_layers(chunk: VoxelFrame.Chunk) -> Array:
-	var layers: Array = [{}, {}, {}]
-	var rows := chunk.occupancy_rows()
-	for row in rows.masks.size():
-		var mask := rows.masks[row]
-		if mask == 0:
-			continue
-		var local_y := row % CHUNK_SIZE
-		var local_z := row / CHUNK_SIZE
-		while mask != 0:
-			var local_x := VoxelFrame.Chunk.first_column(mask)
-			mask &= mask - 1
-			var cell := Vector3i(local_x, local_y, local_z)
-			for axis in 3:
-				var layer: int = cell[axis]
-				var cells: Array = layers[axis].get(layer, [])
-				cells.append(cell)
-				layers[axis][layer] = cells
-	for axis in 3:
-		var row_axis := (axis + 2) % 3
-		var column_axis := (axis + 1) % 3
-		for layer in layers[axis]:
-			layers[axis][layer].sort_custom(func(first: Vector3i, second: Vector3i) -> bool:
-				if first[row_axis] != second[row_axis]:
-					return first[row_axis] < second[row_axis]
-				return first[column_axis] < second[column_axis]
-			)
-	return layers
-
-
-func _cell_in_slice(cell: Vector3i) -> bool:
-	if slice_axis < 0:
-		return true
-	var layer := cell[slice_axis] + chunk_location[slice_axis] * CHUNK_SIZE
-	return layer >= slice_index and layer < slice_index + slice_count
-
-
 func _finish_enclosed(frame: VoxelFrame) -> void:
 	if texture_materials and frame != null:
-		var surface := SURFACE.new()
-		surface.run_groups({}, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals, null)
-		surface_arrays = surface.arrays
-		atlas = surface.atlas
+		surface_arrays.resize(Mesh.ARRAY_MAX)
+		surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+		surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+		surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
+		surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
+		surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+		atlas = SURFACE.ATLAS.new()
+		atlas.bake(Callable())
 		atlas_size = atlas.size
-		if atlas.albedo:
-			atlas_albedo = atlas.albedo.get_data()
-			atlas_orm = atlas.orm.get_data()
-			atlas_emission = atlas.emission.get_data()
-		geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+		atlas_albedo = PackedByteArray()
+		atlas_orm = PackedByteArray()
+		atlas_emission = PackedByteArray()
+		geometry_bytes = 0
 		return
 	surface_arrays.resize(Mesh.ARRAY_MAX)
 	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
@@ -223,6 +169,21 @@ func _finish_enclosed(frame: VoxelFrame) -> void:
 			atlas_orm = atlas.orm.get_data()
 			atlas_emission = atlas.emission.get_data()
 		geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
+
+
+func _clear_surface() -> void:
+	surface_arrays.resize(Mesh.ARRAY_MAX)
+	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+	surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+	surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
+	surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+	atlas = null
+	atlas_size = Vector2i.ZERO
+	atlas_albedo = PackedByteArray()
+	atlas_orm = PackedByteArray()
+	atlas_emission = PackedByteArray()
+	geometry_bytes = 0
 
 
 static func _enclosed(frame: VoxelFrame, location: Vector3i) -> bool:
@@ -269,109 +230,6 @@ static func _opaque_materials(chunk: VoxelFrame.Chunk) -> bool:
 			return false
 		index += VoxelFrame.MATERIAL_STRIDE
 	return true
-
-
-func _collect_groups(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Dictionary:
-	var groups := {}
-	var material_cache := {}
-	var canonical_cache := {}
-	var canonical_by_id := {}
-	var next_canonical := 0
-	for face_axis in 3:
-		var column_stride: int = PADDED_AXIS_STRIDE[(face_axis + 1) % 3]
-		var row_stride: int = PADDED_AXIS_STRIDE[(face_axis + 2) % 3]
-		var face_stride: int = PADDED_AXIS_STRIDE[face_axis]
-		for face_sign: int in [-1, 1]:
-			var neighbor_step := face_sign * face_stride
-			for layer_index in CHUNK_SIZE:
-				if occupied_planes[face_axis] & (1 << (layer_index + 1)) == 0:
-					continue
-				var layer_base := PADDED_ORIGIN + layer_index * face_stride
-				for row in CHUNK_SIZE:
-					var row_base := layer_base + row * row_stride
-					for column in CHUNK_SIZE:
-						var sample_index := row_base + column * column_stride
-						var voxel_color := padded_cell_colors[sample_index]
-						if voxel_color == Color.TRANSPARENT:
-							continue
-						var neighbor_color := padded_cell_colors[sample_index + neighbor_step]
-						if not (neighbor_color.a < 1.0 and neighbor_color != voxel_color):
-							continue
-						var material_id := padded_cell_materials[sample_index]
-						var material: PackedFloat32Array
-						if material_cache.has(material_id):
-							material = material_cache[material_id]
-						else:
-							material = materials.slice(material_id * VoxelFrame.MATERIAL_STRIDE, (material_id + 1) * VoxelFrame.MATERIAL_STRIDE)
-							material_cache[material_id] = material
-							if canonical_cache.has(material):
-								canonical_by_id[material_id] = canonical_cache[material]
-							else:
-								canonical_cache[material] = next_canonical
-								canonical_by_id[material_id] = next_canonical
-								next_canonical += 1
-						var plane := Vector3i(face_axis, face_sign, 2 * layer_index + face_sign)
-						var plane_index := face_axis * 64 + (32 if face_sign > 0 else 0) + layer_index
-						var key := Vector2i(plane_index, canonical_by_id[material_id])
-						if not groups.has(key):
-							groups[key] = {"plane": plane, "material": material, "cells": {}, "normals": {}}
-						var group: Dictionary = groups[key]
-						group.cells[Vector2i(column, row)] = true
-	return groups
-
-
-func _collect_groups_sparse(layers: Array, padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Dictionary:
-	var groups := {}
-	var material_cache := {}
-	var canonical_cache := {}
-	var canonical_by_id := {}
-	var next_canonical := 0
-	for face_axis in 3:
-		var column_axis := (face_axis + 1) % 3
-		var row_axis := (face_axis + 2) % 3
-		var column_stride: int = PADDED_AXIS_STRIDE[column_axis]
-		var row_stride: int = PADDED_AXIS_STRIDE[row_axis]
-		var face_stride: int = PADDED_AXIS_STRIDE[face_axis]
-		var layer_cells: Dictionary = layers[face_axis]
-		for face_sign: int in [-1, 1]:
-			var neighbor_step := face_sign * face_stride
-			for layer_index in CHUNK_SIZE:
-				if occupied_planes[face_axis] & (1 << (layer_index + 1)) == 0:
-					continue
-				var cells: Array = layer_cells.get(layer_index, [])
-				for cell: Vector3i in cells:
-					if not _cell_in_slice(cell):
-						continue
-					var sample_index := PADDED_ORIGIN + cell.x * PADDED_AXIS_STRIDE[0] + cell.y * PADDED_AXIS_STRIDE[1] + cell.z * PADDED_AXIS_STRIDE[2]
-					var voxel_color := padded_cell_colors[sample_index]
-					if voxel_color == Color.TRANSPARENT:
-						continue
-					var neighbor_color := padded_cell_colors[sample_index + neighbor_step]
-					if not (neighbor_color.a < 1.0 and neighbor_color != voxel_color):
-						continue
-					var material_id := padded_cell_materials[sample_index]
-					if material_id == 0:
-						continue
-					var material: PackedFloat32Array
-					if material_cache.has(material_id):
-						material = material_cache[material_id]
-					else:
-						material = materials.slice(material_id * VoxelFrame.MATERIAL_STRIDE, (material_id + 1) * VoxelFrame.MATERIAL_STRIDE)
-						material_cache[material_id] = material
-						if canonical_cache.has(material):
-							canonical_by_id[material_id] = canonical_cache[material]
-						else:
-							canonical_cache[material] = next_canonical
-							canonical_by_id[material_id] = next_canonical
-							next_canonical += 1
-					var plane := Vector3i(face_axis, face_sign, 2 * layer_index + face_sign)
-					var plane_index := face_axis * 64 + (32 if face_sign > 0 else 0) + layer_index
-					var key := Vector2i(plane_index, canonical_by_id[material_id])
-					if not groups.has(key):
-						groups[key] = {"plane": plane, "material": material, "cells": {}, "normals": {}}
-					var group: Dictionary = groups[key]
-					group.cells[Vector2i(cell[column_axis], cell[row_axis])] = true
-	return groups
 
 
 static func neighbor_offsets(use_smooth_normals: bool) -> Array[Vector3i]:

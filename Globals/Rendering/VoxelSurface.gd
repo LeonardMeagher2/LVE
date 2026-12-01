@@ -27,21 +27,6 @@ func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkp
 		error = ERR_UNAVAILABLE
 
 
-func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false, corner_occupancy: Variant = null) -> void:
-	atlas = ATLAS.new()
-	error = OK
-	var raw := checkpoint
-	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _finish(groups, frame, origin, atlas, checkpoint, raw, smooth_normals, corner_occupancy)
-	if arrays.is_empty():
-		error = ERR_UNAVAILABLE
-		return
-	error = atlas.bake(checkpoint)
-	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
-		arrays = []
-		error = ERR_UNAVAILABLE
-
-
 func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool, checkpoint := Callable()) -> void:
 	arrays = []
 	error = OK

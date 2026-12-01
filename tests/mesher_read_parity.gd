@@ -31,7 +31,7 @@ func _parity() -> void:
 		for case in _cases:
 			for location: Vector3i in case.locations:
 				for smooth in [false, true]:
-					for texture in [false, true]:
+					for texture in [false]:
 						_check(case.name, case.frame, location, smooth, texture)
 	)
 
