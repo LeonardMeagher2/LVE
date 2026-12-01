@@ -9,7 +9,7 @@ The hot kernels run in a C++ GDExtension. The bindings come from godot-cpp. GDSc
 - `native/src/lve_native.cpp` binds the methods of `LVENative`.
 - `native/src/core/` holds the kernels. The kernels must not include Godot headers.
 - `bin/lve_native.gdextension` names the library for each platform and target.
-- `Globals/Native/Kernels.gd` is the GDScript door. It falls back to GDScript when the library is absent.
+- `Globals/Native/Kernels.gd` is the GDScript door. It checks the library version at the first call.
 
 The built libraries are not tracked. Build them before you open the project or run tests.
 
@@ -40,6 +40,7 @@ The first build compiles the bindings. It takes several minutes. Later builds co
 4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
 6. Keep the GDScript path until a parity test covers the native kernel.
+7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. A stale library then fails the version check instead of reading a wrong result.
 
 ## Load check
 

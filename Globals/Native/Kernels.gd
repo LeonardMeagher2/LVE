@@ -3,16 +3,28 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
+const REQUIRED_VERSION := 19
 
 static var _reported_missing := false
+static var _availability_checked := false
+static var _available := false
 
 
 static func available() -> bool:
-	return Engine.has_singleton(NATIVE_SINGLETON)
+	if _availability_checked:
+		return _available
+	_availability_checked = true
+	if not Engine.has_singleton(NATIVE_SINGLETON):
+		return false
+	var version := int(Engine.get_singleton(NATIVE_SINGLETON).call("native_version"))
+	_available = version >= REQUIRED_VERSION
+	if not _available:
+		push_error("The LVENative extension reports version %d. Version %d or newer is required. Build it in native/ with `scons` and reopen the project." % [version, REQUIRED_VERSION])
+	return _available
 
 
 static func probe() -> int:
-	if not available():
+	if not Engine.has_singleton(NATIVE_SINGLETON):
 		_report_missing()
 		return -1
 	var native: Object = Engine.get_singleton(NATIVE_SINGLETON)

@@ -10,7 +10,7 @@ func _probe() -> void:
 		expect(LVENativeKernels.available(), "the LVENative singleton is registered")
 	)
 	step("Then the library answers a version", func():
-		expect(LVENativeKernels.probe() >= 1, "the native library reports a version")
+		expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native library reports the required version")
 	)
 	step("Then a packed array crosses the boundary without a copy", func():
 		var values := PackedInt32Array([1, 2, 3, 4])
