@@ -23,6 +23,16 @@ static func available() -> bool:
 	return _available
 
 
+static func set_available_for_test(value: bool) -> void:
+	_availability_checked = true
+	_available = value
+
+
+static func reset_availability_for_test() -> void:
+	_availability_checked = false
+	_available = false
+
+
 static func _native() -> Object:
 	if not available():
 		_report_missing()
