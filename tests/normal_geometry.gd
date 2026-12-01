@@ -1,22 +1,17 @@
 extends "res://tests/test.gd"
 
-
 const BUILDER := preload("res://Globals/Rendering/VoxelMeshBuilder.gd")
 const SURFACE := preload("res://Globals/Rendering/VoxelSurface.gd")
 const ATLAS := preload("res://Globals/Rendering/VoxelAtlas.gd")
-const REPEATS := 5
 
 var fixtures: Array = []
-
 
 func _ready() -> void:
 	timeout = 60.0
 	test("the padded snapshot corner normals match the frame reference", _snapshot_normals, "snapshot_normals")
 
-
 func before_test() -> void:
 	fixtures = []
-
 
 func _snapshot_normals() -> void:
 	step("Given chunks that exercise boundaries, edges, corners, and negative locations", func():
@@ -38,26 +33,23 @@ func _snapshot_normals() -> void:
 		_expect_end_to_end(fixtures[0])
 	)
 
-
 func _expect_match(fixture: Dictionary) -> void:
 	var label: String = fixture["name"]
 	var frame: VoxelFrame = fixture["frame"]
 	var chunk: Vector3i = fixture["chunk"]
 	var origin := Vector3(chunk * VoxelFrame.CHUNK_SIZE)
-	var builder: VoxelMeshBuilder = BUILDER.new()
 	var snapshot := BUILDER._snapshot(frame, chunk, true)
-	var colors: PackedColorArray = snapshot[0]
 	var occupancy: PackedInt32Array = snapshot[1]
 	_expect_all_corners(frame, origin, occupancy, label)
-	var materials: PackedFloat32Array = snapshot[2]
-	var planes: PackedInt32Array = snapshot[3]
 	var always := func(_progress: int) -> bool: return true
-	var pair: Array = _finish_pair(frame, origin, builder, colors, occupancy, materials, planes, always)
+	var pair: Array = _finish_pair(frame, chunk, origin, occupancy, always)
 	var reference: Array = pair[0]
 	var snapshot_result: Array = pair[1]
+	if reference.is_empty() or snapshot_result.is_empty():
+		expect(false, "%s: the finish pass produces geometry" % label)
+		return
 	expect(reference[Mesh.ARRAY_VERTEX].size() > 0, "%s: the fixture produces geometry" % label)
 	expect(_same_arrays(reference, snapshot_result), "%s: the snapshot normals match the frame normals" % label)
-
 
 func _expect_all_corners(frame: VoxelFrame, origin: Vector3, occupancy: PackedInt32Array, label: String) -> void:
 	var equal := true
@@ -69,7 +61,6 @@ func _expect_all_corners(frame: VoxelFrame, origin: Vector3, occupancy: PackedIn
 				var actual: Vector3 = SURFACE._corner_normal_occupied(corner, occupancy)
 				equal = equal and reference == actual
 	expect(equal, "%s: all 4913 lattice corner normals match exactly" % label)
-
 
 func _expect_end_to_end(fixture: Dictionary) -> void:
 	var frame: VoxelFrame = fixture["frame"]
@@ -102,14 +93,21 @@ func _expect_end_to_end(fixture: Dictionary) -> void:
 	expect(reference[Mesh.ARRAY_VERTEX].size() > 0, "the direct build produces geometry")
 	expect(_same_geometry(reference, direct.surface_arrays), "the direct textured build matches the greedy frame build")
 
-
-func _finish_pair(frame: VoxelFrame, origin: Vector3, builder: VoxelMeshBuilder, colors: PackedColorArray, occupancy: PackedInt32Array, materials: PackedFloat32Array, planes: PackedInt32Array, always: Callable) -> Array:
-	var reference_bake: RefCounted = ATLAS.new()
-	var snapshot_bake: RefCounted = ATLAS.new()
-	var reference: Array = SURFACE._finish(builder._collect_groups(colors, occupancy, materials, planes), frame, origin, reference_bake, always, always, true)
-	var snapshot_result: Array = SURFACE._finish(builder._collect_groups(colors, occupancy, materials, planes), frame, origin, snapshot_bake, always, always, true, occupancy)
+func _finish_pair(frame: VoxelFrame, chunk: Vector3i, origin: Vector3, occupancy: PackedInt32Array, always: Callable) -> Array:
+	var greedy: VoxelMeshBuilder = BUILDER.new()
+	greedy.source_frame = frame
+	greedy.chunk_location = chunk
+	greedy.smooth_normals = true
+	greedy.texture_materials = false
+	greedy.run()
+	var source: Array = greedy.surface_arrays
+	var frame_groups: Variant = SURFACE._groups_from_arrays(source, frame, origin, always, true)
+	var snapshot_groups: Variant = SURFACE._groups_from_arrays(source, frame, origin, always, true)
+	if frame_groups == null or snapshot_groups == null:
+		return [[], []]
+	var reference: Array = SURFACE._finish(frame_groups, frame, origin, ATLAS.new(), always, always, true)
+	var snapshot_result: Array = SURFACE._finish(snapshot_groups, frame, origin, ATLAS.new(), always, always, true, occupancy)
 	return [reference, snapshot_result]
-
 
 func _same_arrays(a: Array, b: Array) -> bool:
 	if not _same_geometry(a, b):
@@ -117,7 +115,6 @@ func _same_arrays(a: Array, b: Array) -> bool:
 	var a_indices: PackedInt32Array = a[Mesh.ARRAY_INDEX]
 	var b_indices: PackedInt32Array = b[Mesh.ARRAY_INDEX]
 	return a_indices == b_indices
-
 
 func _same_geometry(a: Array, b: Array) -> bool:
 	var a_positions: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
@@ -133,7 +130,6 @@ func _same_geometry(a: Array, b: Array) -> bool:
 			return false
 	return true
 
-
 func _solid(chunk: Vector3i, count: int) -> VoxelFrame:
 	var frame := VoxelFrame.new()
 	var material := VoxelFrame.material(Color.RED)
@@ -143,7 +139,6 @@ func _solid(chunk: Vector3i, count: int) -> VoxelFrame:
 			for x in count:
 				frame.set_cell(origin + Vector3i(x, y, z), material)
 	return frame
-
 
 func _seam() -> VoxelFrame:
 	var frame := VoxelFrame.new()
@@ -155,13 +150,11 @@ func _seam() -> VoxelFrame:
 			frame.set_cell(Vector3i(16, y, z), blue)
 	return frame
 
-
 func _diagonal() -> VoxelFrame:
 	var frame := VoxelFrame.new()
 	frame.set_cell(Vector3i(15, 15, 0), VoxelFrame.material(Color.RED))
 	frame.set_cell(Vector3i(16, 16, 0), VoxelFrame.material(Color.BLUE))
 	return frame
-
 
 func _opposite_corner() -> VoxelFrame:
 	var frame := VoxelFrame.new()
@@ -169,13 +162,11 @@ func _opposite_corner() -> VoxelFrame:
 	frame.set_cell(Vector3i(16, 16, 16), VoxelFrame.material(Color.BLUE))
 	return frame
 
-
 func _transparent() -> VoxelFrame:
 	var frame := VoxelFrame.new()
 	frame.set_cell(Vector3i(5, 5, 5), VoxelFrame.material(Color.RED))
 	_inject(frame, Vector3i(6, 5, 5), VoxelFrame.material(Color.TRANSPARENT))
 	return frame
-
 
 func _inject(frame: VoxelFrame, cell: Vector3i, cell_material: PackedFloat32Array) -> void:
 	var location := VoxelFrame.chunk_position(cell)
@@ -186,85 +177,3 @@ func _inject(frame: VoxelFrame, cell: Vector3i, cell_material: PackedFloat32Arra
 		frame.chunks[location] = chunk
 	chunk.store(cell, cell_material)
 
-
-func _parity(frame: VoxelFrame, origin: Vector3, builder: VoxelMeshBuilder, colors: PackedColorArray, occupancy: PackedInt32Array, materials: PackedFloat32Array, planes: PackedInt32Array, always: Callable) -> void:
-	var pair: Array = _finish_pair(frame, origin, builder, colors, occupancy, materials, planes, always)
-	var reference: Array = pair[0]
-	var snapshot_result: Array = pair[1]
-	var reference_positions: PackedVector3Array = reference[Mesh.ARRAY_VERTEX]
-	var snapshot_positions: PackedVector3Array = snapshot_result[Mesh.ARRAY_VERTEX]
-	var reference_normals: PackedVector3Array = reference[Mesh.ARRAY_NORMAL]
-	var snapshot_normals: PackedVector3Array = snapshot_result[Mesh.ARRAY_NORMAL]
-	var reference_indices: PackedInt32Array = reference[Mesh.ARRAY_INDEX]
-	var snapshot_indices: PackedInt32Array = snapshot_result[Mesh.ARRAY_INDEX]
-	print("parity: vertices %d vs %d, triangles %d vs %d" % [
-		reference_positions.size(), snapshot_positions.size(),
-		reference_indices.size() / 3, snapshot_indices.size() / 3,
-	])
-	print("parity: positions equal %s (max %f), normals equal %s (max %f), indices equal %s" % [
-		reference_positions == snapshot_positions, _max_delta(reference_positions, snapshot_positions),
-		reference_normals == snapshot_normals, _max_delta(reference_normals, snapshot_normals),
-		reference_indices == snapshot_indices,
-	])
-	expect(reference_positions == snapshot_positions, "the two paths emit identical positions")
-	expect(reference_normals == snapshot_normals, "the two paths emit identical normals")
-	expect(reference_indices == snapshot_indices, "the two paths emit identical indices")
-
-
-func _full_build(frame: VoxelFrame, chunk: Vector3i, origin: Vector3, builder: VoxelMeshBuilder, colors: PackedColorArray, occupancy: PackedInt32Array, materials: PackedFloat32Array, planes: PackedInt32Array) -> void:
-	var frame_us := 0
-	var snapshot_us := 0
-	var vertices := 0
-	var started_us := 0
-	for repeat in REPEATS:
-		var frame_groups: Dictionary = builder._collect_groups(colors, occupancy, materials, planes)
-		var frame_surface := SURFACE.new()
-		started_us = Time.get_ticks_usec()
-		frame_surface.run_groups(frame_groups, frame, origin, Callable(), true)
-		frame_us += Time.get_ticks_usec() - started_us
-		var snapshot_groups: Dictionary = builder._collect_groups(colors, occupancy, materials, planes)
-		var snapshot_surface := SURFACE.new()
-		started_us = Time.get_ticks_usec()
-		snapshot_surface.run_groups(snapshot_groups, frame, origin, Callable(), true, occupancy)
-		snapshot_us += Time.get_ticks_usec() - started_us
-		vertices = frame_surface.arrays[Mesh.ARRAY_VERTEX].size()
-	print("full run_groups: frame %d us | snapshot %d us | vertices %d" % [frame_us / REPEATS, snapshot_us / REPEATS, vertices])
-
-	var direct: VoxelMeshBuilder = BUILDER.new()
-	direct.source_frame = frame
-	direct.chunk_location = chunk
-	direct.smooth_normals = true
-	direct.texture_materials = true
-	started_us = Time.get_ticks_usec()
-	direct.run()
-	print("direct VoxelMeshBuilder.run: %d us | vertices %d" % [Time.get_ticks_usec() - started_us, direct.surface_arrays[Mesh.ARRAY_VERTEX].size()])
-
-
-func _max_delta(a: PackedVector3Array, b: PackedVector3Array) -> float:
-	var worst := 0.0
-	for index in mini(a.size(), b.size()):
-		worst = maxf(worst, a[index].distance_to(b[index]))
-	return worst
-
-
-func _material_rich() -> void:
-	var frame := VoxelFrame.new()
-	var palette: Array[PackedFloat32Array] = []
-	for index in 64:
-		palette.append(VoxelFrame.material(Color.from_rgba8(index * 3, 255 - index * 3, index * 2), Color.BLACK, 0.2, 0.4))
-	for z in 32:
-		for y in 32:
-			for x in 32:
-				frame.set_cell(Vector3i(x, y, z), palette[(x + y + z) % 64])
-	var chunk := Vector3i(1, 1, 1)
-	var origin := Vector3(chunk * VoxelFrame.CHUNK_SIZE)
-	var snapshot := BUILDER._snapshot(frame, chunk, true)
-	var colors: PackedColorArray = snapshot[0]
-	var occupancy: PackedInt32Array = snapshot[1]
-	var materials: PackedFloat32Array = snapshot[2]
-	var planes: PackedInt32Array = snapshot[3]
-	var builder: VoxelMeshBuilder = BUILDER.new()
-	var always := func(_progress: int) -> bool: return true
-	print("material-rich 32-cube, 64 materials")
-	_parity(frame, origin, builder, colors, occupancy, materials, planes, always)
-	_full_build(frame, chunk, origin, builder, colors, occupancy, materials, planes)
