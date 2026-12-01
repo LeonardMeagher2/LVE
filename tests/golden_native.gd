@@ -9,6 +9,7 @@ const PICKING_PATH := "res://tests/golden/picking.json"
 const MARCHING_PATH := "res://tests/golden/marching.json"
 const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
 const GIF_PATH := "res://tests/golden/gif.json"
+const CHANGE_SET_PATH := "res://tests/golden/change_set.json"
 
 var _mismatches: Array[String] = []
 
@@ -20,6 +21,7 @@ func _ready() -> void:
 	test("marching matches its frozen output", _marching, "golden_marching")
 	test("the simplifier matches its frozen output", _simplify, "golden_simplify")
 	test("the GIF codec matches its frozen output", _gif, "golden_gif")
+	test("the change set matches its frozen chunks", _change_set, "golden_change_set")
 
 
 func _outline() -> void:
@@ -134,6 +136,23 @@ func _simplify() -> void:
 			if actual != entry:
 				_mismatches.append("%s %s changed" % [entry.get("operation", ""), entry.get("fixture", "")])
 		expect(_mismatches.is_empty(), "the simplifier keeps its frozen output%s" % _first_mismatch())
+	)
+
+
+func _change_set() -> void:
+	_mismatches.clear()
+	var golden := _golden(CHANGE_SET_PATH)
+	var entries: Array = golden.get("cases", [])
+	step("Given the frozen change-set chunks", func():
+		expect(not golden.is_empty(), "the change-set golden file exists")
+		expect(entries.size() >= 45, "the change-set golden covers every case in every chunk")
+	)
+	step("Then every write leaves the same chunk", func():
+		for index in entries.size():
+			var actual := FIXTURES.change_set_entry(index)
+			if actual != entries[index]:
+				_mismatches.append("%s changed" % entries[index].get("label", ""))
+		expect(_mismatches.is_empty(), "the change set keeps its frozen chunks%s" % _first_mismatch())
 	)
 
 

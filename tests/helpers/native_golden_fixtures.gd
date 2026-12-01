@@ -212,6 +212,90 @@ static func gif_entry() -> Dictionary:
 	}
 
 
+static var _change_set_cases: Array = []
+
+
+static func change_set_cases() -> Array:
+	if not _change_set_cases.is_empty():
+		return _change_set_cases
+	var white := VoxelFrame.material(Color(0.9, 0.9, 0.9))
+	var red := VoxelFrame.material(Color(0.8, 0.2, 0.2))
+	var empty := VoxelFrame.material(Color.TRANSPARENT)
+	for location: Vector3i in [Vector3i.ZERO, Vector3i(2, 3, 4), Vector3i(-1, -2, 3)]:
+		var origin := location * VoxelFrame.CHUNK_SIZE
+		var block := _cell_box(origin + Vector3i(2, 2, 2), origin + Vector3i(9, 9, 9), white)
+		var small := _cell_box(origin + Vector3i(2, 2, 2), origin + Vector3i(3, 3, 3), white)
+		var solid := _cell_box(origin, origin + Vector3i(15, 15, 15), white)
+		var mixed := _cell(origin + Vector3i(2, 2, 2), empty)
+		mixed[origin + Vector3i(10, 10, 10)] = white
+		mixed[origin + Vector3i(9, 9, 9)] = empty
+		var uniform := _cell(origin + Vector3i(1, 1, 1), red)
+		uniform[origin + Vector3i(2, 2, 2)] = red
+		_change_set_cases.append(_case(location, "paint an interior cell", {}, _cell(origin + Vector3i(5, 5, 5), white), null, false))
+		_change_set_cases.append(_case(location, "paint an edge cell", {}, _cell(origin + Vector3i(15, 5, 5), white), null, false))
+		_change_set_cases.append(_case(location, "dirty an empty chunk", {}, _cell(origin + Vector3i(5, 5, 5), empty), null, false))
+		_change_set_cases.append(_case(location, "erase an interior cell", block, _cell(origin + Vector3i(5, 5, 5), empty), null, false))
+		_change_set_cases.append(_case(location, "erase the lowest corner", block, _cell(origin + Vector3i(2, 2, 2), empty), null, false))
+		_change_set_cases.append(_case(location, "erase the highest corner", block, _cell(origin + Vector3i(9, 9, 9), empty), null, false))
+		_change_set_cases.append(_case(location, "erase one cell of the bounds", block, _cell(origin + Vector3i(2, 5, 5), empty), null, false))
+		_change_set_cases.append(_case(location, "paint and erase together", block, mixed, null, false))
+		_change_set_cases.append(_case(location, "replace a material", block, _cell(origin + Vector3i(5, 5, 5), red), null, false))
+		_change_set_cases.append(_case(location, "fill the chunk", block, _cell_box(origin, origin + Vector3i(15, 15, 15), white), null, false))
+		_change_set_cases.append(_case(location, "empty the chunk", solid, _cell_box(origin, origin + Vector3i(15, 15, 15), empty), null, false))
+		_change_set_cases.append(_case(location, "fill an empty chunk with empty cells", {}, _cell_box(origin, origin + Vector3i(15, 15, 15), empty), null, false))
+		_change_set_cases.append(_case(location, "write a uniform material into a shared chunk", solid, uniform, red, false))
+		_change_set_cases.append(_case(location, "erase a sparse corner", small, _cell(origin + Vector3i(2, 2, 2), empty), null, true))
+		_change_set_cases.append(_case(location, "paint a sparse cell", small, _cell(origin + Vector3i(7, 7, 7), white), null, true))
+	return _change_set_cases
+
+
+static func change_set_entry(index: int) -> Dictionary:
+	var case: Dictionary = change_set_cases()[index]
+	var location: Vector3i = case["location"]
+	var frame := VoxelFrame.new()
+	if not case["setup"].is_empty():
+		frame.set_cells(case["setup"])
+	if case["sparse"]:
+		frame.chunks[location].compress_if_sparse()
+	var changes := VoxelChangeSet.from_dictionary(case["cells"])
+	frame.set_change_set(changes, null, case["uniform"])
+	var target: VoxelFrame.Chunk = frame.chunks.get(location)
+	var entry := {
+		"index": str(index),
+		"label": case["label"],
+		"present": str(target != null),
+	}
+	if target == null:
+		return entry
+	entry["grid"] = str(hash_bytes(target.grid.to_byte_array()))
+	entry["materials"] = str(hash_bytes(target.materials.to_byte_array()))
+	entry["occupied"] = str(target.occupied_count)
+	entry["shared"] = str(target.shared_materials)
+	entry["revision"] = str(target.occupancy_revision)
+	entry["dirty"] = str(target.bounds_dirty)
+	entry["bounds"] = "%s|%s" % [target.occupied_bounds.position, target.occupied_bounds.size]
+	return entry
+
+
+static func _case(location: Vector3i, label: String, setup: Dictionary, cells: Dictionary, uniform: Variant, sparse: bool) -> Dictionary:
+	return {"location": location, "label": label, "setup": setup, "cells": cells, "uniform": uniform, "sparse": sparse}
+
+
+static func _cell_box(from: Vector3i, to: Vector3i, material: PackedFloat32Array) -> Dictionary:
+	var cells := {}
+	for z in range(from.z, to.z + 1):
+		for y in range(from.y, to.y + 1):
+			for x in range(from.x, to.x + 1):
+				cells[Vector3i(x, y, z)] = material
+	return cells
+
+
+static func _cell(cell_position: Vector3i, material: PackedFloat32Array) -> Dictionary:
+	var cells := {}
+	cells[cell_position] = material
+	return cells
+
+
 static func _random_marching_cells() -> Dictionary:
 	var seed := 104729
 	var cells := {}

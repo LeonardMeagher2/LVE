@@ -221,7 +221,6 @@ flowchart TD
     ECL["export_cost"]
   end
   subgraph TWIN["GDScript twins"]
-    T1["Chunk.apply_changes"]
     T3["_find_connected _find_occupied"]
     T6["VoxelChangeSet._add_offsets_fallback"]
     T7["VoxelSurface._finish and REGION.triangulate"]
@@ -234,9 +233,7 @@ flowchart TD
     T15["VoxelMeshBuilder._greedy_sparse_reference"]
   end
 
-  CSP --> T1
   RSP --> T3
-  ERP --> T1
   MRP --> T7
   GIF --> T9
   PGE --> T7
@@ -260,7 +257,7 @@ flowchart TD
 
 `outline_parity`, `erase_parity`, `region_search_parity`, and `terrain_occupancy` compare a hash of the twin file with a stored value. They fail when the twin changes. `tests/erase_parity.gd` line 107 and `tests/region_search_parity.gd` line 107 hold that check.
 
-The golden files cover `build_outline`, `ray_voxel`, `build_marching` and the four simplifier kernels. Their twins are deleted. `tests/golden/capture_native.gd` writes the native output, and `golden_native` compares the production entry points with the frozen file. The goldens were captured while the twins still existed and agreed with them.
+The golden files cover `build_outline`, `ray_voxel`, `build_marching`, the four simplifier kernels, the GIF codec and the change-set write. Their twins are deleted. `tests/golden/capture_native.gd` writes the native output, and `golden_native` compares the production entry points with the frozen file. The goldens were captured while the twins still existed and agreed with them.
 
 Kernels with no twin and no golden: `build_snapshot`, `build_greedy` for dense chunks, and the `count_values` probe. `VoxelMeshBuilder._native_snapshot` returns an empty array when the library is missing, and `_snapshot` pushes an error. The textured mesh path then reads an empty array at `VoxelMeshBuilder.gd` line 48. `VoxelMeshBuilder._greedy_dense` pushes the same error and returns the empty result, so a blocky mesh also needs the library. `mesher_read_parity` holds a frozen body for both, at `tests/mesher_read_reference.gd`. `build_surface`, `finish_surface`, and `assign_uvs` do keep twins, at `VoxelSurface.gd` lines 235, 441, and 802. Confirm the intended fallback before you remove the library from a build.
 
