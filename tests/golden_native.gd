@@ -1,0 +1,103 @@
+extends "res://tests/test.gd"
+
+
+const FIXTURES := preload("res://tests/helpers/native_golden_fixtures.gd")
+const PREVIEW := preload("res://Globals/Rendering/VoxelPreview.gd")
+const PICKING := preload("res://Globals/State/Tools/VoxelPicking.gd")
+const OUTLINE_PATH := "res://tests/golden/outline.json"
+const PICKING_PATH := "res://tests/golden/picking.json"
+
+var _mismatches: Array[String] = []
+
+
+func _ready() -> void:
+	timeout = 120.0
+	test("the outline matches its frozen output", _outline, "golden_outline")
+	test("picking matches its frozen output", _picking, "golden_picking")
+
+
+func _outline() -> void:
+	_mismatches.clear()
+	var golden := _golden(OUTLINE_PATH)
+	step("Given the frozen outline output", func():
+		expect(not golden.is_empty(), "the outline golden file exists")
+		expect((golden.get("shapes", []) as Array).size() == FIXTURES.outline_names().size(), "the outline golden holds every shape")
+	)
+	step("Then every shape builds the same vertices", func():
+		var shapes: Array = FIXTURES.outline_shapes()
+		var entries: Array = golden.get("shapes", [])
+		for index in mini(shapes.size(), entries.size()):
+			var selection: VoxelSelection = shapes[index]
+			var entry: Dictionary = entries[index]
+			var actual := _floats(PREVIEW._outline_from_masks(selection.mask_chunks()))
+			if actual.size() != int(entry.get("count", -1)):
+				_mismatches.append("%s outline has %d values, frozen %d" % [entry.get("name", "shape"), actual.size(), int(entry.get("count", -1))])
+				continue
+			if FIXTURES.hash_floats(actual) != int(str(entry.get("hash", "0"))):
+				_mismatches.append("%s outline changed its vertices" % entry.get("name", "shape"))
+				continue
+			if entry.has("vertices"):
+				var expected := PackedFloat32Array(entry["vertices"])
+				if actual != expected:
+					_mismatches.append("%s outline changed a stored vertex" % entry.get("name", "shape"))
+		expect(_mismatches.is_empty(), "the outline keeps its frozen vertices%s" % _first_mismatch())
+	)
+
+
+func _picking() -> void:
+	_mismatches.clear()
+	var golden := _golden(PICKING_PATH)
+	step("Given the frozen picking output", func():
+		expect(not golden.is_empty(), "the picking golden file exists")
+		expect((golden.get("frames", []) as Array).size() == FIXTURES.picking_names().size(), "the picking golden holds every frame")
+	)
+	step("Then every ray reports the same hit and entry face", func():
+		var frames: Array[VoxelFrame] = FIXTURES.picking_frames()
+		var entries: Array = golden.get("frames", [])
+		var comparisons := 0
+		for frame_index in mini(frames.size(), entries.size()):
+			var frame: VoxelFrame = frames[frame_index]
+			var entry: Dictionary = entries[frame_index]
+			var bounds := frame.get_bounds()
+			var rays: Array = FIXTURES.picking_rays(bounds)
+			var hits: Array = entry.get("hits", [])
+			for ray_index in mini(rays.size(), hits.size()):
+				var ray: Array = rays[ray_index]
+				var result := PICKING.ray_voxel(ray[0], ray[1], frame, bounds, ray[2], ray[3], ray[4])
+				var expected: Array = hits[ray_index]
+				var expected_hit := int(expected[0]) != 0
+				comparisons += 1
+				if (result.hit != VoxelPicking.NONE) != expected_hit:
+					_mismatches.append("%s ray %d changed its hit" % [entry.get("name", "frame"), ray_index])
+					continue
+				if not expected_hit:
+					continue
+				var cells := [result.hit.x, result.hit.y, result.hit.z, result.entry.x, result.entry.y, result.entry.z]
+				var frozen := [int(expected[1]), int(expected[2]), int(expected[3]), int(expected[4]), int(expected[5]), int(expected[6])]
+				if cells != frozen:
+					_mismatches.append("%s ray %d changed its cell" % [entry.get("name", "frame"), ray_index])
+		expect(comparisons >= 100, "the picking golden covers enough rays")
+		expect(_mismatches.is_empty(), "picking keeps its frozen hits%s" % _first_mismatch())
+	)
+
+
+func _floats(vertices: PackedVector3Array) -> PackedFloat32Array:
+	var values := PackedFloat32Array()
+	values.resize(vertices.size() * 3)
+	for index in vertices.size():
+		values[index * 3] = vertices[index].x
+		values[index * 3 + 1] = vertices[index].y
+		values[index * 3 + 2] = vertices[index].z
+	return values
+
+
+func _golden(path: String) -> Dictionary:
+	var text := FileAccess.get_file_as_string(path)
+	if text.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	return parsed if parsed is Dictionary else {}
+
+
+func _first_mismatch() -> String:
+	return "" if _mismatches.is_empty() else " (first: %s)" % _mismatches[0]

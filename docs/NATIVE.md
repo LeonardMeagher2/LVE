@@ -50,3 +50,19 @@ godot --path . res://tests/native_probe.test.tscn
 ```
 
 The test fails when the library is missing. A warning names the build command.
+
+## Golden fixtures
+
+The tests compare the native output with frozen files under `tests/golden/`.
+Freeze an output only after the GDScript reference agrees with it.
+Run this command to write the files:
+
+```text
+godot --headless --path . res://tests/golden/capture_native.tscn
+```
+
+The capture stops when the native output differs from the GDScript reference.
+Store a small output as values.
+Store a large output as a count and a hash.
+The hash is FNV-1a over the float32 bytes. It assumes a little-endian machine.
+Keep the golden file with the code that produces it.
