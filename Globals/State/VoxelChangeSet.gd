@@ -124,7 +124,7 @@ func _add_offsets(offsets: PackedInt32Array, centers: PackedInt32Array, offset_i
 		return _add_offsets_fallback(offsets, centers, offset_ids, uniform_id, existing_frame, checkpoint)
 	if not bool(result[0]):
 		return false
-	_merge_offsets(result[2], result[3], result[4], int(result[5]))
+	_merge_offsets(result[1], result[2], result[3], int(result[4]))
 	return true
 
 

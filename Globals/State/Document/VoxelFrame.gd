@@ -1195,36 +1195,36 @@ func _apply_changes_native(start: Chunk, chunk_slots: PackedInt32Array, chunk_id
 		start.bounds_dirty, chunk_slots, chunk_ids, set_materials, uniform)
 	if result.is_empty():
 		return []
-	var changed: int = result[6]
+	var changed: int = result[3]
 	if changed == 0:
 		return [start, 0, 0]
-	var occupied: int = result[5]
-	var bulk: bool = result[15]
+	var occupied: int = result[2]
+	var bulk: bool = result[11]
 	var target: Chunk
 	if bulk and occupied == 0:
 		target = null
 	else:
 		target = copy_for_write.call()
 		target.ensure_dense()
-		target.grid = result[1]
-		target.materials = result[4]
+		target.grid = result[0]
+		target.materials = result[1]
 		target.occupied_count = occupied
-		target.shared_materials = bool(result[14])
-		target.occupancy_revision += int(result[9])
+		target.shared_materials = bool(result[10])
+		target.occupancy_revision += int(result[5])
 		if bulk:
 			target.bounds_dirty = false
 			target.occupied_bounds = AABB(Vector3(chunk_origin) - Vector3.ONE * 0.5, Vector3.ONE * CHUNK_SIZE)
 		else:
-			if bool(result[10]):
+			if bool(result[6]):
 				target.bounds_dirty = true
-			if bool(result[13]) and not target.bounds_dirty:
-				var min_cell: Vector3i = result[11]
-				var max_cell: Vector3i = result[12]
+			if bool(result[9]) and not target.bounds_dirty:
+				var min_cell: Vector3i = result[7]
+				var max_cell: Vector3i = result[8]
 				var batch_bounds := AABB(Vector3(chunk_origin + min_cell) - Vector3.ONE * 0.5, Vector3(max_cell - min_cell + Vector3i.ONE))
 				target.occupied_bounds = target.occupied_bounds.merge(batch_bounds) if target.occupied_bounds.has_volume() else batch_bounds
 			if target.occupied_count > 0 and target.materials.size() > target.occupied_count * MATERIAL_STRIDE * 2:
 				target._compact()
-	return [target, int(result[7]), changed]
+	return [target, int(result[4]), changed]
 
 
 func _change_set_chunk_dictionary(changes: VoxelChangeSet, index: int) -> Dictionary:

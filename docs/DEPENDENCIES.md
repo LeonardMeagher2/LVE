@@ -126,8 +126,8 @@ flowchart LR
     TGA["TerrainGeometry._native_surface_along"]
   end
 
-  VF -->|"13 args"| ACS["apply_change_set: 13 -> 16 slots, caller reads 12"]
-  VCS -->|"11 args"| EXO["expand_offsets: 11 -> 7 slots, caller reads 5"]
+  VF -->|"13 args"| ACS["apply_change_set: 13 -> 12 slots"]
+  VCS -->|"11 args"| EXO["expand_offsets: 11 -> 5 slots"]
   VRS -->|"13 args"| SRE["search_region: 13 -> 2 done and flat cells"]
   VPK -->|"10 args"| RVX["ray_voxel: 10 -> 3 hit, cell, entry"]
   VPV -->|"3 args"| BOL["build_outline: 3 -> 2 done and vertices"]
@@ -142,7 +142,7 @@ flowchart LR
 
 `terrain_sample_map` is the widest call in the library. `Kernels.gd` line 197 names the 29 parameters. `lve_native.cpp` line 1151 repeats them as typed parameters. Lines 1153 to 1169 hold sixteen size checks between them. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds ten of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
 
-`apply_change_set` is the widest result. The 16 slots are appended at `lve_native.cpp` lines 1633 to 1648. `VoxelFrame.gd` reads 12 of them at lines 1198 to 1227. Slot 0 is a constant `true`. Slot 2 and slot 3 are always empty, because `change_set.cpp` line 405 sets `dense` and line 406 returns a full grid. The binding still allocates and appends them. Slot 8 repeats the test `occupied == 0` that slot 5 already answers.
+`apply_change_set` returns 12 slots at `lve_native.cpp` lines 1633 to 1644. `VoxelFrame.gd` reads all of them at lines 1198 to 1227. The constant flag, the two always-empty sparse arrays and the repeated `occupied == 0` flag are gone.
 
 ### 2.2 Mesh and export kernels
 
@@ -173,7 +173,7 @@ flowchart LR
   NU -->|"4 args"| AUV["assign_uvs: 4 -> PackedVector2Array"]
   NP -->|"5 args"| RPO["region_polygons: 5 -> 6 points, indices, 4 offset tables"]
   NL -->|"1 arg"| PLO["planar_loops: 1 -> 2 points, counts"]
-  NM -->|"11 args"| BMA["build_marching: 11 -> 8, slot 0 is the constant 1"]
+  NM -->|"11 args"| BMA["build_marching: 11 -> 7 slots"]
   SIM -->|"8 args"| DSU["dissolve_surface: 8 -> 5"]
   SIM -->|"7 args"| MPR["merge_planar_regions: 7 -> 5"]
   SIM -->|"7 args"| DCL["dissolve_collinear: 7 -> 5"]
@@ -185,7 +185,7 @@ flowchart LR
 
 The simplifier kernels share one result shape. All four return positions, normals, colors, indices, materials in that order, so `VoxelMeshSimplifier` unpacks the same five slots four times. `lve_native.cpp` writes that shape three times: once inline in `dissolve_surface`, once inline in `merge_planar_regions`, and once in the `simplify_output` helper at line 1767. `dissolve_collinear` and `dissolve_coplanar` use the helper.
 
-`build_marching` appends a literal `1` at slot 0 (`lve_native.cpp` line 560). No caller reads it. `VoxelMarchingMeshBuilder._native_surface` starts at `result[1]` on line 373.
+`build_marching` returns 7 slots. The constant first slot is gone, so `VoxelMarchingMeshBuilder._native_surface` starts at `result[0]`.
 
 ---
 
@@ -339,9 +339,6 @@ A unit square polygon is written three times. `surface.cpp` line 182 emits corne
 | Target | File and line | What it costs today | What removing it buys | Risk |
 | --- | --- | --- | --- | --- |
 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:197`, `native/src/lve_native.cpp:1151` | Twelve packed arrays are rebuilt for every dab, `TerrainPreview.gd:140-187`. Sixteen size checks run on every call, `lve_native.cpp:1153-1169` | One `TerrainSampleRequest` object or one packed buffer per group. The call becomes readable and the rebuild becomes one loop | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks or a bad call writes out of bounds |
-| `apply_change_set` returns 16 slots, callers read 12 | `native/src/lve_native.cpp:1633-1648`, `Globals/State/Document/VoxelFrame.gd:1198-1227` | The binding allocates and appends two sparse result arrays that are always empty, because `change_set.cpp:405` always returns a dense grid. Slot 0 is a constant `true`. Slot 8 repeats `occupied == 0` | Four magic indexes less, and two dead allocations per chunk per sample batch | Low. `_apply_changes_native` calls `ensure_dense` before it assigns `result[1]`, so a sparse result was never usable there |
-| `expand_offsets` returns 7 slots, callers read 5 | `native/src/lve_native.cpp:2114-2120`, `Globals/State/VoxelChangeSet.gd:127` | Slot 6 hands the caller its own material table back inside the result. Slot 1 is a cancel flag that no caller reads | Two unused slots and a result that hides the real payload behind index arithmetic | Low. Both values are unused. Confirm with a caller grep first |
-| `build_marching` slot 0 is a constant `1` | `native/src/lve_native.cpp:560`, `Globals/Rendering/VoxelMarchingMeshBuilder.gd:373` | One `Variant` per surface job, plus a shape that a reader must decode | Result slots start at positions and end at edges | Low. Every reader already skips slot 0 |
 | `use_native` flag in three modules plus tests | `VoxelMarchingMeshBuilder.gd:117`, `VoxelMeshSimplifier.gd:12`, `GifEncoder.gd:15`, `tests/marching_native_parity.gd:84` | A per-call branch and a test-only switch that the release path never flips | One code path, one way to test | High order risk. The flag is how the parity tests compare C++ with the twin. Delete the twins first, then the flag |
 | `available()` guard repeated in every kernel | `Globals/Native/Kernels.gd:13-322`, plus 18 call sites outside the tests | Every kernel repeats the same prologue, the same `_report_missing` call, and the same result type check | One load check at startup and one shared guard in the facade. The 27 kernel bodies keep only the binding call and the unpack | Medium. A missing library must still fail with one clear message, not one per call |
 | Surface key hashes whole chunks | `ui/Viewport/VoxelRenderer.gd:318-338`, `Globals/State/Document/VoxelFrame.gd:545-556` | `_signature` calls `content_key` for up to 27 neighbors. Each miss hashes 4096 ints plus the material table | A revision stamp per chunk, bumped by `set_change_set`. The request becomes O(neighbors) instead of O(neighbors times 4096) | Medium. The cache key must stay content based. Two chunks with the same revision but different content must never share a key |

@@ -557,7 +557,6 @@ Array LVENative::build_marching(const PackedByteArray &p_occupancy, const Packed
 		std::memcpy(material_table.ptrw(), output.material_table.data(), output.material_table.size() * sizeof(float));
 	}
 
-	result.append(1);
 	result.append(positions);
 	result.append(normals);
 	result.append(colors);
@@ -1613,31 +1612,17 @@ Array LVENative::apply_change_set(const PackedInt32Array &p_grid, const PackedIn
 	if (!applied.grid.empty()) {
 		std::memcpy(grid_out.ptrw(), applied.grid.data(), applied.grid.size() * sizeof(int32_t));
 	}
-	PackedInt32Array sparse_slots_out;
-	sparse_slots_out.resize((int64_t)applied.sparse_slots.size());
-	if (!applied.sparse_slots.empty()) {
-		std::memcpy(sparse_slots_out.ptrw(), applied.sparse_slots.data(), applied.sparse_slots.size() * sizeof(int32_t));
-	}
-	PackedInt32Array sparse_values_out;
-	sparse_values_out.resize((int64_t)applied.sparse_values.size());
-	if (!applied.sparse_values.empty()) {
-		std::memcpy(sparse_values_out.ptrw(), applied.sparse_values.data(), applied.sparse_values.size() * sizeof(int32_t));
-	}
 	PackedFloat32Array materials_out;
 	materials_out.resize((int64_t)applied.materials.size());
 	if (!applied.materials.empty()) {
 		std::memcpy(materials_out.ptrw(), applied.materials.data(), applied.materials.size() * sizeof(float));
 	}
 
-	result.append(true);
 	result.append(grid_out);
-	result.append(sparse_slots_out);
-	result.append(sparse_values_out);
 	result.append(materials_out);
 	result.append(applied.occupied);
 	result.append(applied.changed);
 	result.append(applied.face_bits);
-	result.append(applied.occupied == 0);
 	result.append(applied.occupancy_increments);
 	result.append(applied.bounds_hit);
 	result.append(Vector3i(applied.changed_min[0], applied.changed_min[1], applied.changed_min[2]));
@@ -2112,11 +2097,9 @@ Array LVENative::expand_offsets(const PackedInt32Array &p_offsets, const PackedI
 	}
 
 	result.append(true);
-	result.append(false);
 	result.append(locations);
 	result.append(slots);
 	result.append(ids);
 	result.append((int)output.cell_count);
-	result.append(p_materials);
 	return result;
 }

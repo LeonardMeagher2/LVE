@@ -370,14 +370,14 @@ func _native_surface(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 		return false
 	if profile:
 		cells_us += Time.get_ticks_usec() - started
-	var vertices: PackedVector3Array = result[1]
-	var vertex_normals: PackedVector3Array = result[2]
-	var vertex_colors: PackedColorArray = result[3]
-	var native_indices: PackedInt32Array = result[4]
-	var native_materials: PackedInt32Array = result[5]
-	var native_table: PackedFloat32Array = result[6]
+	var vertices: PackedVector3Array = result[0]
+	var vertex_normals: PackedVector3Array = result[1]
+	var vertex_colors: PackedColorArray = result[2]
+	var native_indices: PackedInt32Array = result[3]
+	var native_materials: PackedInt32Array = result[4]
+	var native_table: PackedFloat32Array = result[5]
 	if trace_native_edges:
-		var native_edges: PackedInt64Array = result[7]
+		var native_edges: PackedInt64Array = result[6]
 		_dissolve_edge_set.clear()
 		for edge: int in native_edges:
 			_dissolve_edge_set[edge] = true
