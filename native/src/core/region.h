@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "mesh_data.h"
+
 namespace lve {
 
-constexpr int32_t REGION_CHUNK = 16;
+constexpr int32_t REGION_CHUNK = VOXEL_CHUNK_SIZE;
 constexpr int32_t REGION_CHUNK_CELLS = REGION_CHUNK * REGION_CHUNK * REGION_CHUNK;
-constexpr int32_t REGION_MATERIAL_STRIDE = 9;
+constexpr int32_t REGION_MATERIAL_STRIDE = VOXEL_MATERIAL_STRIDE;
 
 struct RegionChunk {
 	int32_t location[3] = { 0, 0, 0 };

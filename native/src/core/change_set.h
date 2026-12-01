@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <vector>
 
+#include "mesh_data.h"
+
 namespace lve {
 
-constexpr int32_t CHANGESET_CHUNK = 16;
+constexpr int32_t CHANGESET_CHUNK = VOXEL_CHUNK_SIZE;
 constexpr int32_t CHANGESET_CELLS = CHANGESET_CHUNK * CHANGESET_CHUNK * CHANGESET_CHUNK;
-constexpr int32_t CHANGESET_MATERIAL_STRIDE = 9;
+constexpr int32_t CHANGESET_MATERIAL_STRIDE = VOXEL_MATERIAL_STRIDE;
 
 struct ChangeSetChunk {
 	const int32_t *grid = nullptr;

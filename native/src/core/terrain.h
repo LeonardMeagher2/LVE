@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <vector>
 
+#include "mesh_data.h"
+
 namespace lve {
 
-constexpr int32_t TERRAIN_CHUNK = 16;
+constexpr int32_t TERRAIN_CHUNK = VOXEL_CHUNK_SIZE;
 constexpr int32_t TERRAIN_CHUNK_CELLS = TERRAIN_CHUNK * TERRAIN_CHUNK * TERRAIN_CHUNK;
 
 struct TerrainChunk {

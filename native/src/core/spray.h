@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <vector>
 
+#include "mesh_data.h"
+
 namespace lve {
 
-constexpr int32_t SPRAY_CHUNK = 16;
+constexpr int32_t SPRAY_CHUNK = VOXEL_CHUNK_SIZE;
 constexpr int32_t SPRAY_ROW_COUNT = SPRAY_CHUNK * SPRAY_CHUNK;
 
 struct SprayStats {
