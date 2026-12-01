@@ -39,6 +39,7 @@ func _ready() -> void:
 	test("a boundary cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk, "march_style_crosstalk")
 	test("a near-face cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk_near_face, "march_style_crosstalk_near_face")
 	test("only a surface on the pending seam waits for its neighbour", _seam_gate, "march_seam_gate")
+	test("the seam mask follows the shared chunk planes", _seam_mask, "march_seam_mask")
 	test("an edge cell updates the neighbour chunk it changes", _edge_neighbour, "march_edge_neighbour")
 	test("a cell three steps from the face still reaches the upper chunk", _reach_two, "march_reach_two")
 	test("a stale inflight key does not block a pending surface", _stale_inflight, "march_style_stale_inflight")
@@ -588,6 +589,48 @@ func _seam_gate() -> void:
 		_renderer._pending_surface_keys = _saved_pending
 		expect(_renderer._pending_surface_keys.size() == _saved_pending.size(), "the pending request map returns")
 	)
+
+
+func _seam_mask() -> void:
+	var material := VoxelFrame.material(Color.WHITE)
+	var renderer: VoxelRenderer = editor_viewport().get_node("ViewportScene/VoxelRenderer")
+	var pair := VoxelFrame.new()
+	var paired := {}
+	paired[Vector3i(15, 8, 8)] = material
+	paired[Vector3i(16, 8, 8)] = material
+	pair.set_cells(paired)
+	var truncated := VoxelFrame.new()
+	var inner := {}
+	for z in range(6, 11):
+		for x in range(16):
+			inner[Vector3i(x, 8, z)] = material
+	truncated.set_cells(inner)
+	var spanning := VoxelFrame.new()
+	var across := {}
+	for z in range(6, 11):
+		for x in range(-16, 32):
+			across[Vector3i(x, 8, z)] = material
+	spanning.set_cells(across)
+	step("Given two voxels on both sides of a chunk boundary", func():
+		expect(_face_mask(pair, Vector3i.ZERO, renderer) == 2, "a surface on the shared plane marks the high face")
+	)
+	step("Given a plate that stops one cell inside the chunk", func():
+		expect(_face_mask(truncated, Vector3i.ZERO, renderer) == 1, "the inner plate marks only its low face")
+	)
+	step("Given a plate that spans the boundary", func():
+		expect(_face_mask(spanning, Vector3i.ZERO, renderer) == 2, "the lower chunk marks the plane it crosses")
+		expect(_face_mask(spanning, Vector3i(1, 0, 0), renderer) == 0, "the upper chunk has no surface on a seam")
+	)
+
+
+func _face_mask(frame: VoxelFrame, location: Vector3i, renderer: VoxelRenderer) -> int:
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.smooth_normals = true
+	builder.source_frame = frame
+	builder.chunk_location = location
+	builder.run()
+	var vertices: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_VERTEX]
+	return renderer._surface_faces(vertices)
 
 
 func _stale_inflight() -> void:

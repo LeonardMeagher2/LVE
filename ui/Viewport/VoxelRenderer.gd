@@ -9,8 +9,8 @@ const SURFACE_CACHE_LIMIT_ENTRIES := 1024
 const SURFACE_CACHE_LIMIT_ENTRIES_LOW_POLY := 4096
 const SURFACE_JOB_LIMIT_MIN := 2
 const SURFACE_JOB_LIMIT_MAX := 8
-const SEAM_LOW := 1.0
-const SEAM_HIGH := CHUNK_SIZE + 1.0
+const SEAM_LOW := -0.5
+const SEAM_HIGH := CHUNK_SIZE + 0.5
 const SEAM_BAND := 0.25
 
 static var _surface_cache: Dictionary = {}
