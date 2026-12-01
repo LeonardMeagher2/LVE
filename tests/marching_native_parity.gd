@@ -50,7 +50,7 @@ func _parity() -> void:
 		]
 		expect(not _cases.is_empty(), "the parity fixtures exist")
 		expect(LVENativeKernels.available(), "the native library is loaded")
-		expect(LVENativeKernels.probe() >= 8, "the native library includes the marching kernel")
+		expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native library includes the marching kernel")
 	)
 	var mismatches: Array[String] = []
 	_comparisons = 0

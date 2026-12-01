@@ -105,7 +105,7 @@ func _run() -> void:
 
 
 func _expect_frozen_reference() -> void:
-	expect(LVENativeKernels.probe() >= 10, "the native region search is loaded")
+	expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native region search is loaded")
 	var source := FileAccess.get_file_as_string("res://tests/region_search_reference.gd")
 	for forbidden in ["VoxelRegionSearch", "Globals/State/VoxelRegionSearch"]:
 		expect(not source.contains(forbidden), "the frozen reference never names %s" % forbidden)

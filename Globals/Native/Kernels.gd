@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 19
+const REQUIRED_VERSION := 1
 
 static var _reported_missing := false
 static var _availability_checked := false

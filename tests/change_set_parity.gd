@@ -17,7 +17,7 @@ func _ready() -> void:
 func _parity() -> void:
 	step("Given the native library and chunk locations around the origin", func():
 		expect(LVENativeKernels.available(), "the native library is loaded")
-		expect(LVENativeKernels.probe() >= 10, "the native library includes the change-set kernel")
+		expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native library includes the change-set kernel")
 	)
 	step("When each write runs through both paths", func():
 		for location: Vector3i in LOCATIONS:

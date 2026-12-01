@@ -189,7 +189,7 @@ func _spike() -> void:
 
 
 func _surface_along_parity() -> void:
-	expect(LVENativeKernels.probe() >= 12, "the native terrain walk is loaded")
+	expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native terrain walk is loaded")
 	var changes := {}
 	var material := VoxelFrame.material(Color.WHITE)
 	for x in range(-21, 22):
@@ -270,7 +270,7 @@ func _smooth_contexts() -> Array:
 
 
 func _smooth_fields_parity() -> void:
-	expect(LVENativeKernels.probe() >= 16, "the native smooth field is loaded")
+	expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native smooth field is loaded")
 	var compared := 0
 	var mismatches := 0
 	for radius in [1, 2, 5, 9, 16, 32]:
@@ -298,7 +298,7 @@ func _smooth_fields_parity() -> void:
 
 
 func _sample_map_parity() -> void:
-	expect(LVENativeKernels.probe() >= 19, "the native sample map is loaded")
+	expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native sample map is loaded")
 	var changes := {}
 	var material := VoxelFrame.material(Color.WHITE)
 	for x in range(-21, 22):
