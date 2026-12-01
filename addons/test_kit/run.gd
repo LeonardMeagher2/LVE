@@ -3,7 +3,7 @@ extends SceneTree
 
 const KIT := preload("res://addons/test_kit/test_case.gd")
 const TEST_SUFFIX := ".test.tscn"
-const MAX_FAILURES := 3
+const MAX_FAILURES := 0
 
 var _failed := 0
 var _timings: Array = []
@@ -24,7 +24,7 @@ func _run_all() -> void:
 		return
 	var started := Time.get_ticks_msec()
 	for entry in entries:
-		if _failed >= MAX_FAILURES:
+		if MAX_FAILURES > 0 and _failed >= MAX_FAILURES:
 			print("STOPPED after %d failed scene(s)" % _failed)
 			break
 		var result := await _run_one(entry)
