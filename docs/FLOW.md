@@ -10,7 +10,7 @@ This document follows six user actions from the pointer event to the pixels in t
 - The graphs mark no fallback node. Nine paths still keep a GDScript body, and the prose names each one. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
-`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel checks `available()` before the native call. The caller tests the size or the type of the result before it unpacks it.
+`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
 
 Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads and writes the `State` autoload, and it reaches the viewport through `State.chunks_changed` and `State.cells_changed`. A tool never holds the renderer. `VoxelRenderer` listens to those signals and owns the mesh jobs.
 

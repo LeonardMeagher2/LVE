@@ -146,7 +146,7 @@ flowchart LR
   TGA -->|"8 args"| TSA["terrain_surface_along: 8 -> 2 found and cell"]
 ```
 
-`terrain_sample_map` is the widest call in the library. `Globals/Native/Kernels.gd` line 209 names the 29 parameters. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1167 hold sixteen size checks between them, and line 1170 holds the axis and depth range check. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds thirteen of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
+`terrain_sample_map` is the widest call in the library. `Globals/Native/Kernels.gd` line 200 names the 29 parameters. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1167 hold sixteen size checks between them, and line 1170 holds the axis and depth range check. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds thirteen of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
 
 `apply_change_set` returns 12 slots at `native/src/lve_native.cpp` lines 1621 to 1632. `Globals/State/Document/VoxelFrame.gd` reads all of them at lines 948 to 977. The constant flag, the two always-empty sparse arrays and the repeated `occupied == 0` flag are gone.
 
@@ -311,7 +311,7 @@ Nine paths carry a GDScript body next to the kernel. Five are in `plugins/Terrai
 
 ### 3.1 The test kit
 
-`addons/test_kit/run.gd` finds every `*.test.tscn` under `res://`, reads the case names from each root script with `addons/test_kit/test_case.gd`, and runs the scenes in one process. It writes reports to `res://.tests/` and exits non-zero when a scene fails. It stops after three failed scenes. A name on the command line selects a scene, and a case name selects one case. `addons/test_kit/selfcheck.gd` tests the kit itself.
+`addons/test_kit/run.gd` finds every `*.test.tscn` under `res://`, reads the case names from each root script with `addons/test_kit/test_case.gd`, and runs the scenes in one process. It writes reports to `res://.tests/` and exits non-zero when a scene fails. It runs every scene, because `MAX_FAILURES` is 0. A name on the command line selects a scene, and a case name selects one case. `addons/test_kit/selfcheck.gd` tests the kit itself.
 
 `tests/test.gd` extends `addons/test_kit/test_case.gd` by path. It resets the document, the palette, the slice, the symmetry and every tool settings resource before each case. A scene that needs the editor inherits `tests/test_base.tscn`, whose `Main` child wires the viewport. A case that records no check fails.
 
@@ -324,20 +324,16 @@ No workflow runs the suite. `.github/workflows/build-presets.yml` builds the nat
 ```mermaid
 flowchart TD
   subgraph CPP["inside native/src/core"]
-    M1["marching.cpp:26-31 dissolve constants"]
-    M2["marching.cpp:90-199 Vec2 Vec3 Vec3i Col and operators"]
-    M3["marching.cpp:841-857 dissolve state"]
-    S1["simplify.cpp:52-165 Vec2 Vec3 Vec3i Col and operators"]
-    S2["simplify.cpp:1238 merge_planar"]
-    S3["simplify.cpp:1623 dissolve_straight"]
-    S4["simplify.cpp:1739 dissolve_flat_faces"]
+    M1["marching.cpp:28-33 dissolve constants"]
+    M3["marching.cpp:694-710 dissolve state"]
+    S3["simplify.cpp:1488 dissolve_straight"]
+    S4["simplify.cpp:1604 dissolve_flat_faces"]
     U1["surface.cpp:182 append_unit_square"]
     U2["planar.cpp:761 unit_faces"]
     U3["planar.cpp:778 unit_square_faces"]
-    R1["surface.cpp:39 round_double"]
-    R2["finish.cpp:112 round_half_away"]
-    R3["marching.cpp:181 round_int"]
-    F1["finish.cpp:126 finish_surface"]
+    P1["planar.h:15 Vec2"]
+    P2["vec_math.h:11 Vec2"]
+    F1["finish.cpp:118 finish_surface"]
     L1["lve_native.cpp:1910 build_surface calls finish_surface"]
     L2["lve_native.cpp:236 finish_surface binding"]
   end
@@ -349,7 +345,6 @@ flowchart TD
   end
 
   M1 -.->|"same six values"| G1
-  M2 -.->|"same math, 110 lines each"| S1
   M3 -.->|"same vertex dissolve"| S3
   M3 -.->|"same vertex dissolve"| S4
   F1 --> L1
@@ -357,17 +352,18 @@ flowchart TD
   L1 -.->|"records rebuilt in GDScript"| G5
   U1 -.->|"same quad, other winding"| U2
   U1 -.->|"same quad, other winding"| U3
-  R1 -.->|"three rounding rules"| R2
-  R2 -.->|"three rounding rules"| R3
+  P1 -.->|"a second Vec2, default-initialized"| P2
 ```
 
-`marching.cpp` and `simplify.cpp` each carry a private copy of the same small vector library. Both define `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key`, and `clampd`. `marching.cpp` lines 90 to 199 and `simplify.cpp` lines 52 to 165 hold the two copies.
+`marching.cpp` and `simplify.cpp` used to carry a private copy of the same small vector library. Both now include `native/src/core/vec_math.h`, which holds `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key` and `clampd`. `planar.h` line 15 still defines a second `Vec2` with default member values, so `surface.cpp` and `planar.cpp` see a different type. Merging them needs a default value on the `vec_math.h` struct.
 
-`marching.cpp` and `simplify.cpp` also both remove vertices to flatten a surface. `marching.cpp` keeps the state in the `dissolve_*` members at lines 841 to 857. `simplify.cpp` has `dissolve_straight` at 1623 and `dissolve_flat_faces` at 1739. Six `DISSOLVE_*` constants appear in `marching.cpp` lines 26 to 31, and seven in `VoxelMarchingMeshBuilder.gd` lines 52 to 58. Only `DISSOLVE_LINK_LIMIT` is read from the GDScript copy, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them.
+`round_half_away` lives in `native/src/core/rounding.h`. `surface.cpp` called the same rule `round_double`, and `finish.cpp` re-implemented it with a truncate and a compare. Both now call the one helper.
+
+`marching.cpp` and `simplify.cpp` also both remove vertices to flatten a surface. `marching.cpp` keeps the state in the `dissolve_*` members at lines 694 to 710. `simplify.cpp` has `dissolve_straight` at 1488 and `dissolve_flat_faces` at 1604. Six `DISSOLVE_*` constants appear in `marching.cpp` lines 28 to 33, and seven in `VoxelMarchingMeshBuilder.gd` lines 52 to 58. Only `DISSOLVE_LINK_LIMIT` is read from the GDScript copy, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them.
 
 A unit square polygon is written three times. `surface.cpp` line 182 emits corners `3,0,1,1,2,3`. `planar.cpp` line 773 emits `0,1,2,0,2,3`. `planar.cpp` line 784 emits `3,0,1,1,2,3`. Two winding conventions describe the same quad.
 
-`finish_surface` has one implementation, at `finish.cpp` line 126. The duplication sits above it. `build_surface` finishes a plan internally. `VoxelSurface._native_finish` rebuilds the group and polygon records in GDScript and then calls the `finish_surface` binding. Both doors end in the same C++ loop, and the second one pays for a second pass over the same face hits.
+`finish_surface` has one implementation, at `finish.cpp` line 118. The duplication sits above it. `build_surface` finishes a plan internally. `VoxelSurface._native_finish` rebuilds the group and polygon records in GDScript and then calls the `finish_surface` binding. Both doors end in the same C++ loop, and the second one pays for a second pass over the same face hits.
 
 ---
 
@@ -375,25 +371,32 @@ A unit square polygon is written three times. `surface.cpp` line 182 emits corne
 
 The table ranks the targets by value over risk. Value is what the change removes. Risk is the chance that it alters output. Every row names the check that proves the output did not change. A row with no proof is not ready to start.
 
-| # | Target | Evidence | Change | Proof | Risk |
+### 5.1 Applied
+
+| Id | Change | Commit | Proof |
+| --- | --- | --- | --- |
+| 1 | The dead write fallback that called `Chunk.apply_changes` is gone. The write reports the missing kernel and stops | `c45476c` | `erase_parity`, `fill_wand`, `paint_strokes`, `golden_native` |
+| 2 | The two scenes that measured `_collect_groups` and `run_groups` now build groups through `_groups_from_arrays`. `normal_geometry` runs 21 checks instead of 1 | `e124bfa` | both scenes, no `SCRIPT ERROR` |
+| 4 | The runner runs every scene. `MAX_FAILURES` of 0 means no cap | `f6fa096` | a full run reaches 187 scenes |
+| 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 314 lines | `b65f47b` | `golden_native`, `native_probe` |
+| 11 | `vec_math.h` holds the one copy of `Vec2`, `Vec3`, `Vec3i`, `Col`, the operators and the helpers. `marching.cpp` drops from 3466 to 3319 lines, `simplify.cpp` from 2062 to 1927 | `73b0a87` | `marching.json` (189), `simplify.json` (20) |
+| 13 | `rounding.h` holds `round_half_away`. `surface.cpp` and `finish.cpp` use it instead of two other names | `73b0a87` | `mesher.json` (64) |
+| 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
+
+### 5.2 Open targets
+
+| Id | Target | Evidence | Change | Proof | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 1 | A dead write fallback calls a method that no class defines | `Globals/State/Document/VoxelFrame.gd:907-908` calls `start.apply_changes(...)`. The only definition is `tests/erase_reference.gd:67` | Delete the branch and `_change_set_chunk_dictionary` at `:980-990`. Report the missing library instead | `erase_parity`, `fill_wand`, `paint_strokes`, `change_set.json` (45 cases) | Low. The branch runs only when the kernel returns nothing, and it raises an error today |
-| 2 | Two test scenes measure methods that were deleted | `tests/planar_geometry.gd:384` calls `_collect_groups` and `:411` calls `run_groups`. `tests/normal_geometry.gd:220` calls `_collect_groups` and `:223` calls `run_groups` | Point the timing steps at `VoxelSurface._finish` and at `tests/planar_cleanup_surface_reference.gd`. Delete the dead step | Run both scenes and require no `SCRIPT ERROR` line | Low. Both steps record no check today, so they cannot fail |
 | 3 | `expand_offsets` returns two shapes | `native/src/lve_native.cpp:2063-2069` returns seven slots, `:2099-2103` returns five | Return five slots on both paths. Keep the cancel flag in slot 0 | `fill_wand` cancel case, `change_set.json` | Low. The caller reads slots 1 to 4 and ignores the rest |
-| 4 | The test runner stops after three failed scenes | `addons/test_kit/run.gd:6` sets `MAX_FAILURES := 3` | Run every scene and report all failures, or take a skip list of the six known headless failures | A full run reaches all 187 scenes and names every failure | Low. A bare run stops after the third failure and never reaches a native scene |
-| 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:209`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
+| 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:200`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
 | 6 | Nine GDScript bodies sit behind a kernel, and six have no direct test | `TerrainPreview._sample_map_body` and `_smooth_fields_body`, `TerrainGeometry._surface_along_body`, `TerrainTool._apply_samples_body`, `TerrainPrep.collect_steps`, `SprayOccupancyIndex._build_indexed`, `VoxelSurface._finish`, `_finish_uvs` and `_group_loops` | Keep each body. Add a test hook that clears the cached `_available` in `Kernels.gd`, then compare every body with its kernel | `terrain_normals` covers three. The hook extends that to nine | Medium. The bodies must stay, because the editor can start with a stale library |
-| 7 | The chunk grid view is rebuilt by seven modules | `VoxelChangeSet.gd:163`, `VoxelPicking.gd:147`, `VoxelRegionSearch.gd:140`, `TerrainGeometry.gd:261`, `VoxelMeshBuilder.gd:284`, `PrimitiveField.gd:804`, `VoxelFrame.gd:941` | One `Chunk.packed_view()`, or one cached view keyed by `voxel_revision` | `change_set.json`, `mesher.json`, `picking.json`, `region_search_parity` | Medium. A cache must follow every write. `voxel_revision` already stamps it |
-| 8 | Twenty-seven kernels repeat one prologue | `Globals/Native/Kernels.gd` has 334 lines, 27 `if not available()` guards and 27 result type checks | One guard helper that returns the singleton, and one unwrap helper per result type | `golden_native`, `native_probe` | Medium. A missing library must still report once, with the build command |
+| 7 | The chunk grid view is rebuilt by four modules | `VoxelChangeSet.gd:152-165`, `VoxelPicking.gd:137-148`, `VoxelRegionSearch.gd:130-142`, `TerrainGeometry.gd:249-263`. `PrimitiveField.gd:803-812` reads the same fields for another purpose | One `VoxelFrame.pack_chunks(chunks)` that returns the four arrays | `change_set.json`, `mesher.json`, `picking.json`, `region_search_parity` | Medium. The three sites take the location from the dictionary key and one from `chunk.location`. A packer must not change which source wins |
 | 9 | `VoxelSurface` holds seven jobs in 805 lines | the finish loop `:185-357`, the native bridge and the planar cleanup `:359-681`, the UV pass `:772-805` | Split the planar cleanup, the finish and the UV pass into three files | `mesher.json` (64 cases), `planar_geometry` region cases | High. The renderer and two exports call these statics |
 | 10 | `16` and `9` are restated in six headers | `16` at `mesh_data.h:8`, `change_set.h:8`, `region.h:8`, `expand.h:8`, `terrain.h:8`, `spray.h:8`. `9` at `mesh_data.h:9`, `change_set.h:10`, `region.h:10` | One header that the others include | `probe()` and the version gate | High. This is the storage format. A mismatch corrupts saved files |
-| 11 | Vector math copied in two kernels | `marching.cpp:90-197`, `simplify.cpp:52-147`. 72 of the 87 non-empty lines in the first copy appear in the second | One `native/src/core/vec_math.h` | `marching.json` (189 cases), `simplify.json` (20) | Medium. `normalized` differs on a zero vector. Check it before you merge |
-| 12 | Vertex dissolve implemented twice | `marching.cpp:841-857`, `simplify.cpp:1623` and `:1739` | One rule with two thin adapters | `marching_dissolve` | High. This is the visual quality path |
-| 13 | Three rounding helpers for one rule | `surface.cpp:39`, `marching.cpp:181`, `finish.cpp:112` | One helper | `mesher.json` vertex hashes | Low. The three must agree on a tie |
+| 12 | Vertex dissolve implemented twice | `marching.cpp:694-710`, `simplify.cpp:1488` and `:1604` | One rule with two thin adapters | `marching_dissolve` | High. This is the visual quality path |
 | 14 | A unit square is emitted in three places | `surface.cpp:182` and `planar.cpp:784` both emit `3,0,1,1,2,3`. `planar.cpp:773` emits `0,1,2,0,2,3` | One emitter with one documented winding | `mesher.json`, `planar_geometry` region cases | Medium. A swapped winding flips the face |
-| 15 | The atlas block is copied inside one function | `Globals/Rendering/VoxelMeshBuilder.gd:74-80` and `:106-113` | One helper | `mesher.json` atlas and `geometry_bytes` hashes | Low. The two copies are identical today |
 
-### 5.1 Considered and dropped
+### 5.3 Considered and dropped
 
 - The surface key is already content based and cached. `Chunk.content_key` returns its stored value while `voxel_revision` holds, so `_signature` pays one cache hit per neighbor, not a 4096-cell hash. A revision stamp would not remove that call.
 - The mask and sample sizes are two values, and `probe()` compares the library version on every run. A shared header would not prevent a stale library, which is the real failure.
