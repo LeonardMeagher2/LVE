@@ -383,7 +383,10 @@ func _native_surface(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 			_dissolve_edge_set[edge] = true
 	vertex_materials = native_materials
 	material_table = native_table
+	var atlas_started := Time.get_ticks_usec() if profile else 0
 	var uvs := _build_atlas_uvs(native_materials, native_table) if not skip_atlas else PackedVector2Array()
+	if profile:
+		atlas_us += Time.get_ticks_usec() - atlas_started
 	surface_arrays.resize(Mesh.ARRAY_MAX)
 	surface_arrays[Mesh.ARRAY_VERTEX] = vertices
 	surface_arrays[Mesh.ARRAY_NORMAL] = vertex_normals
