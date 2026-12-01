@@ -7,7 +7,7 @@ This document follows six user actions from the pointer event to the pixels in t
 - Every node names a real class, method, or file. Read the code before you trust a diagram.
 - A blue node is the C++ boundary. `LVENativeKernels.<name>` is the GDScript call in `Globals/Native/Kernels.gd`. The binding is the same method in `native/src/lve_native.cpp`. The kernel is the matching function in `native/src/core/`. The next GDScript node is the return crossing.
 - An amber node repeats for each pointer sample, seed, or dab today. The planned coalescing runs it once for the whole stroke. The stroke flows carry the most amber.
-- The graphs mark no fallback node. A path that keeps a GDScript body runs it when the library is absent or returns no result. The prose names that path where it runs. The other kernels report an error and stop.
+- The graphs mark no fallback node. Nine paths still keep a GDScript body, and the prose names each one. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
 `Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel checks `available()` before the native call. The caller tests the size or the type of the result before it unpacks it.
@@ -55,7 +55,7 @@ flowchart TD
   CS --> SCS["VoxelFrame.set_change_set"]
   SCS --> FLT["VoxelChangeSet.filtered"]
   SCS --> NAT["LVENativeKernels.apply_change_set"]:::native
-  NAT --> FACE["Chunk._face_bits to _touched_neighbors"]
+  NAT --> FACE["VoxelFrame._face_bits to _touched_neighbors"]
   FACE --> PUB["VoxelFrame.apply_published"]
   PUB --> EMIT["State.chunks_changed.emit"]:::perSample
 ```
@@ -99,7 +99,7 @@ flowchart TD
 
 `_flush_updates` calls `VoxelFrame.crosstalk_chunks` for every changed cell. With marching on, the reach is `VoxelMarchingMeshBuilder.MESH_PADDING`. A cell within that reach of a chunk face asks for up to 27 neighbor chunks. A coalesced stroke could ask once per union of the affected chunks.
 
-The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead.
+The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the same flag for its own mask mesh only.
 
 `_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid and the material table. The hash is cached against `voxel_revision`, so the first request after an edit pays for the chunk and its neighbors.
 
@@ -173,7 +173,7 @@ flowchart TD
 
 `TerrainTool` builds a `TerrainFrame` from the surface under the pointer. Each dab prepares a footprint of samples, groups them into steps, and writes cells. `TerrainPreview.compute_sample_map` decides the surface under every sample. The build tool then walks the steps in C++ through `terrain_build_steps`, when the library is present. The smooth tool uses a different path: `TerrainPreview.compute_smooth_fields` and `terrain_smooth_fields`.
 
-Four terrain paths keep a GDScript body next to the kernel. They are the sample map, the smooth fields, the step walk, and the single surface walk. `TerrainPreview._native_sample_map`, `TerrainPreview._native_smooth_fields`, `TerrainGeometry._native_surface_along` and `TerrainTool._apply_build_samples_native` return `null` or `0` when the kernel cannot serve the call, and the body then runs.
+Five terrain paths keep a GDScript body next to the kernel. They are the sample map, the smooth fields, the step grouping, the step walk, and the single surface walk. `TerrainPreview._native_sample_map`, `TerrainPreview._native_smooth_fields`, `TerrainGeometry._native_surface_along` and `TerrainTool._apply_build_samples_native` return `null` or `0` when the kernel cannot serve the call, and the body then runs. `TerrainPrep.collect_steps` runs its own loop when `_native_collect_steps` returns `null`.
 
 ### 3.1 Build dab
 
