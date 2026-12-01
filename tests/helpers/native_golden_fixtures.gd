@@ -2,6 +2,102 @@ extends RefCounted
 
 
 const MATERIAL := Color.WHITE
+const MARCHING := preload("res://tests/helpers/marching_fixture.gd")
+
+
+static func hash_bytes(values: PackedByteArray) -> int:
+	var hash := 1469598103934665603
+	for byte: int in values:
+		hash = (hash ^ byte) * 1099511628211
+		hash = hash & 0x7fffffffffffffff
+	return hash
+
+
+static func marching_flags() -> Array:
+	return [
+		{},
+		{"smooth_normals": true},
+		{"smooth_normals": true, "skip_atlas": true},
+		{"smooth_normals": true, "dissolve_limited": false, "skip_atlas": true},
+		{"merge_coplanar": false, "skip_atlas": true},
+		{"ignore_materials": true, "skip_atlas": true},
+		{"skip_normals": true, "smooth_normals": true, "dissolve_limited": false, "skip_atlas": true},
+	]
+
+
+static func marching_frames() -> Array:
+	var adjacent := {
+		Vector3i.ZERO: VoxelFrame.material(Color.RED),
+		Vector3i(1, 0, 0): VoxelFrame.material(Color.BLUE),
+	}
+	var face := {
+		Vector3i(-3, 0, 0): VoxelFrame.material(Color(1.0, 1.0, 0.0)),
+		Vector3i(-3, 0, 1): VoxelFrame.material(Color(1.0, 0.0, 0.0)),
+		Vector3i(-3, 1, 0): VoxelFrame.material(Color(1.0, 0.0, 1.0)),
+		Vector3i(-3, 1, 1): VoxelFrame.material(Color(0.0, 0.0, 1.0)),
+	}
+	var shell := {}
+	for z in range(-1, 2):
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				if x != 0 or y != 0 or z != 0:
+					shell[Vector3i(x, y, z)] = VoxelFrame.material(Color.WHITE)
+	var cases: Array = [
+		{"name": "single", "cells": {Vector3i.ZERO: VoxelFrame.material(Color(0.8, 0.2, 0.1))}},
+		{"name": "adjacent", "cells": adjacent},
+		{"name": "four_material_face", "cells": face},
+		{"name": "random", "cells": _random_marching_cells()},
+		{"name": "shell", "cells": shell},
+		{"name": "sphere", "frame": MARCHING.sphere_frame(5, 4)},
+	]
+	var frames: Array = []
+	for entry: Dictionary in cases:
+		var frame: VoxelFrame = entry.get("frame")
+		if frame == null:
+			frame = VoxelFrame.new()
+			frame.set_cells(entry["cells"])
+		frames.append({"name": entry["name"], "frame": frame})
+	return frames
+
+
+static func marching_entry(frame: VoxelFrame, name: String, location: Vector3i, flag_index: int, options: Dictionary) -> Dictionary:
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.source_frame = frame
+	builder.chunk_location = location
+	for key: String in options:
+		builder.set(key, options[key])
+	builder.run()
+	var arrays: Array = builder.surface_arrays
+	return {
+		"name": name,
+		"location": [str(location.x), str(location.y), str(location.z)],
+		"flags": str(flag_index),
+		"vertices": str(arrays[Mesh.ARRAY_VERTEX].size()),
+		"triangles": str(arrays[Mesh.ARRAY_INDEX].size() / 3),
+		"vertex_hash": str(hash_bytes(arrays[Mesh.ARRAY_VERTEX].to_byte_array())),
+		"normal_hash": str(hash_bytes(arrays[Mesh.ARRAY_NORMAL].to_byte_array())),
+		"color_hash": str(hash_bytes(arrays[Mesh.ARRAY_COLOR].to_byte_array())),
+		"index_hash": str(hash_bytes(arrays[Mesh.ARRAY_INDEX].to_byte_array())),
+		"uv_hash": str(hash_bytes(arrays[Mesh.ARRAY_TEX_UV].to_byte_array())),
+		"materials_hash": str(hash_bytes(builder.vertex_materials.to_byte_array())),
+		"table_hash": str(hash_bytes(builder.material_table.to_byte_array())),
+		"atlas_size": [str(builder.atlas_size.x), str(builder.atlas_size.y)],
+		"atlas_hash": str(hash_bytes(builder.atlas_albedo)),
+		"atlas_orm_hash": str(hash_bytes(builder.atlas_orm)),
+		"atlas_emission_hash": str(hash_bytes(builder.atlas_emission)),
+	}
+
+
+static func _random_marching_cells() -> Dictionary:
+	var seed := 104729
+	var cells := {}
+	for z in range(-2, 3):
+		for y in range(-2, 3):
+			for x in range(-2, 3):
+				seed = (seed * 1103515245 + 12345) & 0x7fffffff
+				if seed % 100 < 45:
+					cells[Vector3i(x, y, z)] = VoxelFrame.material(Color.WHITE)
+	return cells
 
 
 static func outline_names() -> Array[String]:

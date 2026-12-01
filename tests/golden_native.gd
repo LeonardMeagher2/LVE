@@ -6,6 +6,7 @@ const PREVIEW := preload("res://Globals/Rendering/VoxelPreview.gd")
 const PICKING := preload("res://Globals/State/Tools/VoxelPicking.gd")
 const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
+const MARCHING_PATH := "res://tests/golden/marching.json"
 
 var _mismatches: Array[String] = []
 
@@ -14,6 +15,7 @@ func _ready() -> void:
 	timeout = 120.0
 	test("the outline matches its frozen output", _outline, "golden_outline")
 	test("picking matches its frozen output", _picking, "golden_picking")
+	test("marching matches its frozen output", _marching, "golden_marching")
 
 
 func _outline() -> void:
@@ -78,6 +80,35 @@ func _picking() -> void:
 					_mismatches.append("%s ray %d changed its cell" % [entry.get("name", "frame"), ray_index])
 		expect(comparisons >= 100, "the picking golden covers enough rays")
 		expect(_mismatches.is_empty(), "picking keeps its frozen hits%s" % _first_mismatch())
+	)
+
+
+func _marching() -> void:
+	_mismatches.clear()
+	var golden := _golden(MARCHING_PATH)
+	var frames_by_name := {}
+	for case: Dictionary in FIXTURES.marching_frames():
+		frames_by_name[case["name"]] = case["frame"]
+	var flags: Array = FIXTURES.marching_flags()
+	var entries: Array = golden.get("cases", [])
+	step("Given the frozen marching output", func():
+		expect(not golden.is_empty(), "the marching golden file exists")
+		expect(entries.size() >= 80, "the marching golden covers every fixture and flag set")
+	)
+	step("Then every surface keeps its arrays, materials and atlas", func():
+		for entry: Dictionary in entries:
+			var name: String = entry.get("name", "")
+			var frame: VoxelFrame = frames_by_name.get(name)
+			if frame == null:
+				_mismatches.append("%s: the fixture is missing" % name)
+				continue
+			var location_values: Array = entry.get("location", [0, 0, 0])
+			var location := Vector3i(int(location_values[0]), int(location_values[1]), int(location_values[2]))
+			var flag_index := int(entry.get("flags", 0))
+			var actual := FIXTURES.marching_entry(frame, name, location, flag_index, flags[flag_index])
+			if actual != entry:
+				_mismatches.append("%s %s flags %d changed" % [name, location, flag_index])
+		expect(_mismatches.is_empty(), "marching keeps its frozen output%s" % _first_mismatch())
 	)
 
 

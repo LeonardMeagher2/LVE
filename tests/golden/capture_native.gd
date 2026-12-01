@@ -6,12 +6,14 @@ const PREVIEW := preload("res://Globals/Rendering/VoxelPreview.gd")
 const PICKING := preload("res://Globals/State/Tools/VoxelPicking.gd")
 const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
+const MARCHING_PATH := "res://tests/golden/marching.json"
 
 
 func _ready() -> void:
 	var outline_written := _capture_outline()
 	var picking_written := _capture_picking()
-	get_tree().quit(0 if outline_written and picking_written else 1)
+	var marching_written := _capture_marching()
+	get_tree().quit(0 if outline_written and picking_written and marching_written else 1)
 
 
 func _capture_outline() -> bool:
@@ -56,6 +58,20 @@ func _capture_picking() -> bool:
 				hits.append([0])
 		entries.append({"name": names[frame_index], "hits": hits})
 	return _write(PICKING_PATH, {"frames": entries})
+
+
+func _capture_marching() -> bool:
+	var entries: Array = []
+	var flags: Array = FIXTURES.marching_flags()
+	for case: Dictionary in FIXTURES.marching_frames():
+		var frame: VoxelFrame = case["frame"]
+		var locations: Array = frame.chunks.keys()
+		locations.sort()
+		for location: Vector3i in locations:
+			for flag_index in flags.size():
+				entries.append(FIXTURES.marching_entry(frame, case["name"], location, flag_index, flags[flag_index]))
+	return _write(MARCHING_PATH, {"cases": entries})
+
 
 
 func _floats(vertices: PackedVector3Array) -> Array[float]:
