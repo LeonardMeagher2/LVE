@@ -58,7 +58,6 @@ func run() -> void:
 		scan_queries += _scan_query_count(occupied_planes)
 	var chunk: VoxelFrame.Chunk = frame.chunks.get(chunk_location) if frame != null else null
 	var sparse := chunk != null and chunk.is_sparse()
-	var sparse_layers: Array = _sparse_layers(chunk) if sparse and not LVENativeKernels.available() else []
 	source_frame = null
 	if texture_materials and frame != null:
 		var surface := SURFACE.new()
@@ -103,7 +102,7 @@ func run() -> void:
 	var greedy_started_us := Time.get_ticks_usec() if profile else 0
 	var greedy: Array
 	if sparse:
-		greedy = _greedy_sparse(chunk, sparse_layers, padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+		greedy = _greedy_sparse(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 	else:
 		greedy = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 	if profile:
@@ -136,9 +135,9 @@ func run() -> void:
 
 func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
 	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-	if not native.is_empty():
-		return native
-	return _greedy_dense_reference(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+	if native.is_empty():
+		push_error("The native greedy kernel returned no arrays")
+	return native
 
 
 func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
@@ -150,197 +149,11 @@ func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials:
 	return arrays
 
 
-func _greedy_dense_reference(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
-	var vertex_positions := PackedVector3Array()
-	var vertex_normals := PackedVector3Array()
-	var vertex_colors := PackedColorArray()
-	var triangle_indices := PackedInt32Array()
-	var face_materials := PackedInt32Array()
-	var corner_normals := {}
-	face_materials.resize(CHUNK_SIZE * CHUNK_SIZE)
-	for face_axis in 3:
-		var column_axis := (face_axis + 1) % 3
-		var row_axis := (face_axis + 2) % 3
-		var column_stride: int = PADDED_AXIS_STRIDE[column_axis]
-		var row_stride: int = PADDED_AXIS_STRIDE[row_axis]
-		var face_stride: int = PADDED_AXIS_STRIDE[face_axis]
-		for face_sign: int in [-1, 1]:
-			var neighbor_step := face_sign * face_stride
-			var face_normal := Vector3.ZERO
-			face_normal[face_axis] = face_sign
-			for layer_index in CHUNK_SIZE:
-				if occupied_planes[face_axis] & (1 << (layer_index + 1)) == 0:
-					continue
-				var layer_base := PADDED_ORIGIN + layer_index * face_stride
-				for row in CHUNK_SIZE:
-					var row_base := layer_base + row * row_stride
-					for column in CHUNK_SIZE:
-						var sample_index := row_base + column * column_stride
-						var voxel_color := padded_cell_colors[sample_index]
-						var neighbor_color := padded_cell_colors[sample_index + neighbor_step]
-						face_materials[column + CHUNK_SIZE * row] = padded_cell_materials[sample_index] if voxel_color != Color.TRANSPARENT and neighbor_color.a < 1.0 and neighbor_color != voxel_color else 0
-				var row := 0
-				while row < CHUNK_SIZE:
-					var column := 0
-					while column < CHUNK_SIZE:
-						var material_id := face_materials[column + CHUNK_SIZE * row]
-						if material_id == 0:
-							column += 1
-							continue
-						var quad_width := 1
-						while column + quad_width < CHUNK_SIZE and face_materials[column + quad_width + CHUNK_SIZE * row] == material_id:
-							quad_width += 1
-						var quad_height := 1
-						var row_matches := true
-						while row + quad_height < CHUNK_SIZE and row_matches:
-							for column_offset in quad_width:
-								var next_material := face_materials[column + column_offset + CHUNK_SIZE * (row + quad_height)]
-								if next_material != material_id:
-									row_matches = false
-									break
-							if row_matches:
-								quad_height += 1
-						_emit_quad(face_axis, face_sign, layer_index, column_axis, row_axis, column, row, quad_width, quad_height, material_id, face_normal, materials, padded_cell_colors, corner_normals, vertex_positions, vertex_normals, vertex_colors, triangle_indices)
-						for row_offset in quad_height:
-							for column_offset in quad_width:
-								face_materials[column + column_offset + CHUNK_SIZE * (row + row_offset)] = 0
-						column += quad_width
-					row += 1
-	return [vertex_positions, vertex_normals, vertex_colors, triangle_indices]
-
-
-func _greedy_sparse(chunk: VoxelFrame.Chunk, layers: Array, padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
+func _greedy_sparse(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
 	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-	if not native.is_empty():
-		return native
-	return _greedy_sparse_reference(chunk, layers if not layers.is_empty() else _sparse_layers(chunk), padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-
-
-func _greedy_sparse_reference(chunk: VoxelFrame.Chunk, layers: Array, padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
-	var vertex_positions := PackedVector3Array()
-	var vertex_normals := PackedVector3Array()
-	var vertex_colors := PackedColorArray()
-	var triangle_indices := PackedInt32Array()
-	var face_materials := PackedInt32Array()
-	var face_mask := PackedInt32Array()
-	var corner_normals := {}
-	face_materials.resize(CHUNK_SIZE * CHUNK_SIZE)
-	face_mask.resize(CHUNK_SIZE)
-	for face_axis in 3:
-		var column_axis := (face_axis + 1) % 3
-		var row_axis := (face_axis + 2) % 3
-		var column_stride: int = PADDED_AXIS_STRIDE[column_axis]
-		var row_stride: int = PADDED_AXIS_STRIDE[row_axis]
-		var face_stride: int = PADDED_AXIS_STRIDE[face_axis]
-		var layer_cells: Dictionary = layers[face_axis]
-		for face_sign: int in [-1, 1]:
-			var neighbor_step := face_sign * face_stride
-			var face_normal := Vector3.ZERO
-			face_normal[face_axis] = face_sign
-			for layer_index in CHUNK_SIZE:
-				if occupied_planes[face_axis] & (1 << (layer_index + 1)) == 0:
-					continue
-				var cells: Array = layer_cells.get(layer_index, [])
-				if cells.is_empty():
-					continue
-				face_mask.fill(0)
-				for cell: Vector3i in cells:
-					if not _cell_in_slice(cell):
-						continue
-					var sample_index := PADDED_ORIGIN + cell.x * PADDED_AXIS_STRIDE[0] + cell.y * PADDED_AXIS_STRIDE[1] + cell.z * PADDED_AXIS_STRIDE[2]
-					var voxel_color := padded_cell_colors[sample_index]
-					if voxel_color == Color.TRANSPARENT:
-						continue
-					var neighbor_color := padded_cell_colors[sample_index + neighbor_step]
-					if not (neighbor_color.a < 1.0 and neighbor_color != voxel_color):
-						continue
-					var material_id := padded_cell_materials[sample_index]
-					if material_id == 0:
-						continue
-					var column := cell[column_axis]
-					var row := cell[row_axis]
-					face_materials[column + CHUNK_SIZE * row] = material_id
-					face_mask[row] |= 1 << column
-				var row := 0
-				while row < CHUNK_SIZE:
-					var row_mask := face_mask[row]
-					if row_mask == 0:
-						row += 1
-						continue
-					var column := 0
-					while column < CHUNK_SIZE:
-						var remaining := row_mask >> column
-						if remaining == 0:
-							break
-						column += VoxelFrame.Chunk.first_column(remaining)
-						var material_id := face_materials[column + CHUNK_SIZE * row]
-						var quad_width := 1
-						while column + quad_width < CHUNK_SIZE and face_materials[column + quad_width + CHUNK_SIZE * row] == material_id:
-							quad_width += 1
-						var quad_height := 1
-						var row_matches := true
-						while row + quad_height < CHUNK_SIZE and row_matches:
-							for column_offset in quad_width:
-								var next_material := face_materials[column + column_offset + CHUNK_SIZE * (row + quad_height)]
-								if next_material != material_id:
-									row_matches = false
-									break
-							if row_matches:
-								quad_height += 1
-						_emit_quad(face_axis, face_sign, layer_index, column_axis, row_axis, column, row, quad_width, quad_height, material_id, face_normal, materials, padded_cell_colors, corner_normals, vertex_positions, vertex_normals, vertex_colors, triangle_indices)
-						for row_offset in quad_height:
-							for column_offset in quad_width:
-								face_materials[column + column_offset + CHUNK_SIZE * (row + row_offset)] = 0
-								face_mask[row + row_offset] &= ~(1 << (column + column_offset))
-						column += quad_width
-					row += 1
-	return [vertex_positions, vertex_normals, vertex_colors, triangle_indices]
-
-
-func _emit_quad(face_axis: int, face_sign: int, layer_index: int, column_axis: int, row_axis: int, column: int, row: int, quad_width: int, quad_height: int, material_id: int, face_normal: Vector3, materials: PackedFloat32Array, padded_cell_colors: PackedColorArray, corner_normals: Dictionary, vertex_positions: PackedVector3Array, vertex_normals: PackedVector3Array, vertex_colors: PackedColorArray, triangle_indices: PackedInt32Array) -> void:
-	var face_origin := Vector3.ZERO
-	face_origin[face_axis] = layer_index + face_sign * 0.5
-	face_origin[column_axis] = column - 0.5
-	face_origin[row_axis] = row - 0.5
-	var column_edge := Vector3.ZERO
-	var row_edge := Vector3.ZERO
-	column_edge[column_axis] = quad_width
-	row_edge[row_axis] = quad_height
-	var first_vertex := vertex_positions.size()
-	var base := material_id * VoxelFrame.MATERIAL_STRIDE
-	var face_color := Color(materials[base], materials[base + 1], materials[base + 2], materials[base + 3])
-	vertex_positions.resize(first_vertex + 4)
-	vertex_positions[first_vertex] = face_origin
-	vertex_positions[first_vertex + 1] = face_origin + column_edge
-	vertex_positions[first_vertex + 2] = face_origin + column_edge + row_edge
-	vertex_positions[first_vertex + 3] = face_origin + row_edge
-	for vertex_corner in 4:
-		var normal := face_normal
-		if smooth_normals:
-			var corner := Vector3i(vertex_positions[first_vertex + vertex_corner].floor())
-			if not corner_normals.has(corner):
-				corner_normals[corner] = _corner_normal(corner, padded_cell_colors)
-			normal = corner_normals[corner]
-			if normal.is_zero_approx():
-				normal = face_normal
-		vertex_normals.append(normal)
-		vertex_colors.append(face_color)
-	var index_start := triangle_indices.size()
-	triangle_indices.resize(index_start + 6)
-	if face_sign > 0:
-		triangle_indices[index_start] = first_vertex
-		triangle_indices[index_start + 1] = first_vertex + 2
-		triangle_indices[index_start + 2] = first_vertex + 1
-		triangle_indices[index_start + 3] = first_vertex
-		triangle_indices[index_start + 4] = first_vertex + 3
-		triangle_indices[index_start + 5] = first_vertex + 2
-	else:
-		triangle_indices[index_start] = first_vertex
-		triangle_indices[index_start + 1] = first_vertex + 1
-		triangle_indices[index_start + 2] = first_vertex + 2
-		triangle_indices[index_start + 3] = first_vertex
-		triangle_indices[index_start + 4] = first_vertex + 2
-		triangle_indices[index_start + 5] = first_vertex + 3
+	if native.is_empty():
+		push_error("The native greedy kernel returned no arrays")
+	return native
 
 
 static func _sparse_layers(chunk: VoxelFrame.Chunk) -> Array:
@@ -588,9 +401,9 @@ static func _corner_normal(corner: Vector3i, padded_cell_colors: PackedColorArra
 
 static func _snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:
 	var native: Array = _native_snapshot(frame, location, use_smooth_normals, count_reads, slice_axis, slice_index, slice_count)
-	if not native.is_empty():
-		return native
-	return _snapshot_reference(frame, location, use_smooth_normals, count_reads, slice_axis, slice_index, slice_count)
+	if native.is_empty():
+		push_error("The native snapshot kernel returned no arrays")
+	return native
 
 
 static func _native_snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads: bool, slice_axis: int, slice_index: int, slice_count: int) -> Array:
@@ -620,139 +433,6 @@ static func _native_snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_n
 	if arrays.size() != 5:
 		return []
 	return arrays
-
-
-static func _snapshot_reference(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:
-	var padded_cell_colors := PackedColorArray()
-	padded_cell_colors.resize(PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE)
-	padded_cell_colors.fill(Color.TRANSPARENT)
-	var padded_cell_materials := PackedInt32Array()
-	padded_cell_materials.resize(padded_cell_colors.size())
-	var materials := VoxelFrame.material(Color.TRANSPARENT)
-	var material_ids := {}
-	var occupied_planes := PackedInt32Array([0, 0, 0])
-	var chunks_read := 0
-	var cells_read := 0
-	var decodes := 0
-	var padded_origin := location * CHUNK_SIZE - Vector3i.ONE
-	for offset in neighbor_offsets(use_smooth_normals):
-		var neighbor: VoxelFrame.Chunk = frame.chunks.get(location + offset)
-		if neighbor == null:
-			continue
-		var grid := neighbor.grid
-		var neighbor_materials := neighbor.materials
-		var row_ids := {}
-		var origin_delta := neighbor.location * CHUNK_SIZE - padded_origin
-		var x_first := maxi(0, -origin_delta.x)
-		var x_last := mini(CHUNK_SIZE, PADDED_CHUNK_SIZE - origin_delta.x)
-		var y_first := maxi(0, -origin_delta.y)
-		var y_last := mini(CHUNK_SIZE, PADDED_CHUNK_SIZE - origin_delta.y)
-		var z_first := maxi(0, -origin_delta.z)
-		var z_last := mini(CHUNK_SIZE, PADDED_CHUNK_SIZE - origin_delta.z)
-		if slice_axis >= 0:
-			var chunk_base := (location[slice_axis] + offset[slice_axis]) * CHUNK_SIZE
-			var local_first := slice_index - chunk_base
-			var local_last := local_first + slice_count
-			match slice_axis:
-				0:
-					var x_from := maxi(x_first, local_first)
-					var x_to := mini(x_last, local_last)
-					if x_from >= x_to:
-						continue
-					x_first = x_from
-					x_last = x_to
-				1:
-					var y_from := maxi(y_first, local_first)
-					var y_to := mini(y_last, local_last)
-					if y_from >= y_to:
-						continue
-					y_first = y_from
-					y_last = y_to
-				_:
-					var z_from := maxi(z_first, local_first)
-					var z_to := mini(z_last, local_last)
-					if z_from >= z_to:
-						continue
-					z_first = z_from
-					z_last = z_to
-		if count_reads:
-			chunks_read += 1
-		if neighbor.is_sparse():
-			var rows := neighbor.occupancy_rows()
-			for row in rows.masks.size():
-				var mask := rows.masks[row]
-				if mask == 0:
-					continue
-				var local_y := row % CHUNK_SIZE
-				var local_z := row / CHUNK_SIZE
-				if local_y < y_first or local_y >= y_last or local_z < z_first or local_z >= z_last:
-					continue
-				while mask != 0:
-					var local_x := VoxelFrame.Chunk.first_column(mask)
-					mask &= mask - 1
-					if local_x < x_first or local_x >= x_last:
-						continue
-					var id := neighbor.cell_id_at_slot(row * CHUNK_SIZE + local_x)
-					if count_reads:
-						cells_read += 1
-						decodes += 1
-					var x_row := origin_delta.x + local_x
-					var y_row := origin_delta.y + local_y
-					var z_row := origin_delta.z + local_z
-					var sample_index := x_row + PADDED_CHUNK_SIZE * (y_row + PADDED_CHUNK_SIZE * z_row)
-					var base := (id - 1) * VoxelFrame.MATERIAL_STRIDE
-					padded_cell_colors[sample_index] = Color(neighbor_materials[base], neighbor_materials[base + 1], neighbor_materials[base + 2], neighbor_materials[base + 3])
-					if offset != Vector3i.ZERO:
-						padded_cell_materials[sample_index] = 1
-						continue
-					occupied_planes[0] |= 1 << (origin_delta.x + local_x)
-					occupied_planes[1] |= 1 << (origin_delta.y + local_y)
-					occupied_planes[2] |= 1 << (origin_delta.z + local_z)
-					var material_id: int = row_ids.get(id, -1)
-					if material_id < 0:
-						var cell_material := neighbor_materials.slice(base, base + VoxelFrame.MATERIAL_STRIDE)
-						material_id = material_ids.get(cell_material, -1)
-						if material_id < 0:
-							material_id = materials.size() / VoxelFrame.MATERIAL_STRIDE
-							material_ids[cell_material] = material_id
-							materials.append_array(cell_material)
-						row_ids[id] = material_id
-					padded_cell_materials[sample_index] = material_id
-			continue
-		if count_reads:
-			cells_read += (x_last - x_first) * (y_last - y_first) * (z_last - z_first)
-		for local_z in range(z_first, z_last):
-			var z_row := origin_delta.z + local_z
-			for local_y in range(y_first, y_last):
-				var y_row := origin_delta.y + local_y
-				var grid_row := local_y * CHUNK_SIZE + local_z * CHUNK_SIZE * CHUNK_SIZE
-				for local_x in range(x_first, x_last):
-					var x_row := origin_delta.x + local_x
-					var id := grid[grid_row + local_x]
-					if id == 0:
-						continue
-					var sample_index := x_row + PADDED_CHUNK_SIZE * (y_row + PADDED_CHUNK_SIZE * z_row)
-					var base := (id - 1) * VoxelFrame.MATERIAL_STRIDE
-					if count_reads:
-						decodes += 1
-					padded_cell_colors[sample_index] = Color(neighbor_materials[base], neighbor_materials[base + 1], neighbor_materials[base + 2], neighbor_materials[base + 3])
-					if offset != Vector3i.ZERO:
-						padded_cell_materials[sample_index] = 1
-						continue
-					occupied_planes[0] |= 1 << (origin_delta.x + local_x)
-					occupied_planes[1] |= 1 << (origin_delta.y + local_y)
-					occupied_planes[2] |= 1 << (origin_delta.z + local_z)
-					var material_id: int = row_ids.get(id, -1)
-					if material_id < 0:
-						var cell_material := neighbor_materials.slice(base, base + VoxelFrame.MATERIAL_STRIDE)
-						material_id = material_ids.get(cell_material, -1)
-						if material_id < 0:
-							material_id = materials.size() / VoxelFrame.MATERIAL_STRIDE
-							material_ids[cell_material] = material_id
-							materials.append_array(cell_material)
-						row_ids[id] = material_id
-					padded_cell_materials[sample_index] = material_id
-	return [padded_cell_colors, padded_cell_materials, materials, occupied_planes, [chunks_read, cells_read, decodes]]
 
 
 static func _scan_query_count(occupied_planes: PackedInt32Array) -> int:
