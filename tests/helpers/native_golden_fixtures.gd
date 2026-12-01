@@ -5,6 +5,7 @@ const MATERIAL := Color.WHITE
 const MARCHING := preload("res://tests/helpers/marching_fixture.gd")
 const SIMPLIFIER := preload("res://Globals/Rendering/VoxelMeshSimplifier.gd")
 const GIF_ENCODER := preload("res://plugins/Export/GifEncoder.gd")
+const MESH_BUILDER := preload("res://Globals/Rendering/VoxelMeshBuilder.gd")
 
 
 static func hash_bytes(values: PackedByteArray) -> int:
@@ -294,6 +295,125 @@ static func _cell(cell_position: Vector3i, material: PackedFloat32Array) -> Dict
 	var cells := {}
 	cells[cell_position] = material
 	return cells
+
+
+static var _mesher_cases: Array = []
+
+
+static func mesher_fixtures() -> Array:
+	if not _mesher_cases.is_empty():
+		return _mesher_cases
+	var chunk := VoxelFrame.CHUNK_SIZE
+	var opaque := VoxelFrame.material(Color.from_rgba8(90, 160, 220))
+	var second := VoxelFrame.material(Color.from_rgba8(220, 120, 70), Color(0.2, 0.1, 0.0), 0.8, 0.2)
+	var third := VoxelFrame.material(Color(0.1, 0.4, 0.9), Color.BLACK, 0.0, 1.0)
+	var translucent := VoxelFrame.material(Color(1.0, 0.0, 0.0, 0.5))
+	var dense := VoxelFrame.new()
+	_fill_cells(dense, Vector3i.ZERO, Vector3i.ONE * (chunk - 1), opaque)
+	_mesher_cases.append({"name": "dense", "frame": dense, "locations": [Vector3i.ZERO]})
+	var mixed := VoxelFrame.new()
+	var mixed_cells := {}
+	for z in chunk:
+		for y in chunk:
+			for x in chunk:
+				match (x + y + z) % 3:
+					0:
+						mixed_cells[Vector3i(x, y, z)] = opaque
+					1:
+						mixed_cells[Vector3i(x, y, z)] = second
+					_:
+						mixed_cells[Vector3i(x, y, z)] = third
+	mixed.set_cells(mixed_cells)
+	_mesher_cases.append({"name": "mixed", "frame": mixed, "locations": [Vector3i.ZERO]})
+	var holed := VoxelFrame.new()
+	var hole_cells := {}
+	for z in chunk:
+		for y in chunk:
+			for x in chunk:
+				if y == 0 and not (x == 7 and z == 8):
+					hole_cells[Vector3i(x, y, z)] = opaque
+	holed.set_cells(hole_cells)
+	_mesher_cases.append({"name": "holed", "frame": holed, "locations": [Vector3i.ZERO]})
+	var own_translucent := VoxelFrame.new()
+	_fill_cells(own_translucent, Vector3i.ZERO, Vector3i.ONE * (chunk - 1), opaque)
+	own_translucent.set_cell(Vector3i(8, 8, 8), translucent)
+	_mesher_cases.append({"name": "own_translucent", "frame": own_translucent, "locations": [Vector3i.ZERO]})
+	var neighbor_translucent := VoxelFrame.new()
+	_fill_cells(neighbor_translucent, Vector3i.ZERO, Vector3i(chunk * 2 - 1, chunk - 1, chunk - 1), opaque)
+	neighbor_translucent.set_cell(Vector3i(chunk, 5, 5), translucent)
+	_mesher_cases.append({"name": "neighbor_translucent", "frame": neighbor_translucent, "locations": [Vector3i.ZERO, Vector3i(1, 0, 0)]})
+	var sparse := VoxelFrame.new()
+	var sparse_cells := {}
+	for index in 96:
+		sparse_cells[Vector3i(index % 4 + index, (index * 5) % 16, (index * 7) % 16)] = opaque
+	sparse.set_cells(sparse_cells)
+	_mesher_cases.append({"name": "sparse", "frame": sparse, "locations": [Vector3i.ZERO]})
+	var negative := VoxelFrame.new()
+	_fill_cells(negative, Vector3i(-chunk, -chunk, -chunk), Vector3i(-1, -1, -1), second)
+	_mesher_cases.append({"name": "negative", "frame": negative, "locations": [Vector3i(-1, -1, -1)]})
+	var multichunk := VoxelFrame.new()
+	var multi_cells := {}
+	for z in chunk * 2:
+		for y in chunk * 2:
+			for x in chunk * 2:
+				multi_cells[Vector3i(x, y, z)] = second if (x + y + z) % 2 == 0 else third
+	multichunk.set_cells(multi_cells)
+	var multi_locations: Array[Vector3i] = []
+	for cz in 2:
+		for cy in 2:
+			for cx in 2:
+				multi_locations.append(Vector3i(cx, cy, cz))
+	_mesher_cases.append({"name": "multichunk", "frame": multichunk, "locations": multi_locations})
+	return _mesher_cases
+
+
+static func mesher_entry(case_index: int, location_index: int, smooth: bool, texture: bool) -> Dictionary:
+	var case: Dictionary = mesher_fixtures()[case_index]
+	var locations: Array = case["locations"]
+	var location: Vector3i = locations[location_index]
+	var builder := MESH_BUILDER.new()
+	builder.enclosed_shortcut = false
+	builder.source_frame = case["frame"]
+	builder.chunk_location = location
+	builder.smooth_normals = smooth
+	builder.texture_materials = texture
+	builder.run()
+	var arrays: Array = builder.surface_arrays
+	return {
+		"case": str(case_index),
+		"location_index": str(location_index),
+		"smooth": str(smooth),
+		"texture": str(texture),
+		"vertices": str(arrays[Mesh.ARRAY_VERTEX].size()),
+		"triangles": str(arrays[Mesh.ARRAY_INDEX].size() / 3),
+		"vertex_hash": str(hash_bytes(_packed_bytes(arrays[Mesh.ARRAY_VERTEX]))),
+		"normal_hash": str(hash_bytes(_packed_bytes(arrays[Mesh.ARRAY_NORMAL]))),
+		"color_hash": str(hash_bytes(_packed_bytes(arrays[Mesh.ARRAY_COLOR]))),
+		"index_hash": str(hash_bytes(_packed_bytes(arrays[Mesh.ARRAY_INDEX]))),
+		"uv_hash": str(hash_bytes(_packed_bytes(arrays[Mesh.ARRAY_TEX_UV]))),
+		"atlas_size": [str(builder.atlas_size.x), str(builder.atlas_size.y)],
+		"atlas_hash": str(hash_bytes(builder.atlas_albedo)),
+		"atlas_orm_hash": str(hash_bytes(builder.atlas_orm)),
+		"atlas_emission_hash": str(hash_bytes(builder.atlas_emission)),
+		"geometry_bytes": str(builder.geometry_bytes),
+	}
+
+
+static func _packed_bytes(value: Variant) -> PackedByteArray:
+	if value == null:
+		return PackedByteArray()
+	if value is PackedByteArray:
+		return value
+	return value.to_byte_array()
+
+
+static func _fill_cells(frame: VoxelFrame, min_cell: Vector3i, max_cell: Vector3i, material: PackedFloat32Array) -> void:
+	var cells := {}
+	for z in range(min_cell.z, max_cell.z + 1):
+		for y in range(min_cell.y, max_cell.y + 1):
+			for x in range(min_cell.x, max_cell.x + 1):
+				cells[Vector3i(x, y, z)] = material
+	frame.set_cells(cells)
 
 
 static func _random_marching_cells() -> Dictionary:

@@ -10,6 +10,7 @@ const MARCHING_PATH := "res://tests/golden/marching.json"
 const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
 const GIF_PATH := "res://tests/golden/gif.json"
 const CHANGE_SET_PATH := "res://tests/golden/change_set.json"
+const MESHER_PATH := "res://tests/golden/mesher.json"
 
 var _mismatches: Array[String] = []
 
@@ -22,6 +23,7 @@ func _ready() -> void:
 	test("the simplifier matches its frozen output", _simplify, "golden_simplify")
 	test("the GIF codec matches its frozen output", _gif, "golden_gif")
 	test("the change set matches its frozen chunks", _change_set, "golden_change_set")
+	test("the chunk mesher matches its frozen output", _mesher, "golden_mesher")
 
 
 func _outline() -> void:
@@ -136,6 +138,23 @@ func _simplify() -> void:
 			if actual != entry:
 				_mismatches.append("%s %s changed" % [entry.get("operation", ""), entry.get("fixture", "")])
 		expect(_mismatches.is_empty(), "the simplifier keeps its frozen output%s" % _first_mismatch())
+	)
+
+
+func _mesher() -> void:
+	_mismatches.clear()
+	var golden := _golden(MESHER_PATH)
+	var entries: Array = golden.get("cases", [])
+	step("Given the frozen chunk mesher output", func():
+		expect(not golden.is_empty(), "the mesher golden file exists")
+		expect(entries.size() >= 60, "the mesher golden covers every case and flag")
+	)
+	step("Then every chunk keeps its arrays and atlas", func():
+		for entry: Dictionary in entries:
+			var actual := FIXTURES.mesher_entry(int(entry.get("case", "0")), int(entry.get("location_index", "0")), entry.get("smooth", "false") == "true", entry.get("texture", "false") == "true")
+			if actual != entry:
+				_mismatches.append("%s %s smooth=%s texture=%s changed" % [entry.get("case", ""), entry.get("location_index", ""), entry.get("smooth", ""), entry.get("texture", "")])
+		expect(_mismatches.is_empty(), "the chunk mesher keeps its frozen output%s" % _first_mismatch())
 	)
 
 

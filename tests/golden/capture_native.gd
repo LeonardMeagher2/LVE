@@ -10,6 +10,7 @@ const MARCHING_PATH := "res://tests/golden/marching.json"
 const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
 const GIF_PATH := "res://tests/golden/gif.json"
 const CHANGE_SET_PATH := "res://tests/golden/change_set.json"
+const MESHER_PATH := "res://tests/golden/mesher.json"
 
 
 func _ready() -> void:
@@ -19,7 +20,8 @@ func _ready() -> void:
 	var simplify_written := _capture_simplify()
 	var gif_written := _capture_gif()
 	var change_set_written := _capture_change_set()
-	get_tree().quit(0 if outline_written and picking_written and marching_written and simplify_written and gif_written and change_set_written else 1)
+	var mesher_written := _capture_mesher()
+	get_tree().quit(0 if outline_written and picking_written and marching_written and simplify_written and gif_written and change_set_written and mesher_written else 1)
 
 
 func _capture_outline() -> bool:
@@ -87,6 +89,18 @@ func _capture_simplify() -> bool:
 		for operation: Array in operations:
 			entries.append(FIXTURES.simplify_entry(fixture_index, operation[0], operation[1]))
 	return _write(SIMPLIFY_PATH, {"cases": entries})
+
+
+func _capture_mesher() -> bool:
+	var entries: Array = []
+	var fixtures: Array = FIXTURES.mesher_fixtures()
+	for case_index in fixtures.size():
+		var locations: Array = fixtures[case_index]["locations"]
+		for location_index in locations.size():
+			for smooth in [false, true]:
+				for texture in [false, true]:
+					entries.append(FIXTURES.mesher_entry(case_index, location_index, smooth, texture))
+	return _write(MESHER_PATH, {"cases": entries})
 
 
 func _capture_change_set() -> bool:
