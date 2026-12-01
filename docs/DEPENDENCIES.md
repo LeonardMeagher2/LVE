@@ -225,7 +225,6 @@ flowchart TD
     T3["_find_connected _find_occupied"]
     T6["VoxelChangeSet._add_offsets_fallback"]
     T7["VoxelSurface._finish and REGION.triangulate"]
-    T8["VoxelMeshSimplifier inline bodies"]
     T9["GifEncoder._index_image_reference lzw_encode_reference"]
     T10["TerrainPreview._sample_map_body _smooth_fields_body"]
     T11["TerrainPrep.collect_steps body"]
@@ -239,7 +238,6 @@ flowchart TD
   RSP --> T3
   ERP --> T1
   MRP --> T7
-  EXS --> T8
   GIF --> T9
   PGE --> T7
   TER --> T10
@@ -258,12 +256,11 @@ flowchart TD
   TLC --> T10
   SLC --> T14
   RCL --> T7
-  ECL --> T8
 ```
 
 `outline_parity`, `erase_parity`, `region_search_parity`, and `terrain_occupancy` compare a hash of the twin file with a stored value. They fail when the twin changes. `tests/erase_parity.gd` line 107 and `tests/region_search_parity.gd` line 107 hold that check.
 
-The golden files cover three kernels: `build_outline`, `ray_voxel` and `build_marching`. Their twins are deleted. `tests/golden/capture_native.gd` writes the native output, and `golden_native` compares the production entry points with the frozen file. The goldens were captured while the twins still existed and agreed with them.
+The golden files cover `build_outline`, `ray_voxel`, `build_marching` and the four simplifier kernels. Their twins are deleted. `tests/golden/capture_native.gd` writes the native output, and `golden_native` compares the production entry points with the frozen file. The goldens were captured while the twins still existed and agreed with them.
 
 Kernels with no twin and no golden: `build_snapshot`, `build_greedy` for dense chunks, and the `count_values` probe. `VoxelMeshBuilder._native_snapshot` returns an empty array when the library is missing, and `_snapshot` pushes an error. The textured mesh path then reads an empty array at `VoxelMeshBuilder.gd` line 48. `VoxelMeshBuilder._greedy_dense` pushes the same error and returns the empty result, so a blocky mesh also needs the library. `mesher_read_parity` holds a frozen body for both, at `tests/mesher_read_reference.gd`. `build_surface`, `finish_surface`, and `assign_uvs` do keep twins, at `VoxelSurface.gd` lines 235, 441, and 802. Confirm the intended fallback before you remove the library from a build.
 
@@ -294,8 +291,6 @@ flowchart TD
 
   subgraph GD["GDScript twins"]
     G1["VoxelMarchingMeshBuilder.gd:53-58 dissolve constants"]
-    G3["VoxelMeshSimplifier.gd:61 _dissolve_smooth_vertices"]
-    G4["VoxelMeshSimplifier.gd:635 inline merge body"]
     G5["VoxelSurface.gd:412 _native_finish rebuilds records"]
     G6["VoxelSurface.gd:472 _native_polygons vs REGION.triangulate"]
     G9["GifEncoder.gd:77 and 162 reference codecs"]
@@ -305,7 +300,6 @@ flowchart TD
   M2 -.->|"same math, 110 lines each"| S1
   M3 -.->|"same vertex dissolve"| S3
   M3 -.->|"same vertex dissolve"| S4
-  S2 -.->|"same fan merge"| G4
   F1 --> L1
   F1 --> L2
   L1 -.->|"records rebuilt in GDScript"| G5
@@ -313,7 +307,6 @@ flowchart TD
   U1 -.->|"same quad, other winding"| U3
   R1 -.->|"three rounding rules"| R2
   R2 -.->|"three rounding rules"| R3
-  G3 -.-> G5
   G6 -.->|"fallback"| G5
   G9 -.-> G1
 ```
@@ -333,7 +326,7 @@ A unit square polygon is written three times. `surface.cpp` line 182 emits corne
 | Target | File and line | What it costs today | What removing it buys | Risk |
 | --- | --- | --- | --- | --- |
 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:197`, `native/src/lve_native.cpp:1151` | Twelve packed arrays are rebuilt for every dab, `TerrainPreview.gd:140-187`. Sixteen size checks run on every call, `lve_native.cpp:1153-1169` | One `TerrainSampleRequest` object or one packed buffer per group. The call becomes readable and the rebuild becomes one loop | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks or a bad call writes out of bounds |
-| `use_native` flag in two modules plus tests | `VoxelMeshSimplifier.gd:12`, `GifEncoder.gd:15` | A per-call branch and a test-only switch that the release path never flips | One code path, one way to test | High order risk. The flag is how the parity tests compare C++ with the twin. Delete the twins first, then the flag |
+| `use_native` flag in `GifEncoder` plus tests | `GifEncoder.gd:15` | A per-call branch and a test-only switch that the release path never flips | One code path, one way to test | Low now. The outline, picking, greedy, marching and simplify twins are gone. Delete the GIF twin, then the flag |
 | `available()` guard repeated in every kernel | `Globals/Native/Kernels.gd:13-322`, plus 18 call sites outside the tests | Every kernel repeats the same prologue, the same `_report_missing` call, and the same result type check | One load check at startup and one shared guard in the facade. The 27 kernel bodies keep only the binding call and the unpack | Medium. A missing library must still fail with one clear message, not one per call |
 | Surface key hashes whole chunks | `ui/Viewport/VoxelRenderer.gd:318-338`, `Globals/State/Document/VoxelFrame.gd:545-556` | `_signature` calls `content_key` for up to 27 neighbors. Each miss hashes 4096 ints plus the material table | A revision stamp per chunk, bumped by `set_change_set`. The request becomes O(neighbors) instead of O(neighbors times 4096) | Medium. The cache key must stay content based. Two chunks with the same revision but different content must never share a key |
 | Six dissolve constants in two languages | `native/src/core/marching.cpp:26-31`, `Globals/Rendering/VoxelMarchingMeshBuilder.gd:53-58` | Six values must change in two files or the native and the twin disagree | One source, generated or exported by a getter | Low. The parity test would catch a drift, but only after the change |

@@ -685,7 +685,6 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not smooth_normals or indices.is_empty():
 			return [positions, normals, colors, vertex_materials, indices]
 		var simplifier := SIMPLIFIER.new()
-		simplifier.profile = profile
 		simplifier.dissolve_link_limit = 64
 		simplifier.dissolve_crease_degrees = 5.0
 		simplifier.dissolve_normal_degrees = 5.0
@@ -742,11 +741,6 @@ class ExportJob extends VoxelFrame.EditJob:
 		colors = straight_again[2]
 		indices = straight_again[3]
 		vertex_materials = straight_again[4]
-		if profile:
-			var parts := PackedStringArray()
-			for key in simplifier.profile_us:
-				parts.append("%s=%d" % [key, int(simplifier.profile_us[key]) / 1000])
-			print("MEASURE simplify_split: %s" % ", ".join(parts))
 		return [positions, normals, colors, vertex_materials, indices]
 
 

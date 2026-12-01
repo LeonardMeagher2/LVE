@@ -7,6 +7,7 @@ const PICKING := preload("res://Globals/State/Tools/VoxelPicking.gd")
 const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
 const MARCHING_PATH := "res://tests/golden/marching.json"
+const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
 
 var _mismatches: Array[String] = []
 
@@ -16,6 +17,7 @@ func _ready() -> void:
 	test("the outline matches its frozen output", _outline, "golden_outline")
 	test("picking matches its frozen output", _picking, "golden_picking")
 	test("marching matches its frozen output", _marching, "golden_marching")
+	test("the simplifier matches its frozen output", _simplify, "golden_simplify")
 
 
 func _outline() -> void:
@@ -109,6 +111,27 @@ func _marching() -> void:
 			if actual != entry:
 				_mismatches.append("%s %s flags %d changed" % [name, location, flag_index])
 		expect(_mismatches.is_empty(), "marching keeps its frozen output%s" % _first_mismatch())
+	)
+
+
+func _simplify() -> void:
+	_mismatches.clear()
+	var golden := _golden(SIMPLIFY_PATH)
+	var entries: Array = golden.get("cases", [])
+	step("Given the frozen simplifier output", func():
+		expect(not golden.is_empty(), "the simplifier golden file exists")
+		expect(entries.size() >= 20, "the simplifier golden covers every pass")
+	)
+	step("Then every pass keeps its arrays and materials", func():
+		for entry: Dictionary in entries:
+			var setup: Array = []
+			var setup_values: Array = entry.get("setup", [])
+			if setup_values.size() == 2:
+				setup = [int(float(setup_values[0])), float(setup_values[1])]
+			var actual := FIXTURES.simplify_entry(int(entry.get("fixture", "0")), entry.get("operation", ""), setup)
+			if actual != entry:
+				_mismatches.append("%s %s changed" % [entry.get("operation", ""), entry.get("fixture", "")])
+		expect(_mismatches.is_empty(), "the simplifier keeps its frozen output%s" % _first_mismatch())
 	)
 
 

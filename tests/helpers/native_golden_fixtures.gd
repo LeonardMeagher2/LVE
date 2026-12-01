@@ -3,6 +3,7 @@ extends RefCounted
 
 const MATERIAL := Color.WHITE
 const MARCHING := preload("res://tests/helpers/marching_fixture.gd")
+const SIMPLIFIER := preload("res://Globals/Rendering/VoxelMeshSimplifier.gd")
 
 
 static func hash_bytes(values: PackedByteArray) -> int:
@@ -86,6 +87,99 @@ static func marching_entry(frame: VoxelFrame, name: String, location: Vector3i, 
 		"atlas_orm_hash": str(hash_bytes(builder.atlas_orm)),
 		"atlas_emission_hash": str(hash_bytes(builder.atlas_emission)),
 	}
+
+
+static func simplify_fixtures() -> Array:
+	return [
+		_simplify_grid(5, false, false, false),
+		_simplify_grid(5, false, false, true),
+		_simplify_grid(5, true, false, false),
+		_simplify_grid(4, true, true, false),
+	]
+
+
+static func simplify_operations() -> Array:
+	return [
+		["dissolve", [64, 5.0]],
+		["dissolve", [9, 25.0]],
+		["merge", []],
+		["straight", []],
+		["coplanar", []],
+	]
+
+
+static func simplify_entry(fixture_index: int, operation: String, setup: Array) -> Dictionary:
+	var fixture: Array = simplify_fixtures()[fixture_index]
+	var positions: PackedVector3Array = fixture[0]
+	var normals: PackedVector3Array = fixture[1]
+	var colors: PackedColorArray = fixture[2]
+	var materials: PackedInt32Array = fixture[3]
+	var indices: PackedInt32Array = fixture[4]
+	var simplifier := SIMPLIFIER.new()
+	var result: Array
+	match operation:
+		"dissolve":
+			simplifier.dissolve_link_limit = setup[0]
+			simplifier.dissolve_crease_degrees = setup[1]
+			simplifier.dissolve_normal_degrees = setup[1]
+			result = simplifier.dissolve_surface(positions, normals, colors, materials, indices)
+		"merge":
+			result = simplifier.merge_planar_regions(positions, normals, colors, materials, indices, 5.0, 0.2)
+		"straight":
+			result = simplifier.dissolve_collinear(positions, normals, colors, materials, indices, 12)
+		_:
+			result = simplifier.dissolve_coplanar(positions, normals, colors, materials, indices, 1.0, 8)
+	var setup_text: Array = []
+	for value in setup:
+		setup_text.append(str(value))
+	return {
+		"fixture": str(fixture_index),
+		"operation": operation,
+		"setup": setup_text,
+		"positions": str(result[0].size()),
+		"normals": str(result[1].size()),
+		"colors": str(result[2].size()),
+		"materials": str(result[3].size()),
+		"indices": str(result[4].size()),
+		"position_hash": str(hash_bytes(result[0].to_byte_array())),
+		"normal_hash": str(hash_bytes(result[1].to_byte_array())),
+		"color_hash": str(hash_bytes(result[2].to_byte_array())),
+		"material_hash": str(hash_bytes(result[3].to_byte_array())),
+		"index_hash": str(hash_bytes(result[4].to_byte_array())),
+	}
+
+
+static func _simplify_grid(size: int, bumpy: bool, split_seams: bool, gradient: bool) -> Array:
+	var positions := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var materials := PackedInt32Array()
+	for y in size:
+		for x in size:
+			var height := 0.0
+			if bumpy:
+				height = float((x * 7 + y * 13) % 3) * 0.08
+			positions.append(Vector3(x * 0.5, y * 0.5, height))
+			normals.append(Vector3(0.0, 0.0, -1.0))
+			if gradient:
+				colors.append(Color(float(x) / size, float(y) / size, 0.25, 1.0))
+			else:
+				colors.append(Color(0.5, 0.5, 0.5, 1.0))
+			materials.append(0)
+	var indices := PackedInt32Array()
+	for y in size - 1:
+		for x in size - 1:
+			var first := y * size + x
+			var second := first + 1
+			var third := first + size
+			var fourth := third + 1
+			indices.append_array([first, second, fourth, first, fourth, third])
+	if split_seams:
+		positions.append_array(positions.duplicate())
+		normals.append_array(normals.duplicate())
+		colors.append_array(colors.duplicate())
+		materials.append_array(materials.duplicate())
+	return [positions, normals, colors, materials, indices]
 
 
 static func _random_marching_cells() -> Dictionary:

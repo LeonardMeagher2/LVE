@@ -7,13 +7,15 @@ const PICKING := preload("res://Globals/State/Tools/VoxelPicking.gd")
 const OUTLINE_PATH := "res://tests/golden/outline.json"
 const PICKING_PATH := "res://tests/golden/picking.json"
 const MARCHING_PATH := "res://tests/golden/marching.json"
+const SIMPLIFY_PATH := "res://tests/golden/simplify.json"
 
 
 func _ready() -> void:
 	var outline_written := _capture_outline()
 	var picking_written := _capture_picking()
 	var marching_written := _capture_marching()
-	get_tree().quit(0 if outline_written and picking_written and marching_written else 1)
+	var simplify_written := _capture_simplify()
+	get_tree().quit(0 if outline_written and picking_written and marching_written and simplify_written else 1)
 
 
 func _capture_outline() -> bool:
@@ -72,6 +74,15 @@ func _capture_marching() -> bool:
 				entries.append(FIXTURES.marching_entry(frame, case["name"], location, flag_index, flags[flag_index]))
 	return _write(MARCHING_PATH, {"cases": entries})
 
+
+
+func _capture_simplify() -> bool:
+	var entries: Array = []
+	var operations: Array = FIXTURES.simplify_operations()
+	for fixture_index in FIXTURES.simplify_fixtures().size():
+		for operation: Array in operations:
+			entries.append(FIXTURES.simplify_entry(fixture_index, operation[0], operation[1]))
+	return _write(SIMPLIFY_PATH, {"cases": entries})
 
 
 func _floats(vertices: PackedVector3Array) -> Array[float]:
