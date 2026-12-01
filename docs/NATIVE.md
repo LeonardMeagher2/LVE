@@ -32,6 +32,8 @@ Set `ANDROID_HOME` to the Android SDK folder before an Android build. Set `ndk_v
 
 The first build compiles the bindings. It takes several minutes. Later builds compile only the changed files.
 
+Close every Godot process before you run `scons`. The link replaces `bin/lve_native.windows.template_debug.x86_64.dll` while the editor holds it. Windows allows a rename of the loaded file, and a rebuild after that rename leaves the running editor with a mapped image the linker no longer knows about. On 2026-12-01 an editor that stayed open through that sequence crashed with an access violation at address zero 3 minutes later. Renaming the loaded file to `*.stale` is not a workaround: it hides the lock and leaves the process running on a file that no longer exists at its path.
+
 ## Boundary rules
 
 1. Register one class, `LVENative`. Give it no state that outlives a call.
