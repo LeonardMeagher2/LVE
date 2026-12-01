@@ -448,9 +448,7 @@ static func _triangulate_task(index: int, context: Dictionary) -> void:
 
 static func _group_polygons(group: Dictionary, protected: Dictionary, raw: Callable) -> Array:
 	if not group.unit_loops:
-		var native := _native_polygons(group, protected, raw)
-		if not native.is_empty():
-			return native
+		return _native_polygons(group, protected, raw)
 	return REGION.triangulate(group.cells, protected, raw, group.raw_loops, group.unit_loops)
 
 

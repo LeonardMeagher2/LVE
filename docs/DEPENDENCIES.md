@@ -95,7 +95,7 @@ The core kernels hold no Godot type. `native/src/core/*.cpp` includes only `vect
 
 The renderer depends on the mesh builders, not on `Kernels.gd`. `VoxelRenderer._launch_surface` builds a `VoxelMeshBuilder` or a `VoxelMarchingMeshBuilder` and starts it on `WorkerThreadPool`. The builder is the last GDScript object before the kernel.
 
-`VoxelSurface` depends on `VoxelAtlas` for the patch layout and on the `Kernels.gd` UV and finish calls. `VoxelSurface._native_polygons` falls back to `VoxelPlanarRegion.triangulate`, so `VoxelPlanarRegion` is a second triangulation path beside `planar.cpp`.
+`VoxelSurface` depends on `VoxelAtlas` for the patch layout and on the `Kernels.gd` UV and finish calls. `VoxelSurface._native_polygons` has no fallback. `VoxelPlanarRegion.triangulate` still builds the unit-loop groups and acts as the oracle in `planar_geometry`.
 
 ---
 
@@ -222,8 +222,7 @@ flowchart TD
   end
   subgraph TWIN["GDScript twins"]
     T3["_find_connected _find_occupied"]
-    T6["VoxelChangeSet._add_offsets_fallback"]
-    T7["VoxelSurface._finish and REGION.triangulate"]
+    T7["VoxelSurface._finish and REGION unit loops"]
     T9["GifEncoder._index_image_reference lzw_encode_reference"]
     T10["TerrainPreview._sample_map_body _smooth_fields_body"]
     T11["TerrainPrep.collect_steps body"]
@@ -234,14 +233,12 @@ flowchart TD
   end
 
   RSP --> T3
-  MRP --> T7
   GIF --> T9
   PGE --> T7
   TER --> T10
   TER --> T13
   TEN --> T12
   SPC --> T14
-  CSP --> T6
   CSP --> T15
 
   CAP -->|"writes"| GOJ
@@ -289,7 +286,7 @@ flowchart TD
   subgraph GD["GDScript twins"]
     G1["VoxelMarchingMeshBuilder.gd:53-58 dissolve constants"]
     G5["VoxelSurface.gd:412 _native_finish rebuilds records"]
-    G6["VoxelSurface.gd:472 _native_polygons vs REGION.triangulate"]
+    G6["VoxelSurface.gd unit-loop groups use REGION"]
   end
 
   M1 -.->|"same six values"| G1
@@ -303,7 +300,6 @@ flowchart TD
   U1 -.->|"same quad, other winding"| U3
   R1 -.->|"three rounding rules"| R2
   R2 -.->|"three rounding rules"| R3
-  G6 -.->|"fallback"| G5
 ```
 
 `marching.cpp` and `simplify.cpp` each carry a private copy of the same small vector library. Both define `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key`, and `clampd`. `marching.cpp` lines 90 to 199 and `simplify.cpp` lines 52 to 165 hold the two copies.
@@ -327,6 +323,6 @@ A unit square polygon is written three times. `surface.cpp` line 182 emits corne
 | Vector math copied in two kernels | `native/src/core/marching.cpp:90-199`, `native/src/core/simplify.cpp:52-165` | About 110 duplicated lines per file, and two chances to fix a `cross` bug | One `native/src/core/vec_math.h` shared by the two files | Medium. The two copies are not identical in every helper. Diff them before you merge |
 | Unit square polygon written three times | `native/src/core/surface.cpp:182`, `native/src/core/planar.cpp:773`, `native/src/core/planar.cpp:784` | Three code paths, two winding orders, one shape | One emitter with one documented winding | Medium. The winding order is visible in the mesh. A swap flips the face |
 | Vertex dissolve in two kernels | `native/src/core/marching.cpp:841-857`, `native/src/core/simplify.cpp:1623` and `:1739` | Two implementations of the same removal rule, in different data layouts | One rule, two thin adapters | High. This is the visual quality path. Compare on the marching dissolve tests, `tests/marching_dissolve.gd` |
-| `finish_surface` reached by two doors | `native/src/lve_native.cpp:1879` and `:236`, `Globals/Rendering/VoxelSurface.gd:412` | The GDScript side rebuilds group and polygon records for a plan the kernel can build itself | One mesh door for the native path, and the record rebuild only for the group fallback | Medium. `run_groups` must keep the two-phase path for the GDScript group collector |
+| `finish_surface` reached by two doors | `native/src/lve_native.cpp:1879` and `:236`, `Globals/Rendering/VoxelSurface.gd:412` | The chunk path uses the native door. The GDScript door remains for previews that build groups from arrays | One mesh door for the native path, and the record rebuild only for previews | Low. `run_groups` is gone |
 | Chunk size and material stride in two languages | `VoxelFrame.gd:16` and `:30`, `native/src/core/mesh_data.h:8-9`, `change_set.h:8` and `:10`, `region.h:8` and `:10` | `16` and `9` are restated in four headers and one script. A change to either breaks the extension silently | One generated header plus one GDScript constant, checked by `probe()` | High. This is the storage format. A mismatch corrupts saved files |
 | Mask and sample sizes in two languages | `VoxelPreview.gd:13`, `lve_native.cpp:579-580`, `VoxelMarchingMeshBuilder.gd:7`, `marching.h:10` and `:13` | The 16 by 16 mask, the 4096 pick cells, the padding 3, and the present count 27 are all restated | One shared header, or a `native_version` bump that states the contract | Medium. `LVE_NATIVE_VERSION` already exists at `lve_native.cpp:29` and the tests gate on it |

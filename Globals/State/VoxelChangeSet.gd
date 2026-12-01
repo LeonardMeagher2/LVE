@@ -121,7 +121,8 @@ func _add_offsets(offsets: PackedInt32Array, centers: PackedInt32Array, offset_i
 		offsets, centers, offset_ids, uniform_id, materials, existing_frame != null,
 		occupancy[0], occupancy[1], occupancy[2], occupancy[3], checkpoint)
 	if result.is_empty():
-		return _add_offsets_fallback(offsets, centers, offset_ids, uniform_id, existing_frame, checkpoint)
+		push_error("The native offset expander returned no cells")
+		return false
 	if not bool(result[0]):
 		return false
 	_merge_offsets(result[1], result[2], result[3], int(result[4]))
@@ -146,27 +147,6 @@ func _merge_offsets(result_locations: PackedInt32Array, result_slots: Array, res
 			slots[existing].append_array(chunk_slots)
 			ids[existing].append_array(chunk_ids)
 	cell_count += count
-
-
-func _add_offsets_fallback(offsets: PackedInt32Array, centers: PackedInt32Array, offset_ids: PackedInt32Array, uniform_id: int, existing_frame: VoxelFrame, checkpoint: Callable) -> bool:
-	var offset_count := offsets.size() / 3
-	var center_count := centers.size() / 3
-	var completed := 0
-	var until_checkpoint := 4096
-	for center_index in center_count:
-		var center := Vector3i(centers[center_index * 3], centers[center_index * 3 + 1], centers[center_index * 3 + 2])
-		for offset_index in offset_count:
-			var cell_position := center + Vector3i(offsets[offset_index * 3], offsets[offset_index * 3 + 1], offsets[offset_index * 3 + 2])
-			if existing_frame == null or existing_frame.has(cell_position):
-				var material_id_value := uniform_id if offset_ids.is_empty() else offset_ids[offset_index]
-				_append(cell_position, material_id_value)
-			completed += 1
-			until_checkpoint -= 1
-			if until_checkpoint == 0:
-				until_checkpoint = 4096
-				if checkpoint.is_valid() and not checkpoint.call(completed):
-					return false
-	return true
 
 
 func _occupancy_arrays(frame: VoxelFrame) -> Array:

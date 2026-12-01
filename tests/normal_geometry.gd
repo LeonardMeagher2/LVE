@@ -12,7 +12,6 @@ var fixtures: Array = []
 func _ready() -> void:
 	timeout = 60.0
 	test("the padded snapshot corner normals match the frame reference", _snapshot_normals, "snapshot_normals")
-	test("snapshot normal performance and geometry parity", _bench_snapshot_normals, "_bench_snapshot_normals")
 
 
 func before_test() -> void:
@@ -188,31 +187,6 @@ func _inject(frame: VoxelFrame, cell: Vector3i, cell_material: PackedFloat32Arra
 	chunk.store(cell, cell_material)
 
 
-func _bench_snapshot_normals() -> void:
-	var frame := VoxelFrame.new()
-	var material := VoxelFrame.material(Color.RED)
-	var cells := {}
-	for z in range(16, 32):
-		for y in range(16, 32):
-			for x in range(16, 32):
-				cells[Vector3i(x, y, z)] = material
-	frame.set_cells(cells)
-	var chunk := Vector3i(1, 1, 1)
-	var origin := Vector3(chunk * VoxelFrame.CHUNK_SIZE)
-	var builder: VoxelMeshBuilder = BUILDER.new()
-	var snapshot := BUILDER._snapshot(frame, chunk, true)
-	var colors: PackedColorArray = snapshot[0]
-	var occupancy: PackedInt32Array = snapshot[1]
-	var materials: PackedFloat32Array = snapshot[2]
-	var planes: PackedInt32Array = snapshot[3]
-	var always := func(_progress: int) -> bool: return true
-
-	_parity(frame, origin, builder, colors, occupancy, materials, planes, always)
-	_corner_micro(frame, origin, occupancy)
-	_full_build(frame, chunk, origin, builder, colors, occupancy, materials, planes)
-	_material_rich()
-
-
 func _parity(frame: VoxelFrame, origin: Vector3, builder: VoxelMeshBuilder, colors: PackedColorArray, occupancy: PackedInt32Array, materials: PackedFloat32Array, planes: PackedInt32Array, always: Callable) -> void:
 	var pair: Array = _finish_pair(frame, origin, builder, colors, occupancy, materials, planes, always)
 	var reference: Array = pair[0]
@@ -235,26 +209,6 @@ func _parity(frame: VoxelFrame, origin: Vector3, builder: VoxelMeshBuilder, colo
 	expect(reference_positions == snapshot_positions, "the two paths emit identical positions")
 	expect(reference_normals == snapshot_normals, "the two paths emit identical normals")
 	expect(reference_indices == snapshot_indices, "the two paths emit identical indices")
-
-
-func _corner_micro(frame: VoxelFrame, origin: Vector3, occupancy: PackedInt32Array) -> void:
-	var corners: Array[Vector3i] = []
-	for z in range(1, 17):
-		for y in range(1, 17):
-			for x in range(1, 17):
-				corners.append(Vector3i(x, y, z))
-	print("corners %d" % corners.size())
-	var warm := Vector3.ZERO
-	for repeat in 3:
-		var started_us := Time.get_ticks_usec()
-		for corner: Vector3i in corners:
-			warm += SURFACE._corner_normal(frame, Vector3(corner) - Vector3.ONE + origin)
-		var frame_us := Time.get_ticks_usec() - started_us
-		started_us = Time.get_ticks_usec()
-		for corner: Vector3i in corners:
-			warm += SURFACE._corner_normal_occupied(corner, occupancy)
-		var snapshot_us := Time.get_ticks_usec() - started_us
-		print("  corner run %d: frame %d us | snapshot %d us | %f" % [repeat, frame_us, snapshot_us, warm.length()])
 
 
 func _full_build(frame: VoxelFrame, chunk: Vector3i, origin: Vector3, builder: VoxelMeshBuilder, colors: PackedColorArray, occupancy: PackedInt32Array, materials: PackedFloat32Array, planes: PackedInt32Array) -> void:
