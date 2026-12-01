@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 2
+const REQUIRED_VERSION := 3
 
 static var _reported_missing := false
 static var _availability_checked := false
@@ -207,11 +207,11 @@ static func terrain_smooth_fields(offsets: PackedInt32Array, weights: PackedFloa
 	return []
 
 
-static func terrain_sample_map(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, center_point: Vector3, base_tangent_u: Vector3, base_tangent_v: Vector3, field_centers: PackedFloat32Array, field_origins: PackedFloat32Array, field_normals: PackedFloat32Array, field_tangent_u: PackedFloat32Array, field_tangent_v: PackedFloat32Array, field_directions: PackedFloat32Array, field_masks: PackedInt32Array, disk_u: PackedInt32Array, disk_v: PackedInt32Array, disk_weights: PackedFloat64Array, known_anchors: PackedInt32Array, known_surfaces: PackedInt32Array, known_keys: PackedInt32Array, known_key_surfaces: PackedInt32Array, base_keys: PackedInt32Array, base_values: PackedInt32Array, none_cell: Vector3i, origin_twice: Vector3i, floor_axis: int, floor_cell: int, depth: int, cancel: Callable) -> Array:
+static func terrain_sample_map(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, center_point: Vector3, base_tangent_u: Vector3, base_tangent_v: Vector3, fields: PackedFloat32Array, field_masks: PackedInt32Array, disk_u: PackedInt32Array, disk_v: PackedInt32Array, disk_weights: PackedFloat64Array, known: PackedInt32Array, known_keys: PackedInt32Array, bases: PackedInt32Array, none_cell: Vector3i, origin_twice: Vector3i, floor_axis: int, floor_cell: int, depth: int, cancel: Callable) -> Array:
 	var native: Object = _native()
 	if native == null:
 		return []
-	var result: Variant = native.call("terrain_sample_map", locations, grids, sparse_slots, sparse_values, center_point, base_tangent_u, base_tangent_v, field_centers, field_origins, field_normals, field_tangent_u, field_tangent_v, field_directions, field_masks, disk_u, disk_v, disk_weights, known_anchors, known_surfaces, known_keys, known_key_surfaces, base_keys, base_values, none_cell, origin_twice, floor_axis, floor_cell, depth, cancel)
+	var result: Variant = native.call("terrain_sample_map", locations, grids, sparse_slots, sparse_values, center_point, base_tangent_u, base_tangent_v, fields, field_masks, disk_u, disk_v, disk_weights, known, known_keys, bases, none_cell, origin_twice, floor_axis, floor_cell, depth, cancel)
 	if result is Array:
 		return result
 	return []

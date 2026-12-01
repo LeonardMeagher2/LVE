@@ -470,109 +470,86 @@ bool terrain_smooth_fields(
 	return true;
 }
 
-bool terrain_sample_map(
-		const TerrainChunk *p_chunks,
-		int p_chunk_count,
-		const float p_center_point[3],
-		const float p_base_tangent_u[3],
-		const float p_base_tangent_v[3],
-		const float *p_field_centers,
-		const float *p_field_origins,
-		const float *p_field_normals,
-		const float *p_field_tangent_u,
-		const float *p_field_tangent_v,
-		const float *p_field_directions,
-		const int32_t *p_field_masks,
-		int p_field_count,
-		const int32_t *p_disk_u,
-		const int32_t *p_disk_v,
-		const double *p_disk_weights,
-		int64_t p_disk_count,
-		const int32_t *p_known_anchors,
-		const int32_t *p_known_surfaces,
-		int64_t p_known_count,
-		const int32_t *p_known_keys,
-		const int32_t *p_known_key_surfaces,
-		int64_t p_known_key_count,
-		const int32_t *p_base_keys,
-		const int32_t *p_base_values,
-		int64_t p_base_count,
-		const int32_t p_none[3],
-		const int32_t p_origin_twice[3],
-		int p_floor_axis,
-		int p_floor_cell,
-		int p_depth,
-		TerrainCheckpointFn p_cancel,
-		void *p_cancel_user,
-		std::vector<TerrainSampleRow> &r_rows,
-		std::vector<int32_t> &r_new_bases,
-		bool &r_done) {
-	r_rows.clear();
-	r_new_bases.clear();
-	r_done = false;
-	if (p_center_point == nullptr || p_base_tangent_u == nullptr || p_base_tangent_v == nullptr ||
-			p_field_centers == nullptr || p_field_origins == nullptr || p_field_normals == nullptr ||
-			p_field_tangent_u == nullptr || p_field_tangent_v == nullptr || p_field_directions == nullptr ||
-			p_field_masks == nullptr || p_disk_u == nullptr || p_disk_v == nullptr || p_disk_weights == nullptr ||
-			p_none == nullptr || p_origin_twice == nullptr) {
+bool terrain_sample_map(const TerrainSampleArgs &p_args) {
+	if (p_args.rows != nullptr) {
+		p_args.rows->clear();
+	}
+	if (p_args.new_bases != nullptr) {
+		p_args.new_bases->clear();
+	}
+	if (p_args.done != nullptr) {
+		*p_args.done = false;
+	}
+	if (p_args.center_point == nullptr || p_args.base_tangent_u == nullptr || p_args.base_tangent_v == nullptr ||
+			p_args.fields == nullptr || p_args.field_masks == nullptr ||
+			p_args.disk_u == nullptr || p_args.disk_v == nullptr || p_args.disk_weights == nullptr ||
+			p_args.none_cell == nullptr || p_args.origin_twice == nullptr ||
+			p_args.rows == nullptr || p_args.new_bases == nullptr || p_args.done == nullptr) {
 		return false;
 	}
-	if (p_field_count < 0 || p_field_count > 64 || p_disk_count < 0 || p_known_count < 0 || p_known_key_count < 0 || p_base_count < 0) {
+	if (p_args.field_count < 0 || p_args.field_count > 64 || p_args.disk_count < 0 ||
+			p_args.known_count < 0 || p_args.known_key_count < 0 || p_args.base_count < 0) {
 		return false;
 	}
 
 	TerrainState state;
-	if (!build_state(p_chunks, p_chunk_count, state)) {
+	if (!build_state(p_args.chunks, p_args.chunk_count, state)) {
 		return false;
 	}
 
 	std::unordered_map<CellKey, CellKey, CellKeyHash> known;
-	known.reserve((size_t)p_known_count);
-	for (int64_t index = 0; index < p_known_count; index++) {
+	known.reserve((size_t)p_args.known_count);
+	for (int64_t index = 0; index < p_args.known_count; index++) {
+		const int32_t *record = p_args.known + index * TERRAIN_SAMPLE_GROUP_STRIDE;
 		known.emplace(
-				CellKey{ p_known_anchors[index * 3], p_known_anchors[index * 3 + 1], p_known_anchors[index * 3 + 2] },
-				CellKey{ p_known_surfaces[index * 3], p_known_surfaces[index * 3 + 1], p_known_surfaces[index * 3 + 2] });
+				CellKey{ record[0], record[1], record[2] },
+				CellKey{ record[3], record[4], record[5] });
 	}
 	std::unordered_map<CellKey, CellKey, CellKeyHash> known_keys;
-	known_keys.reserve((size_t)p_known_key_count);
-	for (int64_t index = 0; index < p_known_key_count; index++) {
+	known_keys.reserve((size_t)p_args.known_key_count);
+	for (int64_t index = 0; index < p_args.known_key_count; index++) {
+		const int32_t *record = p_args.known_keys + index * TERRAIN_SAMPLE_GROUP_STRIDE;
 		known_keys.emplace(
-				CellKey{ p_known_keys[index * 3], p_known_keys[index * 3 + 1], p_known_keys[index * 3 + 2] },
-				CellKey{ p_known_key_surfaces[index * 3], p_known_key_surfaces[index * 3 + 1], p_known_key_surfaces[index * 3 + 2] });
+				CellKey{ record[0], record[1], record[2] },
+				CellKey{ record[3], record[4], record[5] });
 	}
 	std::unordered_map<CellKey, CellKey, CellKeyHash> bases;
-	bases.reserve((size_t)p_base_count);
-	for (int64_t index = 0; index < p_base_count; index++) {
+	bases.reserve((size_t)p_args.base_count);
+	for (int64_t index = 0; index < p_args.base_count; index++) {
+		const int32_t *record = p_args.bases + index * TERRAIN_SAMPLE_GROUP_STRIDE;
 		bases.emplace(
-				CellKey{ p_base_keys[index * 3], p_base_keys[index * 3 + 1], p_base_keys[index * 3 + 2] },
-				CellKey{ p_base_values[index * 3], p_base_values[index * 3 + 1], p_base_values[index * 3 + 2] });
+				CellKey{ record[0], record[1], record[2] },
+				CellKey{ record[3], record[4], record[5] });
 	}
 
+	std::vector<TerrainSampleRow> &rows = *p_args.rows;
+	std::vector<int32_t> &new_bases = *p_args.new_bases;
 	std::vector<SampleBuiltRow> built;
 	std::unordered_map<CellKey, int, CellKeyHash> by_anchor;
 	std::unordered_map<CellKey, int, CellKeyHash> claim_owner;
 	int64_t completed = 0;
 
-	for (int field = 0; field < p_field_count; field++) {
-		const float *center = p_field_centers + field * 3;
-		const float *origin = p_field_origins + field * 3;
-		const float *normal = p_field_normals + field * 3;
-		const float *tangent_u = p_field_tangent_u + field * 3;
-		const float *tangent_v = p_field_tangent_v + field * 3;
-		const float *direction = p_field_directions + field * 3;
-		const int32_t mask = p_field_masks[field];
-		for (int64_t index = 0; index < p_disk_count; index++) {
-			const double weight = p_disk_weights[index];
+	for (int field = 0; field < p_args.field_count; field++) {
+		const float *record = p_args.fields + (int64_t)field * TERRAIN_FIELD_STRIDE;
+		const float *center = record;
+		const float *origin = record + 3;
+		const float *normal = record + 6;
+		const float *tangent_u = record + 9;
+		const float *tangent_v = record + 12;
+		const float *direction = record + 15;
+		const int32_t mask = p_args.field_masks[field];
+		for (int64_t index = 0; index < p_args.disk_count; index++) {
+			const double weight = p_args.disk_weights[index];
 			if (!(weight > 0.0)) {
 				continue;
 			}
-			const int32_t u = p_disk_u[index];
-			const int32_t v = p_disk_v[index];
+			const int32_t u = p_args.disk_u[index];
+			const int32_t v = p_args.disk_v[index];
 			float point[3];
 			float base_point[3];
 			for (int axis = 0; axis < 3; axis++) {
 				point[axis] = (center[axis] + (float)u * tangent_u[axis]) + (float)v * tangent_v[axis];
-				base_point[axis] = (p_center_point[axis] + (float)u * p_base_tangent_u[axis]) + (float)v * p_base_tangent_v[axis];
+				base_point[axis] = (p_args.center_point[axis] + (float)u * p_args.base_tangent_u[axis]) + (float)v * p_args.base_tangent_v[axis];
 			}
 			const int32_t base_cell[3] = {
 				roundi_float(base_point[0]),
@@ -580,13 +557,13 @@ bool terrain_sample_map(
 				roundi_float(base_point[2]),
 			};
 			int32_t anchor[3];
-			reflect_cell(base_cell, mask, p_origin_twice, anchor);
+			reflect_cell(base_cell, mask, p_args.origin_twice, anchor);
 			int32_t seed_base[3] = { base_cell[0], base_cell[1], base_cell[2] };
-			if (p_floor_axis >= 0 && p_floor_axis < 3) {
-				seed_base[p_floor_axis] = p_floor_cell;
+			if (p_args.floor_axis >= 0 && p_args.floor_axis < 3) {
+				seed_base[p_args.floor_axis] = p_args.floor_cell;
 			}
 			int32_t seed[3];
-			reflect_cell(seed_base, mask, p_origin_twice, seed);
+			reflect_cell(seed_base, mask, p_args.origin_twice, seed);
 			int32_t base_key[3];
 			column_key_float(anchor, normal, base_key);
 
@@ -594,7 +571,7 @@ bool terrain_sample_map(
 			const CellKey base_key_key = { base_key[0], base_key[1], base_key[2] };
 			bool tracked = known.find(anchor_key) != known.end() || known_keys.find(base_key_key) != known_keys.end();
 
-			int32_t surface[3] = { p_none[0], p_none[1], p_none[2] };
+			int32_t surface[3] = { p_args.none_cell[0], p_args.none_cell[1], p_args.none_cell[2] };
 			const auto known_anchor = known.find(anchor_key);
 			if (known_anchor != known.end()) {
 				surface[0] = known_anchor->second.x;
@@ -608,7 +585,7 @@ bool terrain_sample_map(
 					surface[2] = known_key->second.z;
 				} else {
 					int32_t walked[3] = { 0, 0, 0 };
-					if (walk_one(state, point, normal, direction, p_depth, walked)) {
+					if (walk_one(state, point, normal, direction, p_args.depth, walked)) {
 						surface[0] = walked[0];
 						surface[1] = walked[1];
 						surface[2] = walked[2];
@@ -616,19 +593,19 @@ bool terrain_sample_map(
 				}
 			}
 			completed += 1;
-			if (completed % 16 == 0 && p_cancel != nullptr && !p_cancel(p_cancel_user, completed)) {
+			if (completed % 16 == 0 && p_args.cancel != nullptr && !p_args.cancel(p_args.cancel_user, completed)) {
 				return true;
 			}
 
-			bool has_surface = !(surface[0] == p_none[0] && surface[1] == p_none[1] && surface[2] == p_none[2]);
+			bool has_surface = !(surface[0] == p_args.none_cell[0] && surface[1] == p_args.none_cell[1] && surface[2] == p_args.none_cell[2]);
 			if (has_surface && !tracked) {
 				int32_t next[3];
 				next_cell(surface, normal, point, next);
 				if (occupied_at(state, next)) {
 					has_surface = false;
-					surface[0] = p_none[0];
-					surface[1] = p_none[1];
-					surface[2] = p_none[2];
+					surface[0] = p_args.none_cell[0];
+					surface[1] = p_args.none_cell[1];
+					surface[2] = p_args.none_cell[2];
 				}
 			}
 
@@ -643,12 +620,12 @@ bool terrain_sample_map(
 				base_value[1] = surface[1];
 				base_value[2] = surface[2];
 				bases.emplace(base_key_key, CellKey{ base_value[0], base_value[1], base_value[2] });
-				r_new_bases.push_back(base_key[0]);
-				r_new_bases.push_back(base_key[1]);
-				r_new_bases.push_back(base_key[2]);
-				r_new_bases.push_back(base_value[0]);
-				r_new_bases.push_back(base_value[1]);
-				r_new_bases.push_back(base_value[2]);
+				new_bases.push_back(base_key[0]);
+				new_bases.push_back(base_key[1]);
+				new_bases.push_back(base_key[2]);
+				new_bases.push_back(base_value[0]);
+				new_bases.push_back(base_value[1]);
+				new_bases.push_back(base_value[2]);
 			}
 
 			TerrainSampleRow row;
@@ -724,10 +701,10 @@ bool terrain_sample_map(
 
 	for (size_t index = 0; index < built.size(); index++) {
 		if (built[index].valid) {
-			r_rows.push_back(built[index].row);
+			rows.push_back(built[index].row);
 		}
 	}
-	r_done = true;
+	*p_args.done = true;
 	return true;
 }
 

@@ -35,6 +35,40 @@ struct TerrainSampleRow {
 	bool tracked = false;
 };
 
+constexpr int64_t TERRAIN_FIELD_STRIDE = 18;
+constexpr int64_t TERRAIN_SAMPLE_GROUP_STRIDE = 6;
+
+struct TerrainSampleArgs {
+	const TerrainChunk *chunks = nullptr;
+	int chunk_count = 0;
+	const float *center_point = nullptr;
+	const float *base_tangent_u = nullptr;
+	const float *base_tangent_v = nullptr;
+	const float *fields = nullptr;
+	const int32_t *field_masks = nullptr;
+	int field_count = 0;
+	const int32_t *disk_u = nullptr;
+	const int32_t *disk_v = nullptr;
+	const double *disk_weights = nullptr;
+	int64_t disk_count = 0;
+	const int32_t *known = nullptr;
+	int64_t known_count = 0;
+	const int32_t *known_keys = nullptr;
+	int64_t known_key_count = 0;
+	const int32_t *bases = nullptr;
+	int64_t base_count = 0;
+	const int32_t *none_cell = nullptr;
+	const int32_t *origin_twice = nullptr;
+	int floor_axis = -1;
+	int floor_cell = 0;
+	int depth = 0;
+	TerrainCheckpointFn cancel = nullptr;
+	void *cancel_user = nullptr;
+	std::vector<TerrainSampleRow> *rows = nullptr;
+	std::vector<int32_t> *new_bases = nullptr;
+	bool *done = nullptr;
+};
+
 bool terrain_surface_along(
 		const TerrainChunk *p_chunks,
 		int p_chunk_count,
@@ -78,43 +112,7 @@ bool terrain_smooth_fields(
 		std::vector<int32_t> &r_counts,
 		bool &r_done);
 
-bool terrain_sample_map(
-		const TerrainChunk *p_chunks,
-		int p_chunk_count,
-		const float p_center_point[3],
-		const float p_base_tangent_u[3],
-		const float p_base_tangent_v[3],
-		const float *p_field_centers,
-		const float *p_field_origins,
-		const float *p_field_normals,
-		const float *p_field_tangent_u,
-		const float *p_field_tangent_v,
-		const float *p_field_directions,
-		const int32_t *p_field_masks,
-		int p_field_count,
-		const int32_t *p_disk_u,
-		const int32_t *p_disk_v,
-		const double *p_disk_weights,
-		int64_t p_disk_count,
-		const int32_t *p_known_anchors,
-		const int32_t *p_known_surfaces,
-		int64_t p_known_count,
-		const int32_t *p_known_keys,
-		const int32_t *p_known_key_surfaces,
-		int64_t p_known_key_count,
-		const int32_t *p_base_keys,
-		const int32_t *p_base_values,
-		int64_t p_base_count,
-		const int32_t p_none[3],
-		const int32_t p_origin_twice[3],
-		int p_floor_axis,
-		int p_floor_cell,
-		int p_depth,
-		TerrainCheckpointFn p_cancel,
-		void *p_cancel_user,
-		std::vector<TerrainSampleRow> &r_rows,
-		std::vector<int32_t> &r_new_bases,
-		bool &r_done);
+bool terrain_sample_map(const TerrainSampleArgs &p_args);
 
 struct TerrainStepRow {
 	int32_t anchor[3] = { 0, 0, 0 };

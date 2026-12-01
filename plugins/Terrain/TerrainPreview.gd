@@ -137,24 +137,19 @@ static func _append_cell(array: PackedInt32Array, cell: Vector3i) -> void:
 static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Variant:
 	if terrain_frame == null or not LVENativeKernels.available():
 		return null
-	var field_centers := PackedFloat32Array()
-	var field_origins := PackedFloat32Array()
-	var field_normals := PackedFloat32Array()
-	var field_tangent_u := PackedFloat32Array()
-	var field_tangent_v := PackedFloat32Array()
-	var field_directions := PackedFloat32Array()
+	var fields := PackedFloat32Array()
 	var field_masks := PackedInt32Array()
 	var low := center_point
 	var high := center_point
 	for mask in masks_for(context):
 		var reflected := terrain_frame.reflected(context, mask)
 		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
-		_append_vector(field_centers, center)
-		_append_vector(field_origins, reflected.origin)
-		_append_vector(field_normals, reflected.normal)
-		_append_vector(field_tangent_u, reflected.tangent_u)
-		_append_vector(field_tangent_v, reflected.tangent_v)
-		_append_vector(field_directions, reflected.normal.normalized())
+		_append_vector(fields, center)
+		_append_vector(fields, reflected.origin)
+		_append_vector(fields, reflected.normal)
+		_append_vector(fields, reflected.tangent_u)
+		_append_vector(fields, reflected.tangent_v)
+		_append_vector(fields, reflected.normal.normalized())
 		field_masks.append(mask)
 		low = Vector3(minf(low.x, center.x), minf(low.y, center.y), minf(low.z, center.z))
 		high = Vector3(maxf(high.x, center.x), maxf(high.y, center.y), maxf(high.z, center.z))
@@ -167,32 +162,29 @@ static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 	var disk_u: PackedInt32Array = disk[0]
 	var disk_v: PackedInt32Array = disk[1]
 	var disk_weights: PackedFloat64Array = disk[2]
-	var known_anchors := PackedInt32Array()
-	var known_surfaces := PackedInt32Array()
+	var known_records := PackedInt32Array()
 	for anchor: Vector3i in known:
 		var surface: Vector3i = known[anchor]
-		_append_cell(known_anchors, anchor)
-		_append_cell(known_surfaces, surface)
-	var known_keys := PackedInt32Array()
-	var known_key_surfaces := PackedInt32Array()
+		_append_cell(known_records, anchor)
+		_append_cell(known_records, surface)
+	var known_key_records := PackedInt32Array()
 	for key: Vector3i in known_columns:
 		var surface: Vector3i = known_columns[key]
-		_append_cell(known_keys, key)
-		_append_cell(known_key_surfaces, surface)
-	var base_keys := PackedInt32Array()
-	var base_values := PackedInt32Array()
+		_append_cell(known_key_records, key)
+		_append_cell(known_key_records, surface)
+	var base_records := PackedInt32Array()
 	for key: Vector3i in base_known:
 		var value: Vector3i = base_known[key]
-		_append_cell(base_keys, key)
-		_append_cell(base_values, value)
+		_append_cell(base_records, key)
+		_append_cell(base_records, value)
 	var origin_twice := context.origin_twice if context != null else Vector3i.ZERO
 	var cancel := Callable(job, "checkpoint") if job != null else Callable()
 	var native_result: Array = LVENativeKernels.terrain_sample_map(
 		view[0], view[1], view[2], view[3], center_point,
 		terrain_frame.tangent_u, terrain_frame.tangent_v,
-		field_centers, field_origins, field_normals, field_tangent_u, field_tangent_v, field_directions, field_masks,
+		fields, field_masks,
 		disk_u, disk_v, disk_weights,
-		known_anchors, known_surfaces, known_keys, known_key_surfaces, base_keys, base_values,
+		known_records, known_key_records, base_records,
 		VoxelPicking.NONE, origin_twice, floor_axis, floor_cell, maxi(depth, 0), cancel)
 	if native_result.size() != 13:
 		return null

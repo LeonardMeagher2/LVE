@@ -26,7 +26,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 2;
+constexpr int LVE_NATIVE_VERSION = 3;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -46,7 +46,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("terrain_surface_along", "locations", "grids", "sparse_slots", "sparse_values", "point", "normal", "direction", "depth"), &LVENative::terrain_surface_along);
 	ClassDB::bind_method(D_METHOD("terrain_surface_batch", "locations", "grids", "sparse_slots", "sparse_values", "points", "normal", "direction", "depth"), &LVENative::terrain_surface_batch);
 	ClassDB::bind_method(D_METHOD("terrain_smooth_fields", "offsets", "weights", "bases", "selection", "slice_axis", "slice_index", "slice_count", "bounded_axes", "bounds_min", "bounds_max", "cancel"), &LVENative::terrain_smooth_fields);
-	ClassDB::bind_method(D_METHOD("terrain_sample_map", "locations", "grids", "sparse_slots", "sparse_values", "center_point", "base_tangent_u", "base_tangent_v", "field_centers", "field_origins", "field_normals", "field_tangent_u", "field_tangent_v", "field_directions", "field_masks", "disk_u", "disk_v", "disk_weights", "known_anchors", "known_surfaces", "known_keys", "known_key_surfaces", "base_keys", "base_values", "none_cell", "origin_twice", "floor_axis", "floor_cell", "depth", "cancel"), &LVENative::terrain_sample_map);
+	ClassDB::bind_method(D_METHOD("terrain_sample_map", "locations", "grids", "sparse_slots", "sparse_values", "center_point", "base_tangent_u", "base_tangent_v", "fields", "field_masks", "disk_u", "disk_v", "disk_weights", "known", "known_keys", "bases", "none_cell", "origin_twice", "floor_axis", "floor_cell", "depth", "cancel"), &LVENative::terrain_sample_map);
 	ClassDB::bind_method(D_METHOD("terrain_collect_steps", "anchors", "surfaces", "points", "normals", "planes", "seeds", "weights", "group_by_column", "strength", "none_cell"), &LVENative::terrain_collect_steps);
 	ClassDB::bind_method(D_METHOD("terrain_build_steps", "locations", "grids", "sparse_slots", "sparse_values", "anchors", "surfaces", "seeds", "normals", "steps", "selection", "slice_axis", "slice_index", "slice_count", "bounded_axes", "bounds_min", "bounds_max", "add", "none_cell", "cancel"), &LVENative::terrain_build_steps);
 	ClassDB::bind_method(D_METHOD("apply_change_set", "grid", "sparse_slots", "sparse_values", "materials", "occupied", "shared", "bounds_min", "bounds_max", "bounds_dirty", "incoming_slots", "incoming_ids", "set_materials", "uniform_material"), &LVENative::apply_change_set);
@@ -1147,24 +1147,16 @@ Array LVENative::terrain_smooth_fields(const PackedInt32Array &p_offsets, const 
 	return result;
 }
 
-Array LVENative::terrain_sample_map(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_center_point, const Vector3 &p_base_tangent_u, const Vector3 &p_base_tangent_v, const PackedFloat32Array &p_field_centers, const PackedFloat32Array &p_field_origins, const PackedFloat32Array &p_field_normals, const PackedFloat32Array &p_field_tangent_u, const PackedFloat32Array &p_field_tangent_v, const PackedFloat32Array &p_field_directions, const PackedInt32Array &p_field_masks, const PackedInt32Array &p_disk_u, const PackedInt32Array &p_disk_v, const PackedFloat64Array &p_disk_weights, const PackedInt32Array &p_known_anchors, const PackedInt32Array &p_known_surfaces, const PackedInt32Array &p_known_keys, const PackedInt32Array &p_known_key_surfaces, const PackedInt32Array &p_base_keys, const PackedInt32Array &p_base_values, const Vector3i &p_none_cell, const Vector3i &p_origin_twice, int p_floor_axis, int p_floor_cell, int p_depth, const Callable &p_cancel) const {
+Array LVENative::terrain_sample_map(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_center_point, const Vector3 &p_base_tangent_u, const Vector3 &p_base_tangent_v, const PackedFloat32Array &p_fields, const PackedInt32Array &p_field_masks, const PackedInt32Array &p_disk_u, const PackedInt32Array &p_disk_v, const PackedFloat64Array &p_disk_weights, const PackedInt32Array &p_known, const PackedInt32Array &p_known_keys, const PackedInt32Array &p_bases, const Vector3i &p_none_cell, const Vector3i &p_origin_twice, int p_floor_axis, int p_floor_cell, int p_depth, const Callable &p_cancel) const {
 	Array result;
 	if (p_locations.size() % 3 != 0 ||
 			p_field_masks.size() <= 0 ||
-			p_field_centers.size() != p_field_masks.size() * 3 ||
-			p_field_origins.size() != p_field_masks.size() * 3 ||
-			p_field_normals.size() != p_field_masks.size() * 3 ||
-			p_field_tangent_u.size() != p_field_masks.size() * 3 ||
-			p_field_tangent_v.size() != p_field_masks.size() * 3 ||
-			p_field_directions.size() != p_field_masks.size() * 3 ||
+			p_fields.size() != p_field_masks.size() * lve::TERRAIN_FIELD_STRIDE ||
 			p_disk_u.size() != p_disk_v.size() ||
 			p_disk_u.size() != p_disk_weights.size() ||
-			p_known_anchors.size() % 3 != 0 ||
-			p_known_surfaces.size() != p_known_anchors.size() ||
-			p_known_keys.size() % 3 != 0 ||
-			p_known_key_surfaces.size() != p_known_keys.size() ||
-			p_base_keys.size() % 3 != 0 ||
-			p_base_values.size() != p_base_keys.size()) {
+			p_known.size() % lve::TERRAIN_SAMPLE_GROUP_STRIDE != 0 ||
+			p_known_keys.size() % lve::TERRAIN_SAMPLE_GROUP_STRIDE != 0 ||
+			p_bases.size() % lve::TERRAIN_SAMPLE_GROUP_STRIDE != 0) {
 		return result;
 	}
 	if (p_floor_axis < -1 || p_floor_axis > 2 || p_depth < 0 || p_depth > 4096) {
@@ -1222,50 +1214,43 @@ Array LVENative::terrain_sample_map(const PackedInt32Array &p_locations, const A
 	const int32_t origin_twice[3] = { p_origin_twice.x, p_origin_twice.y, p_origin_twice.z };
 	const int field_count = (int)p_field_masks.size();
 	const int64_t disk_count = p_disk_u.size();
-	const int64_t known_count = p_known_anchors.size() / 3;
-	const int64_t known_key_count = p_known_keys.size() / 3;
-	const int64_t base_count = p_base_keys.size() / 3;
+	const int64_t known_count = p_known.size() / lve::TERRAIN_SAMPLE_GROUP_STRIDE;
+	const int64_t known_key_count = p_known_keys.size() / lve::TERRAIN_SAMPLE_GROUP_STRIDE;
+	const int64_t base_count = p_bases.size() / lve::TERRAIN_SAMPLE_GROUP_STRIDE;
 
 	std::vector<lve::TerrainSampleRow> rows;
 	std::vector<int32_t> new_bases;
 	bool done = false;
-	const bool built = lve::terrain_sample_map(
-			chunks.data(),
-			chunk_count,
-			center_point,
-			base_tangent_u,
-			base_tangent_v,
-			p_field_centers.ptr(),
-			p_field_origins.ptr(),
-			p_field_normals.ptr(),
-			p_field_tangent_u.ptr(),
-			p_field_tangent_v.ptr(),
-			p_field_directions.ptr(),
-			p_field_masks.ptr(),
-			field_count,
-			disk_count > 0 ? p_disk_u.ptr() : nullptr,
-			disk_count > 0 ? p_disk_v.ptr() : nullptr,
-			disk_count > 0 ? p_disk_weights.ptr() : nullptr,
-			disk_count,
-			known_count > 0 ? p_known_anchors.ptr() : nullptr,
-			known_count > 0 ? p_known_surfaces.ptr() : nullptr,
-			known_count,
-			known_key_count > 0 ? p_known_keys.ptr() : nullptr,
-			known_key_count > 0 ? p_known_key_surfaces.ptr() : nullptr,
-			known_key_count,
-			base_count > 0 ? p_base_keys.ptr() : nullptr,
-			base_count > 0 ? p_base_values.ptr() : nullptr,
-			base_count,
-			none_cell,
-			origin_twice,
-			p_floor_axis,
-			p_floor_cell,
-			p_depth,
-			p_cancel.is_valid() ? spray_cancel : nullptr,
-			(void *)&p_cancel,
-			rows,
-			new_bases,
-			done);
+	lve::TerrainSampleArgs args;
+	args.chunks = chunks.data();
+	args.chunk_count = chunk_count;
+	args.center_point = center_point;
+	args.base_tangent_u = base_tangent_u;
+	args.base_tangent_v = base_tangent_v;
+	args.fields = p_fields.ptr();
+	args.field_masks = p_field_masks.ptr();
+	args.field_count = field_count;
+	args.disk_u = disk_count > 0 ? p_disk_u.ptr() : nullptr;
+	args.disk_v = disk_count > 0 ? p_disk_v.ptr() : nullptr;
+	args.disk_weights = disk_count > 0 ? p_disk_weights.ptr() : nullptr;
+	args.disk_count = disk_count;
+	args.known = known_count > 0 ? p_known.ptr() : nullptr;
+	args.known_count = known_count;
+	args.known_keys = known_key_count > 0 ? p_known_keys.ptr() : nullptr;
+	args.known_key_count = known_key_count;
+	args.bases = base_count > 0 ? p_bases.ptr() : nullptr;
+	args.base_count = base_count;
+	args.none_cell = none_cell;
+	args.origin_twice = origin_twice;
+	args.floor_axis = p_floor_axis;
+	args.floor_cell = p_floor_cell;
+	args.depth = p_depth;
+	args.cancel = p_cancel.is_valid() ? spray_cancel : nullptr;
+	args.cancel_user = (void *)&p_cancel;
+	args.rows = &rows;
+	args.new_bases = &new_bases;
+	args.done = &done;
+	const bool built = lve::terrain_sample_map(args);
 	if (!built) {
 		return result;
 	}
