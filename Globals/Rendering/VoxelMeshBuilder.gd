@@ -141,7 +141,6 @@ func _finish_enclosed(frame: VoxelFrame) -> void:
 		surface_arrays.resize(Mesh.ARRAY_MAX)
 		surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
 		surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
-		surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
 		surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
 		surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
 		atlas = SURFACE.ATLAS.new()
@@ -175,7 +174,6 @@ func _clear_surface() -> void:
 	surface_arrays.resize(Mesh.ARRAY_MAX)
 	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
 	surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
-	surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
 	surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
 	surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
 	atlas = null
