@@ -143,9 +143,8 @@ func _finish_enclosed(frame: VoxelFrame) -> void:
 		surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
 		surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
 		surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
-		atlas = SURFACE.ATLAS.new()
-		atlas.bake(Callable())
-		atlas_size = atlas.size
+		atlas = null
+		atlas_size = Vector2i.ZERO
 		atlas_albedo = PackedByteArray()
 		atlas_orm = PackedByteArray()
 		atlas_emission = PackedByteArray()
