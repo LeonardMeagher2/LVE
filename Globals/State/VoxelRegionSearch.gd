@@ -127,19 +127,13 @@ static func find(result: Dictionary, frame: VoxelFrame, seed_cell: Vector3i, tar
 static func _native_find(result: Dictionary, frame: VoxelFrame, seed_cell: Vector3i, target_material: PackedFloat32Array, connected: bool, value: Variant, selection_mask: Dictionary, job: VoxelFrame.EditJob, stream: Callable, slice_axis: int, slice_index: int, slice_count: int) -> Variant:
 	if not LVENativeKernels.available():
 		return null
-	var locations := PackedInt32Array()
-	var grids: Array = []
-	var sparse_slots: Array = []
-	var sparse_values: Array = []
+	var chunks: Array = frame.chunks.values()
+	var chunk_locations: Array = []
 	var materials: Array = []
-	for chunk: VoxelFrame.Chunk in frame.chunks.values():
-		locations.append(chunk.location.x)
-		locations.append(chunk.location.y)
-		locations.append(chunk.location.z)
-		grids.append(chunk.grid)
-		sparse_slots.append(chunk._sparse_slots)
-		sparse_values.append(chunk._sparse_values)
+	for chunk: VoxelFrame.Chunk in chunks:
+		chunk_locations.append(chunk.location)
 		materials.append(chunk.materials)
+	var chunk_arrays := VoxelFrame.pack_chunks(chunk_locations, chunks)
 	var mask_cells := PackedInt32Array()
 	if not selection_mask.is_empty():
 		for cell_position: Vector3i in selection_mask:
@@ -147,7 +141,7 @@ static func _native_find(result: Dictionary, frame: VoxelFrame, seed_cell: Vecto
 			mask_cells.append(cell_position.y)
 			mask_cells.append(cell_position.z)
 	var cancel := Callable(job, "checkpoint") if job != null else Callable()
-	var native_result: Array = LVENativeKernels.search_region(locations, grids, sparse_slots, sparse_values, materials, seed_cell, target_material, connected, slice_axis, slice_index, slice_count, mask_cells, cancel)
+	var native_result: Array = LVENativeKernels.search_region(chunk_arrays[0], chunk_arrays[1], chunk_arrays[2], chunk_arrays[3], materials, seed_cell, target_material, connected, slice_axis, slice_index, slice_count, mask_cells, cancel)
 	if native_result.size() != 2:
 		return null
 	var packed: Variant = native_result[1]

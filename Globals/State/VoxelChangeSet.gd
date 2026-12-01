@@ -150,19 +150,7 @@ func _merge_offsets(result_locations: PackedInt32Array, result_slots: Array, res
 
 
 func _occupancy_arrays(frame: VoxelFrame) -> Array:
-	var chunk_locations := PackedInt32Array()
-	var grids: Array = []
-	var sparse_slots: Array = []
-	var sparse_values: Array = []
-	for location: Vector3i in frame.chunks:
-		var chunk: VoxelFrame.Chunk = frame.chunks[location]
-		chunk_locations.append(location.x)
-		chunk_locations.append(location.y)
-		chunk_locations.append(location.z)
-		grids.append(chunk.grid)
-		sparse_slots.append(chunk._sparse_slots)
-		sparse_values.append(chunk._sparse_values)
-	return [chunk_locations, grids, sparse_slots, sparse_values]
+	return VoxelFrame.pack_chunks(frame.chunks.keys(), frame.chunks.values())
 
 
 func _append(cell_position: Vector3i, material_id_value: int) -> void:

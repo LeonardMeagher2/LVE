@@ -238,14 +238,12 @@ static func previous_cell(cell_position: Vector3i, direction: Vector3, ray_origi
 
 
 static func surface_view(frame: VoxelFrame, low_cell: Vector3i, high_cell: Vector3i) -> Array:
-	var locations := PackedInt32Array()
-	var grids: Array = []
-	var slots: Array = []
-	var values: Array = []
 	if frame == null:
-		return [locations, grids, slots, values]
+		return [PackedInt32Array(), [], [], []]
 	var min_chunk := VoxelFrame.chunk_position(low_cell)
 	var max_chunk := VoxelFrame.chunk_position(high_cell)
+	var chunk_locations: Array = []
+	var chunks: Array = []
 	for chunk: VoxelFrame.Chunk in frame.chunks.values():
 		var location := chunk.location
 		if location.x < min_chunk.x or location.x > max_chunk.x:
@@ -254,13 +252,9 @@ static func surface_view(frame: VoxelFrame, low_cell: Vector3i, high_cell: Vecto
 			continue
 		if location.z < min_chunk.z or location.z > max_chunk.z:
 			continue
-		locations.append(location.x)
-		locations.append(location.y)
-		locations.append(location.z)
-		grids.append(chunk.grid)
-		slots.append(chunk._sparse_slots)
-		values.append(chunk._sparse_values)
-	return [locations, grids, slots, values]
+		chunk_locations.append(location)
+		chunks.append(chunk)
+	return VoxelFrame.pack_chunks(chunk_locations, chunks)
 
 
 static func surface_view_for(frame: VoxelFrame, point: Vector3, depth: int) -> Array:

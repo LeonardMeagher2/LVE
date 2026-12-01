@@ -134,19 +134,8 @@ static func ray_voxel(origin: Vector3, dir: Vector3, frame: VoxelFrame, supplied
 static func _native_ray_voxel(origin: Vector3, dir: Vector3, frame: VoxelFrame, bounds: AABB, slice_axis: int, slice_first: int, slice_count: int) -> Array:
 	if not LVENativeKernels.available():
 		return []
-	var locations := PackedInt32Array()
-	var grids: Array = []
-	var sparse_slots: Array = []
-	var sparse_values: Array = []
-	for location: Vector3i in frame.chunks:
-		var chunk: VoxelFrame.Chunk = frame.chunks[location]
-		locations.append(location.x)
-		locations.append(location.y)
-		locations.append(location.z)
-		grids.append(chunk.grid)
-		sparse_slots.append(chunk._sparse_slots)
-		sparse_values.append(chunk._sparse_values)
-	var result: Array = LVENativeKernels.ray_voxel(origin, dir, bounds, locations, grids, sparse_slots, sparse_values, slice_axis, slice_first, slice_count)
+	var packed := VoxelFrame.pack_chunks(frame.chunks.keys(), frame.chunks.values())
+	var result: Array = LVENativeKernels.ray_voxel(origin, dir, bounds, packed[0], packed[1], packed[2], packed[3], slice_axis, slice_first, slice_count)
 	if result.size() != 3:
 		return []
 	return result
