@@ -1,5 +1,6 @@
 #include "marching.h"
 
+#include "dissolve_rule.h"
 #include "vec_math.h"
 
 #include <algorithm>
@@ -25,12 +26,6 @@ constexpr int FACE_COUNT = 6;
 constexpr int EDGE_COUNT = 12;
 constexpr int TOTAL_EDGES = EDGE_COUNT + FACE_COUNT * 2;
 constexpr int DEGENERATE_NORMAL_KEY = -999999;
-constexpr double DISSOLVE_CREASE_COSINE = 0.9063077870366499;
-constexpr double DISSOLVE_NORMAL_COSINE = 0.9902680687415704;
-constexpr double DISSOLVE_COLOUR_LIMIT = 0.02;
-constexpr double DISSOLVE_PLANAR_LIMIT = 0.2;
-constexpr double DISSOLVE_QUALITY_LIMIT = 0.022;
-constexpr double DISSOLVE_AREA_LIMIT = 0.000001;
 
 const int FACE_CORNERS[FACE_COUNT][4] = {
 	{ 0, 1, 3, 2 },
@@ -635,9 +630,7 @@ public:
 			dissolve_flat_point(vec2(0.0f, 0.0f)),
 			dissolve_removed_normal(vec3(0.0f, 0.0f, 0.0f)),
 			dissolve_removed_colour(col4(0.0f, 0.0f, 0.0f, 0.0f)),
-			triangle_spread(0.0),
-			triangle_quality(0.0),
-			triangle_covers(false),
+			fan_verdict({ 0.0, 0.0, false }),
 			dissolve_stamp(0),
 			merge_stamp(0) {}
 
@@ -710,9 +703,7 @@ private:
 	Vec3 dissolve_removed_normal;
 	Col dissolve_removed_colour;
 	std::unordered_set<int64_t> dissolve_edges;
-	double triangle_spread;
-	double triangle_quality;
-	bool triangle_covers;
+	dissolve::FanVerdict fan_verdict;
 
 	Col material_colour(int32_t p_id) const {
 		if (p_id < 0 || p_id >= material_count) {
@@ -2652,7 +2643,7 @@ private:
 					continue;
 				}
 				const int64_t other = found->second;
-				if ((double)dot(p_triangle_normals[(size_t)other], p_triangle_normals[triangle]) < DISSOLVE_CREASE_COSINE) {
+				if (!dissolve::cosine_allows(dot(p_triangle_normals[(size_t)other], p_triangle_normals[triangle]), dissolve::CREASE_COSINE)) {
 					seam[(size_t)low] = 1;
 					seam[(size_t)high] = 1;
 				}
@@ -2684,294 +2675,38 @@ private:
 		return seam;
 	}
 
-	bool dissolve_ear_clear(int p_position, const std::vector<int32_t> &p_remaining) const {
-		const int size = (int)p_remaining.size();
-		const Vec2 a = dissolve_flat[(size_t)p_remaining[(size_t)((p_position + size - 1) % size)]];
-		const Vec2 b = dissolve_flat[(size_t)p_remaining[(size_t)p_position]];
-		const Vec2 c = dissolve_flat[(size_t)p_remaining[(size_t)((p_position + 1) % size)]];
-		for (int index = 0; index < size; index++) {
-			if (index == p_position || index == (p_position + size - 1) % size || index == (p_position + 1) % size) {
-				continue;
-			}
-			const Vec2 point = dissolve_flat[(size_t)p_remaining[(size_t)index]];
-			if ((double)cross(b - a, point - a) > 0.0 && (double)cross(c - b, point - b) > 0.0 && (double)cross(a - c, point - c) > 0.0) {
-				return false;
-			}
-		}
-		return true;
+	dissolve::Fan fan_view() const {
+		dissolve::Fan view;
+		view.points = dissolve_points.data();
+		view.normals = dissolve_normals.data();
+		view.colours = dissolve_colours.data();
+		view.flat = dissolve_flat.data();
+		view.flat_point = dissolve_flat_point;
+		view.removed_position = dissolve_removed_position;
+		view.removed_normal = dissolve_removed_normal;
+		view.removed_colour = dissolve_removed_colour;
+		view.outward = dissolve_outward;
+		view.normal_cosine = dissolve::NORMAL_COSINE;
+		return view;
 	}
 
 	bool dissolve_shape(int p_first, int p_middle, int p_last) {
-		const Vec2 a = dissolve_flat[(size_t)p_first];
-		const Vec2 b = dissolve_flat[(size_t)p_middle];
-		const Vec2 c = dissolve_flat[(size_t)p_last];
-		const double area = (double)cross(b - a, c - a);
-		if (area <= DISSOLVE_AREA_LIMIT) {
-			return false;
-		}
-		const double squared = (double)distance_squared_to(a, b) + (double)distance_squared_to(b, c) + (double)distance_squared_to(c, a);
-		const double shape = area / squared;
-		if (shape < DISSOLVE_QUALITY_LIMIT) {
-			return false;
-		}
-		const Vec2 offset = dissolve_flat_point - a;
-		const double flat_middle = (double)cross(offset, c - a) / area;
-		const double flat_last = (double)cross(b - a, offset) / area;
-		const double flat_first = 1.0 - flat_middle - flat_last;
-		if (flat_first > -0.001 && flat_middle > -0.001 && flat_last > -0.001) {
-			const Vec3 point_a = dissolve_points[(size_t)p_first];
-			const Vec3 point_b = dissolve_points[(size_t)p_middle];
-			const Vec3 point_c = dissolve_points[(size_t)p_last];
-			const Vec3 winding = cross(point_b - point_a, point_c - point_a);
-			const double winding_squared = (double)length_squared(winding);
-			if (winding_squared < 0.0000000000000001) {
-				return false;
-			}
-			const Vec3 side = dissolve_removed_position - point_a;
-			double weight_middle = clampd((double)dot(cross(point_c - point_a, side), winding) / winding_squared, 0.0, 1.0);
-			double weight_last = clampd((double)dot(cross(point_b - point_a, side), winding) / winding_squared, 0.0, 1.0);
-			double weight_first = clampd(1.0 - weight_middle - weight_last, 0.0, 1.0);
-			const double total = weight_first + weight_middle + weight_last;
-			if (total <= 0.0) {
-				return false;
-			}
-			const double inverse = 1.0 / total;
-			weight_first *= inverse;
-			weight_middle *= inverse;
-			weight_last *= inverse;
-			const Vec3 normal_a = dissolve_normals[(size_t)p_first];
-			const Vec3 normal_b = dissolve_normals[(size_t)p_middle];
-			const Vec3 normal_c = dissolve_normals[(size_t)p_last];
-			const Vec3 blended = normal_a * (float)weight_first + normal_b * (float)weight_middle + normal_c * (float)weight_last;
-			if (length_squared(blended) < 0.0000000001f) {
-				return false;
-			}
-			if ((double)dot(normalized(blended), dissolve_removed_normal) < DISSOLVE_NORMAL_COSINE) {
-				return false;
-			}
-			const Col colour_a = dissolve_colours[(size_t)p_first];
-			const Col colour_b = dissolve_colours[(size_t)p_middle];
-			const Col colour_c = dissolve_colours[(size_t)p_last];
-			const Col colour = colour_a * (float)weight_first + colour_b * (float)weight_middle + colour_c * (float)weight_last;
-			if (std::fabs((double)colour.r - (double)dissolve_removed_colour.r) > DISSOLVE_COLOUR_LIMIT ||
-					std::fabs((double)colour.g - (double)dissolve_removed_colour.g) > DISSOLVE_COLOUR_LIMIT ||
-					std::fabs((double)colour.b - (double)dissolve_removed_colour.b) > DISSOLVE_COLOUR_LIMIT) {
-				return false;
-			}
-		}
-		const Vec3 normal_first = dissolve_normals[(size_t)p_first];
-		const Vec3 normal_second = dissolve_normals[(size_t)p_middle];
-		const Vec3 normal_third = dissolve_normals[(size_t)p_last];
-		double spread = 2.0 - 2.0 * (double)dot(normal_first, normal_second);
-		spread = std::max(spread, 2.0 - 2.0 * (double)dot(normal_second, normal_third));
-		spread = std::max(spread, 2.0 - 2.0 * (double)dot(normal_third, normal_first));
-		triangle_spread = spread;
-		triangle_quality = shape;
-		return true;
+		return dissolve::fan_cut(fan_view(), p_first, p_middle, p_last, fan_verdict);
 	}
 
 	bool dissolve_triangle_check(int p_first, int p_middle, int p_last) {
-		const Vec3 point_a = dissolve_points[(size_t)p_first];
-		const Vec3 point_b = dissolve_points[(size_t)p_middle];
-		const Vec3 point_c = dissolve_points[(size_t)p_last];
-		const Vec3 winding = cross(point_b - point_a, point_c - point_a);
-		if ((double)dot(winding, dissolve_outward) >= 0.0) {
-			return false;
-		}
-		const double squared = (double)length_squared(winding);
-		if (squared < 0.0000000000000001) {
-			return false;
-		}
-		const Vec2 a = dissolve_flat[(size_t)p_first];
-		const Vec2 b = dissolve_flat[(size_t)p_middle];
-		const Vec2 c = dissolve_flat[(size_t)p_last];
-		const double area = (double)cross(b - a, c - a);
-		if (area <= DISSOLVE_AREA_LIMIT) {
-			return false;
-		}
-		const Vec2 offset = dissolve_flat_point - a;
-		const double flat_middle = (double)cross(offset, c - a) / area;
-		const double flat_last = (double)cross(b - a, offset) / area;
-		const double flat_first = 1.0 - flat_middle - flat_last;
-		triangle_covers = flat_first > -0.001 && flat_middle > -0.001 && flat_last > -0.001;
-		if (!triangle_covers) {
-			return true;
-		}
-		const Vec3 side = dissolve_removed_position - point_a;
-		double weight_middle = clampd((double)dot(cross(point_c - point_a, side), winding) / squared, 0.0, 1.0);
-		double weight_last = clampd((double)dot(cross(point_b - point_a, side), winding) / squared, 0.0, 1.0);
-		double weight_first = clampd(1.0 - weight_middle - weight_last, 0.0, 1.0);
-		const double total = weight_first + weight_middle + weight_last;
-		if (total <= 0.0) {
-			return false;
-		}
-		const double inverse = 1.0 / total;
-		weight_first *= inverse;
-		weight_middle *= inverse;
-		weight_last *= inverse;
-		const Vec3 blended = dissolve_normals[(size_t)p_first] * (float)weight_first + dissolve_normals[(size_t)p_middle] * (float)weight_middle + dissolve_normals[(size_t)p_last] * (float)weight_last;
-		if (length_squared(blended) < 0.0000000001f) {
-			return false;
-		}
-		if ((double)dot(normalized(blended), dissolve_removed_normal) < DISSOLVE_NORMAL_COSINE) {
-			return false;
-		}
-		const Col colour = dissolve_colours[(size_t)p_first] * (float)weight_first + dissolve_colours[(size_t)p_middle] * (float)weight_middle + dissolve_colours[(size_t)p_last] * (float)weight_last;
-		const double colour_error = std::max(std::max(std::fabs((double)colour.r - (double)dissolve_removed_colour.r), std::fabs((double)colour.g - (double)dissolve_removed_colour.g)), std::fabs((double)colour.b - (double)dissolve_removed_colour.b));
-		return colour_error <= DISSOLVE_COLOUR_LIMIT;
-	}
-
-	std::vector<int32_t> dissolve_ear_triangulation(int p_count) {
-		std::vector<int32_t> remaining;
-		remaining.reserve((size_t)p_count);
-		for (int index = 0; index < p_count; index++) {
-			remaining.push_back(index);
-		}
-		std::vector<int32_t> list;
-		while (remaining.size() > 3) {
-			const int size = (int)remaining.size();
-			int chosen = -1;
-			std::vector<uint8_t> tried((size_t)size, 0);
-			while (chosen < 0) {
-				int best_position = -1;
-				double best_spread = INFINITY;
-				double best_quality = -1.0;
-				for (int position = 0; position < size; position++) {
-					if (tried[(size_t)position] != 0) {
-						continue;
-					}
-					if (!dissolve_shape(remaining[(size_t)((position + size - 1) % size)], remaining[(size_t)position], remaining[(size_t)((position + 1) % size)])) {
-						tried[(size_t)position] = 1;
-						continue;
-					}
-					const double spread = triangle_spread;
-					const double quality = triangle_quality;
-					if (size == 4) {
-						const int32_t tail_first = remaining[(size_t)((position + 1) % size)];
-						const int32_t tail_second = remaining[(size_t)((position + 2) % size)];
-						const int32_t tail_last = remaining[(size_t)((position + 3) % size)];
-						if (!dissolve_shape(tail_first, tail_second, tail_last)) {
-							tried[(size_t)position] = 1;
-							continue;
-						}
-					}
-					if (spread < best_spread - 0.0000001 || (spread < best_spread + 0.0000001 && quality > best_quality + 0.0000001)) {
-						best_spread = spread;
-						best_quality = quality;
-						best_position = position;
-					}
-				}
-				if (best_position < 0) {
-					return {};
-				}
-				if (!dissolve_ear_clear(best_position, remaining)) {
-					tried[(size_t)best_position] = 1;
-					continue;
-				}
-				chosen = best_position;
-			}
-			list.push_back(remaining[(size_t)((chosen + size - 1) % size)]);
-			list.push_back(remaining[(size_t)chosen]);
-			list.push_back(remaining[(size_t)((chosen + 1) % size)]);
-			remaining.erase(remaining.begin() + chosen);
-		}
-		if (!dissolve_shape(remaining[0], remaining[1], remaining[2])) {
-			return {};
-		}
-		list.push_back(remaining[0]);
-		list.push_back(remaining[1]);
-		list.push_back(remaining[2]);
-		return list;
+		return dissolve::fan_triangle(fan_view(), p_first, p_middle, p_last, fan_verdict);
 	}
 
 	std::vector<int32_t> dissolve_triangulate(int p_count) {
-		if (p_count <= 3) {
-			if (!dissolve_shape(0, 1, 2)) {
-				return {};
-			}
-			return { 0, 1, 2 };
-		}
-		for (int index = 0; index < p_count; index++) {
-			const Vec2 first = dissolve_flat[(size_t)index];
-			const Vec2 second = dissolve_flat[(size_t)((index + 1) % p_count)];
-			const Vec2 third = dissolve_flat[(size_t)((index + 2) % p_count)];
-			if ((double)cross(second - first, third - second) <= 0.0) {
-				return dissolve_ear_triangulation(p_count);
-			}
-		}
-		int first = -1;
-		int second = -1;
-		int third = -1;
-		double first_distance = INFINITY;
-		double second_distance = INFINITY;
-		double third_distance = INFINITY;
-		for (int index = 0; index < p_count; index++) {
-			const double distance = (double)distance_squared_to(dissolve_flat[(size_t)index], dissolve_flat_point);
-			if (distance < first_distance) {
-				third = second;
-				third_distance = second_distance;
-				second = first;
-				second_distance = first_distance;
-				first = index;
-				first_distance = distance;
-			} else if (distance < second_distance) {
-				third = second;
-				third_distance = second_distance;
-				second = index;
-				second_distance = distance;
-			} else if (distance < third_distance) {
-				third = index;
-				third_distance = distance;
-			}
-		}
-		int best_apex = -1;
-		double best_spread = INFINITY;
-		double best_quality = -1.0;
-		const int apexes[3] = { first, second, third };
-		for (int apex_index = 0; apex_index < 3; apex_index++) {
-			const int apex = apexes[apex_index];
-			if (apex < 0) {
-				continue;
-			}
-			double spread = 0.0;
-			double quality = 1.0;
-			bool valid = true;
-			for (int step = 1; step < p_count - 1; step++) {
-				if (!dissolve_shape(apex, (apex + step) % p_count, (apex + step + 1) % p_count)) {
-					valid = false;
-					break;
-				}
-				spread = std::max(spread, triangle_spread);
-				quality = std::min(quality, triangle_quality);
-			}
-			if (!valid) {
-				continue;
-			}
-			if (spread < best_spread - 0.0000001 || (spread < best_spread + 0.0000001 && quality > best_quality + 0.0000001)) {
-				best_spread = spread;
-				best_quality = quality;
-				best_apex = apex;
-			}
-		}
-		if (best_apex < 0) {
-			return dissolve_ear_triangulation(p_count);
-		}
-		std::vector<int32_t> list((size_t)(p_count - 2) * 3);
-		size_t cursor = 0;
-		for (int step = 1; step < p_count - 1; step++) {
-			list[cursor] = best_apex;
-			list[cursor + 1] = (best_apex + step) % p_count;
-			list[cursor + 2] = (best_apex + step + 1) % p_count;
-			cursor += 3;
-		}
-		return list;
+		return dissolve::fan_triangulate(fan_view(), p_count, fan_verdict);
 	}
 
 	std::vector<int32_t> dissolve_vertex(int32_t p_vertex, std::vector<int32_t> &r_triangles, const Surfaces &r_surfaces,
 			const std::vector<int32_t> &p_incident, const std::vector<Vec3> &p_triangle_normals,
 			std::unordered_map<int32_t, std::vector<int32_t>> &r_vertex_triangles, std::vector<uint8_t> &r_removed) {
 		const int count = (int)p_incident.size();
-		if (count < 3 || count > dissolve_link_limit) {
+		if (!dissolve::links_allow(count, dissolve_link_limit)) {
 			return {};
 		}
 		const int32_t material = r_surfaces.materials[(size_t)p_vertex];
@@ -3045,7 +2780,7 @@ private:
 			const Vec3 normal = cross(r_surfaces.positions[(size_t)r_triangles[base + 1]] - first, r_surfaces.positions[(size_t)r_triangles[base + 2]] - first);
 			outward = outward - normal;
 		}
-		if (length_squared(outward) < 0.0000000001f) {
+		if (!dissolve::length_allows(length_squared(outward))) {
 			return {};
 		}
 		dissolve_outward = normalized(outward);
@@ -3055,7 +2790,7 @@ private:
 			const double value = std::fabs((double)dot(r_surfaces.positions[(size_t)cycle[(size_t)index]] - removed_position, dissolve_outward));
 			offset = std::max(offset, value);
 		}
-		if (offset > DISSOLVE_PLANAR_LIMIT) {
+		if (!dissolve::planar_allows(offset, dissolve::PLANAR_LIMIT)) {
 			return {};
 		}
 		Vec3 axis = vec3(1.0f, 0.0f, 0.0f);
@@ -3065,7 +2800,7 @@ private:
 			axis = vec3(0.0f, 0.0f, -1.0f);
 		}
 		Vec3 across = cross(dissolve_outward, axis);
-		if (length_squared(across) < 0.0000000001f) {
+		if (!dissolve::length_allows(length_squared(across))) {
 			return {};
 		}
 		across = normalized(across);
@@ -3090,7 +2825,7 @@ private:
 			const Vec2 next_value = dissolve_flat[(size_t)((index + 1) % count)];
 			area += (double)cross(current_value, next_value);
 		}
-		if (std::fabs(area) < DISSOLVE_AREA_LIMIT * 4.0) {
+		if (!dissolve::fan_area_allows(area)) {
 			return {};
 		}
 		if (area < 0.0) {
@@ -3139,7 +2874,7 @@ private:
 			if (!dissolve_triangle_check(list[index], list[index + 1], list[index + 2])) {
 				return {};
 			}
-			if (triangle_covers) {
+			if (fan_verdict.covers) {
 				covered = true;
 			}
 		}
@@ -3192,7 +2927,7 @@ private:
 			if (found == vertex_triangles.end()) {
 				continue;
 			}
-			if (found->second.size() >= 3 && (int)found->second.size() <= dissolve_link_limit) {
+			if (dissolve::links_allow((int)found->second.size(), dissolve_link_limit)) {
 				queue.push_back((int32_t)vertex);
 				queued[vertex] = 1;
 			}
@@ -3252,7 +2987,7 @@ private:
 					if (seam[(size_t)link_vertex] != 0) {
 						continue;
 					}
-					if (link_incident.size() >= 3 && (int)link_incident.size() <= dissolve_link_limit) {
+					if (dissolve::links_allow((int)link_incident.size(), dissolve_link_limit)) {
 						queue.push_back(link_vertex);
 						queued[(size_t)link_vertex] = 1;
 					}
