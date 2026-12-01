@@ -26,7 +26,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 1;
+constexpr int LVE_NATIVE_VERSION = 2;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
