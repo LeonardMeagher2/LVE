@@ -138,7 +138,7 @@ flowchart LR
   VPK -->|"10 args"| RVX["ray_voxel: 10 -> 3 hit, cell, entry"]
   VPV -->|"3 args"| BOL["build_outline: 3 -> 2 done and vertices"]
   SOI -->|"8 args"| SPC["spray_candidates: 8 -> 3 done, cells, 4 stats"]
-  TPV -->|"29 args"| TSM["terrain_sample_map: 29 -> 13 slots, nine 3-strided arrays"]
+  TPV -->|"21 args"| TSM["terrain_sample_map: 21 -> 13 slots, nine 3-strided arrays"]
   TPS -->|"11 args"| TSF["terrain_smooth_fields: 11 -> 5 done, starts, counts, cells, weights"]
   TPR -->|"10 args"| TCS["terrain_collect_steps: 10 -> 9 count, eight arrays"]
   TTB -->|"19 args"| TBS["terrain_build_steps: 19 -> 3 done, writes 4N, results 6N"]
@@ -146,7 +146,7 @@ flowchart LR
   TGA -->|"8 args"| TSA["terrain_surface_along: 8 -> 2 found and cell"]
 ```
 
-`terrain_sample_map` is the widest call in the library. `Globals/Native/Kernels.gd` line 210 names the 29 parameters. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1167 hold sixteen size checks between them, and line 1170 holds the axis and depth range check. Seventeen of the 29 are `Packed*` arrays. `TerrainPreview._native_sample_map` rebuilds thirteen of them on every call, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
+`terrain_sample_map` is the widest call in the library, at 21 arguments. `Globals/Native/Kernels.gd` line 210 names them. `native/src/lve_native.cpp` line 1150 repeats them as typed parameters. Lines 1152 to 1164 hold eight group checks and the axis and depth range check. The six field channels travel in one `PackedFloat32Array` with stride 18, and the known, known-key and base pairs in stride-6 `PackedInt32Array`s. The kernel reads the interleaved layout through `TerrainSampleArgs`, so the binding copies nothing. `TerrainPreview._native_sample_map` rebuilds four packed arrays per dab, from its field loop and its three known maps. It takes the three disk arrays from `_weighted_disk`, which caches them by radius and falloff.
 
 `apply_change_set` returns 12 slots at `native/src/lve_native.cpp` lines 1621 to 1632. `Globals/State/Document/VoxelFrame.gd` reads all of them at lines 948 to 977. The constant flag, the two always-empty sparse arrays and the repeated `occupied == 0` flag are gone.
 
@@ -394,13 +394,13 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `golden_native`, `spray_perf`, `region_search_parity` |
 | 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for the two sites that shared it. The other diagonal stays apart | `57ff509` | `golden_native`, `planar_geometry` |
 | 12 | `dissolve_rule.h` holds the seven limits, the term gates and the fan triangulator. `marching.cpp` 3319 to 3054 lines, `simplify.cpp` 1927 to 1663. The queue walk stays per mesh type | `b88978b` | `marching.json` (189), `simplify.json` (20), `marching_dissolve`, `export_simplification` |
+| 5 | `terrain_sample_map` takes 21 arguments, down from 29. The six field channels and the three known maps travel as four interleaved records, read through `TerrainSampleArgs`. `TerrainPreview` rebuilds four arrays per dab, not thirteen | `bae2b31` | `terrain_normals` (48 maps), `native_fallbacks`, `golden_native`, the terrain scene set. The Build tap at radius 32 stays within 1.5 percent |
 | 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
 
 ### 5.2 Open targets
 
 | Id | Target | Evidence | Change | Proof | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 5 | `terrain_sample_map` takes 29 positional arguments | `Globals/Native/Kernels.gd:210`, `native/src/lve_native.cpp:1150`, sixteen size checks at `:1152-1167`, thirteen rebuilt arrays at `plugins/Terrain/TerrainPreview.gd:140-187` | One request object, or one packed buffer per group | `terrain_normals` `sample_map_parity`, `terrain_sample_ownership` | High. The kernel reads eleven pointer and length pairs. A struct must keep the same sixteen checks |
 | 16 | The vertex queue walk is duplicated. The rule and the fan triangulator are shared, the loop is not | `marching.cpp:2894` walks a `Surfaces`, `simplify.cpp` walks a `Mesh` with its own compaction | One walk behind a mesh adapter | `marching_dissolve`, `golden_native`, `export_simplification` | High. Moving the state machine is the visual quality path |
 
 ### 5.3 Considered and dropped
