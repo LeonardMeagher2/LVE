@@ -9,9 +9,8 @@ const SURFACE_CACHE_LIMIT_ENTRIES := 1024
 const SURFACE_CACHE_LIMIT_ENTRIES_LOW_POLY := 4096
 const SURFACE_JOB_LIMIT_MIN := 2
 const SURFACE_JOB_LIMIT_MAX := 8
-const SEAM_LOW := -0.5
-const SEAM_HIGH := CHUNK_SIZE + 0.5
-const SEAM_BAND := 0.25
+const SEAM_LOW := 0.0
+const SEAM_HIGH := CHUNK_SIZE
 
 static var _surface_cache: Dictionary = {}
 static var _surface_use_order: Array[PackedInt64Array] = []
@@ -441,17 +440,17 @@ static func _offset_touches_face(offset: Vector3i, faces: int) -> bool:
 static func _surface_faces(vertices: PackedVector3Array) -> int:
 	var faces := 0
 	for position: Vector3 in vertices:
-		if position.x <= SEAM_LOW + SEAM_BAND:
+		if position.x <= SEAM_LOW:
 			faces |= 1
-		if position.x >= SEAM_HIGH - SEAM_BAND:
+		if position.x >= SEAM_HIGH:
 			faces |= 2
-		if position.y <= SEAM_LOW + SEAM_BAND:
+		if position.y <= SEAM_LOW:
 			faces |= 4
-		if position.y >= SEAM_HIGH - SEAM_BAND:
+		if position.y >= SEAM_HIGH:
 			faces |= 8
-		if position.z <= SEAM_LOW + SEAM_BAND:
+		if position.z <= SEAM_LOW:
 			faces |= 16
-		if position.z >= SEAM_HIGH - SEAM_BAND:
+		if position.z >= SEAM_HIGH:
 			faces |= 32
 		if faces == 63:
 			return faces
