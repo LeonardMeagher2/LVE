@@ -1190,8 +1190,8 @@ func _apply_changes_native(start: Chunk, chunk_slots: PackedInt32Array, chunk_id
 	var result := LVENativeKernels.apply_change_set(
 		start.grid, start._sparse_slots, start._sparse_values, start.materials,
 		start.occupied_count, start.shared_materials,
-		Vector3i(start.occupied_bounds.position + Vector3.ONE * 0.5),
-		Vector3i(start.occupied_bounds.end - Vector3.ONE * 0.5),
+		Vector3i(start.occupied_bounds.position + Vector3.ONE * 0.5) - chunk_origin,
+		Vector3i(start.occupied_bounds.end - Vector3.ONE * 0.5) - chunk_origin,
 		start.bounds_dirty, chunk_slots, chunk_ids, set_materials, uniform)
 	if result.is_empty():
 		return []
