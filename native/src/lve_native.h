@@ -29,7 +29,6 @@ public:
 	int count_values(const PackedInt32Array &p_values) const;
 	Array build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const;
 	Array build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const;
-	Array finish_surface(const PackedInt32Array &p_groups, const PackedInt32Array &p_polygons, const PackedVector2Array &p_points, const PackedInt32Array &p_indices, const PackedInt32Array &p_corner_ids, bool p_corner_mode) const;
 	PackedVector2Array assign_uvs(const PackedInt32Array &p_patch_ids, const PackedInt32Array &p_patch_data, int p_atlas_width, int p_atlas_height) const;
 	Array planar_loops(const PackedInt32Array &p_points) const;
 	Array region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const;

@@ -187,8 +187,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 			var handled := _apply_build_samples_native()
 			if handled == 1:
 				return true
-			if handled == 2:
-				return null
+			return null
 		return _apply_samples_body()
 
 	func _apply_build_samples_native() -> int:

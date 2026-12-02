@@ -84,11 +84,8 @@ static func _native_polygons(group: Dictionary, protected: Dictionary, raw: Call
 	return polygons
 
 
-static func _group_loops(cells: Dictionary, raw: Callable) -> Array[PackedVector2Array]:
-	var native := _native_loops(cells)
-	if not native.is_empty():
-		return native
-	return REGION.raw_loops(cells, raw)
+static func _group_loops(cells: Dictionary, _raw: Callable) -> Array[PackedVector2Array]:
+	return _native_loops(cells)
 
 
 static func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:

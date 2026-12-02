@@ -259,7 +259,7 @@ bool walk_one(const TerrainState &p_state, const float p_point[3], const float p
 }
 
 bool build_state(const TerrainChunk *p_chunks, int p_chunk_count, TerrainState &r_state) {
-	if (p_chunks == nullptr || p_chunk_count < 0) {
+	if (p_chunk_count < 0 || (p_chunk_count > 0 && p_chunks == nullptr)) {
 		return false;
 	}
 	r_state.chunks = p_chunks;

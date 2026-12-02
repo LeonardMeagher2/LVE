@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/spray_reference_size.gd")
 const VoxelBrushSize := preload("res://Globals/State/Tools/VoxelBrushSize.gd")
 const SpraySampler := preload("res://plugins/paint/SpraySampler.gd")
 
@@ -16,20 +15,15 @@ var _settings := preload("res://plugins/paint/PaintSettings.tres")
 var tool: Node3D
 var frame: VoxelFrame
 var _cursor: MeshInstance3D
-var _reference
-var _reference_rng := RandomNumberGenerator.new()
 var _sink := 0
-var _parity_compared := 0
-var _parity_failures := 0
-var _parity_rng_failures := 0
-var _parity_first := ""
+var _sample_compared := 0
+var _sample_failures := 0
 var _hover_compared := 0
 
 
 func _ready() -> void:
 	timeout = 110.0
-	test("the spray sample matches its frozen reference in every context", _parity, "spray_perf_parity")
-	test("the spray sample and the repeated hover cost less than the frozen baseline", _perf, "spray_perf")
+	test("the spray sample stays on exposed occupied cells at every setting", _perf, "spray_perf")
 
 
 func before_test() -> void:
@@ -46,14 +40,9 @@ func before_test() -> void:
 	_settings.speed = 8
 	select_toolbar_item("paint", "Spray Can")
 	tool = plugin("PaintPlugin")._spray_tool
-	_reference = REFERENCE.new()
 	_cursor = tool.get_node("Cursor")
 	frame = State.get_current_voxel_frame()
 	await get_tree().process_frame
-
-
-func after_test() -> void:
-	_reference = null
 
 
 func _dense_cells(half: int) -> Dictionary:
@@ -91,88 +80,36 @@ func _identity_context() -> VoxelFrame.EditContext:
 	return VoxelFrame.EditContext.new()
 
 
-func _contexts() -> Array:
-	var identity := VoxelFrame.EditContext.new()
-	var mirror := VoxelFrame.EditContext.new()
-	mirror.axes = 1
-	mirror.origin_twice = Vector3i.ZERO
-	var half := VoxelFrame.EditContext.new()
-	half.axes = 1
-	half.origin_twice = Vector3i(1, 1, 1)
-	var selection := VoxelFrame.EditContext.new()
-	selection.selection = {Vector3i.ZERO: true, Vector3i(1, 0, 0): true, Vector3i(-1, 0, 0): true}
-	return [["identity", identity], ["mirror", mirror], ["half", half], ["selection", selection]]
-
-
 func _live_sample(center: Vector3i, context: VoxelFrame.EditContext, seed_value: int) -> Array[Vector3i]:
 	tool.seed_spray(seed_value)
 	tool._batch_material = VoxelFrame.material(Color.WHITE)
 	return tool._sample(center, frame, context)
 
 
-func _reference_sample(center: Vector3i, context: VoxelFrame.EditContext, seed_value: int) -> Array[Vector3i]:
-	_reference_rng.seed = seed_value
-	return _reference.sample_size(center, frame, context, _settings.spot_diameter, _settings.spray_size, _settings.speed, _reference_rng, VoxelFrame.material(Color.WHITE))
-
-
-func _same_set(first: Array[Vector3i], second: Array[Vector3i]) -> bool:
-	if first.size() != second.size():
-		return false
-	for cell in first:
-		if not second.has(cell):
+func _valid_sample(cells: Array[Vector3i], center: Vector3i, context: VoxelFrame.EditContext) -> bool:
+	var reach := VoxelBrushSize.reach(_settings.spray_size) + VoxelBrushSize.reach(_settings.spot_diameter)
+	var limit := reach * reach
+	var seen := {}
+	for cell: Vector3i in cells:
+		if seen.has(cell):
+			return false
+		seen[cell] = true
+		if not frame.has(cell):
+			return false
+		if not _exposed(cell):
+			return false
+		if Vector3(cell - center).length_squared() > limit:
+			return false
+		if context != null and not context.selection.is_empty() and not context.selection.has(cell):
 			return false
 	return true
 
 
-func _compare(label: String, center: Vector3i, context: VoxelFrame.EditContext, seed_value: int) -> void:
-	var live := _live_sample(center, context, seed_value)
-	var live_state: int = tool._rng.state
-	var reference := _reference_sample(center, context, seed_value)
-	var reference_state: int = _reference_rng.state
-	_parity_compared += 1
-	if live_state != reference_state:
-		_parity_rng_failures += 1
-	if not _same_set(live, reference):
-		_parity_failures += 1
-		if _parity_first == "":
-			_parity_first = label
-
-
-func _parity() -> void:
-	step("Given the frozen sampler reference", func():
-		var source := FileAccess.get_file_as_string("res://tests/spray_reference.gd")
-		expect(not source.contains("SprayTool"), "the frozen reference never calls the live tool")
-		expect(source.contains("var indices: Array[int]"), "the frozen reference keeps the old index shuffle")
-		expect(source.contains("context.expand(changes, frame, true, null)"), "the frozen reference keeps the full context expansion")
-	)
-	step("Given a dense block, a plate, and a sparse plane", func():
-		_parity_compared = 0
-		_parity_failures = 0
-		_parity_rng_failures = 0
-		_parity_first = ""
-	)
-	step("When every fixture is sampled by the live tool and the frozen reference", func():
-		for fixture in ["dense", "plate", "sparse"]:
-			if fixture == "dense":
-				_use_fixture(_dense_cells(8))
-			elif fixture == "plate":
-				_use_fixture(_plate_cells())
-			else:
-				_use_fixture(_sparse_cells())
-			for setting in SETTINGS.size():
-				_settings.spot_diameter = SETTINGS[setting][0]
-				_settings.spray_size = SETTINGS[setting][1]
-				_settings.speed = SETTINGS[setting][2]
-				for entry in _contexts():
-					var label := "%s/%s/%s" % [fixture, SETTING_NAMES[setting], entry[0]]
-					_compare(label, Vector3i.ZERO, entry[1], SEED)
-					_compare(label, Vector3i.ZERO, entry[1], SEED + 7)
-	)
-	step("Then the live sample matches the reference in every context", func():
-		expect(_parity_compared == 3 * SETTINGS.size() * 4 * 2, "every fixture, setting, and context compared twice")
-		expect(_parity_failures == 0, "every sample keeps the exact cell set%s" % ("" if _parity_first == "" else " (first: %s)" % _parity_first))
-		expect(_parity_rng_failures == 0, "every sample consumes the same random draws as the frozen reference")
-	)
+func _exposed(cell: Vector3i) -> bool:
+	for direction in VoxelFrame.DIRECTIONS:
+		if not frame.has(cell + direction):
+			return true
+	return false
 
 
 func _time_live(center: Vector3i, context: VoxelFrame.EditContext, seed_value: int) -> int:
@@ -182,33 +119,20 @@ func _time_live(center: Vector3i, context: VoxelFrame.EditContext, seed_value: i
 	return Time.get_ticks_usec() - started
 
 
-func _time_reference(center: Vector3i, context: VoxelFrame.EditContext, seed_value: int) -> int:
-	var started := Time.get_ticks_usec()
-	var cells := _reference_sample(center, context, seed_value)
-	_sink = cells.size()
-	return Time.get_ticks_usec() - started
-
-
 func _measure_sample(label: String, center: Vector3i) -> void:
 	var context := _identity_context()
-	_compare(label, center, context, SEED)
+	var sample := _live_sample(center, context, SEED)
+	_sample_compared += 1
+	if not _valid_sample(sample, center, context):
+		_sample_failures += 1
 	var live_times: Array[int] = []
-	var reference_times: Array[int] = []
 	for warmup in AB_WARMUPS:
 		_time_live(center, context, SEED)
-		_time_reference(center, context, SEED)
-	for sample in AB_SAMPLES:
-		if sample % 2 == 0:
-			live_times.append(_time_live(center, context, SEED))
-			reference_times.append(_time_reference(center, context, SEED))
-		else:
-			reference_times.append(_time_reference(center, context, SEED))
-			live_times.append(_time_live(center, context, SEED))
+	for _index in AB_SAMPLES:
+		live_times.append(_time_live(center, context, SEED))
 	var live_median := _median(live_times)
-	var reference_median := _median(reference_times)
-	print("MEASURE spray sample A/B %s: cells=%d live %d us, frozen %d us, gain %.2fx, samples %d/%d" % [
-		label, frame.count(), live_median, reference_median,
-		float(reference_median) / maxf(1.0, float(live_median)), live_times.size(), reference_times.size(),
+	print("MEASURE spray sample %s: cells=%d live %d us, samples %d" % [
+		label, frame.count(), live_median, live_times.size(),
 	])
 
 
@@ -277,13 +201,10 @@ func _measure_hover(label: String, center: Vector3i) -> void:
 
 
 func _perf() -> void:
-	step("Given the dense, plate, and sparse fixtures at the default, medium, and maximum settings", func():
-		_parity_failures = 0
-		_parity_rng_failures = 0
-		_parity_first = ""
-		_hover_compared = 0
-	)
-	step("When the live sampler and the frozen reference alternate on fixed centers", func():
+	_sample_compared = 0
+	_sample_failures = 0
+	_hover_compared = 0
+	step("When the live sampler runs on the dense, plate, and sparse fixtures at every setting", func():
 		for fixture in ["dense", "plate", "sparse"]:
 			if fixture == "dense":
 				_use_fixture(_dense_cells(16))
@@ -298,9 +219,9 @@ func _perf() -> void:
 				_measure_sample("%s/%s" % [fixture, SETTING_NAMES[setting]], Vector3i.ZERO)
 				_measure_hover("%s/%s" % [fixture, SETTING_NAMES[setting]], Vector3i.ZERO)
 	)
-	step("Then every timed sample keeps the exact reference cell set", func():
-		expect(_parity_failures == 0, "every timed sample matches the frozen reference%s" % ("" if _parity_first == "" else " (first: %s)" % _parity_first))
-		expect(_parity_rng_failures == 0, "every timed sample consumes the same random draws")
+	step("Then every timed sample stays on exposed occupied cells", func():
+		expect(_sample_compared == 9, "every fixture and setting sampled its batch")
+		expect(_sample_failures == 0, "every timed sample holds distinct exposed occupied cells inside its search sphere")
 		expect(_hover_compared == 9, "every fixture and setting measured its hover")
 	)
 

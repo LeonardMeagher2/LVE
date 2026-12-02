@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 4
+const REQUIRED_VERSION := 5
 
 static var _reported_missing := false
 static var _availability_checked := false
@@ -21,16 +21,6 @@ static func available() -> bool:
 	if not _available:
 		push_error("The LVENative extension reports version %d. Version %d or newer is required. Build it in native/ with `scons` and reopen the project." % [version, REQUIRED_VERSION])
 	return _available
-
-
-static func set_available_for_test(value: bool) -> void:
-	_availability_checked = true
-	_available = value
-
-
-static func reset_availability_for_test() -> void:
-	_availability_checked = false
-	_available = false
 
 
 static func _native() -> Object:
@@ -72,16 +62,6 @@ static func build_snapshot(offsets: PackedInt32Array, grids: Array, sparse_slots
 	if native == null:
 		return []
 	var result: Variant = native.call("build_snapshot", offsets, grids, sparse_slots, sparse_values, chunk_materials, origin_chunk, slice_axis, slice_index, slice_count, count_reads)
-	if result is Array:
-		return result
-	return []
-
-
-static func finish_surface(groups: PackedInt32Array, polygons: PackedInt32Array, points: PackedVector2Array, indices: PackedInt32Array, corner_ids: PackedInt32Array, corner_mode: bool) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("finish_surface", groups, polygons, points, indices, corner_ids, corner_mode)
 	if result is Array:
 		return result
 	return []

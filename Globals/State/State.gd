@@ -332,6 +332,10 @@ func _init() -> void:
 	edits.edit_state_changed.connect(edit_state_changed.emit)
 
 func _ready() -> void:
+	if not LVENativeKernels.available():
+		push_error("The LVENative extension is missing or older than version %d. Build it with `scons` in native/ and reopen the project. The editor cannot run without it." % LVENativeKernels.REQUIRED_VERSION)
+		get_tree().quit(1)
+		return
 	operations.tree = get_tree()
 	settings.tree = get_tree()
 	migrate_settings()

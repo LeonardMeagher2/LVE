@@ -144,7 +144,7 @@ func _patch(frame: VoxelFrame, center: Vector3, radius: int, falloff: float, nor
 		if weight <= 0.0:
 			continue
 		var point: Vector3 = center + float(entry["u"]) * tangent_u + float(entry["v"]) * tangent_v
-		var surface := TerrainGeometry.surface_along(frame, point, cardinal, depth, {})
+		var surface := TerrainGeometry.surface_along(frame, point, cardinal, depth)
 		if surface == VoxelPicking.NONE:
 			continue
 		for step in range(-REACH, REACH + 1):

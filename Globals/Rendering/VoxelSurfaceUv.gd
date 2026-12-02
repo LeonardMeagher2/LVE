@@ -36,13 +36,13 @@ static func _finish_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -
 	var candidate: Variant = target[Mesh.ARRAY_TEX_UV2]
 	if candidate is PackedVector2Array and candidate.size() == patch_ids.size():
 		local_uvs = candidate
-	var uses_local := not local_uvs.is_empty()
-	if not uses_local:
+	if local_uvs.is_empty():
 		var native: PackedVector2Array = _native_uvs(patch_ids, bake)
-		if native.size() == patch_ids.size():
-			target[Mesh.ARRAY_TEX_UV] = native
-			target[Mesh.ARRAY_TEX_UV2] = null
-			return true
+		if native.size() != patch_ids.size():
+			return false
+		target[Mesh.ARRAY_TEX_UV] = native
+		target[Mesh.ARRAY_TEX_UV2] = null
+		return true
 	var uvs := PackedVector2Array()
 	var samples := {}
 	for index in patch_ids.size():
@@ -51,16 +51,11 @@ static func _finish_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -
 		var patch: int = patch_ids[index]
 		if not samples.has(patch):
 			samples[patch] = bake.patch_uvs(patch)
-		if uses_local:
-			var corners: PackedVector2Array = samples[patch]
-			var origin := corners[0]
-			var extent := corners[2] - corners[0]
-			var uv := origin + local_uvs[index] * extent
-			uvs.append(Vector2(uv.x, 1.0 - uv.y))
-		else:
-			var centre: PackedVector2Array = samples[patch]
-			var uv := (centre[0] + centre[2]) * 0.5
-			uvs.append(Vector2(uv.x, 1.0 - uv.y))
+		var corners: PackedVector2Array = samples[patch]
+		var origin := corners[0]
+		var extent := corners[2] - corners[0]
+		var uv := origin + local_uvs[index] * extent
+		uvs.append(Vector2(uv.x, 1.0 - uv.y))
 	target[Mesh.ARRAY_TEX_UV] = uvs
 	target[Mesh.ARRAY_TEX_UV2] = null
 	return true

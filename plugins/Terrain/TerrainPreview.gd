@@ -2,7 +2,6 @@ class_name TerrainPreview
 extends RefCounted
 
 
-const CANCEL_CHECKPOINT := 16
 const VoxelFalloff := preload("res://Globals/State/Tools/VoxelFalloff.gd")
 
 
@@ -88,104 +87,10 @@ static func masks_for(context: VoxelFrame.EditContext) -> Array:
 
 
 static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Variant = null, floor_axis := 1, floor_cell := 0, known_columns: Variant = null) -> Dictionary:
-	var bases := SurfaceCache.of(base_known)
-	var columns := SurfaceCache.of(known_columns)
-	if query == null:
-		var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, bases, floor_axis, floor_cell, columns)
-		if native is Dictionary:
-			return native
-	return _sample_map_body(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, query, bases.surfaces, floor_axis, floor_cell, columns.surfaces)
-
-
-static func _sample_map_body(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, query: TerrainQueryContext, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Dictionary:
-	var masks := masks_for(context)
-	var candidates := []
-	var completed := 0
-	var mask_normals: Array = []
-	var mask_points: Array = []
-	var mask_records: Array = []
-	var all_points := PackedVector3Array()
-	for mask in masks:
-		var reflected := terrain_frame.reflected(context, mask)
-		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
-		var request_points := PackedVector3Array()
-		var request_records := PackedInt32Array()
-		for entry in TerrainGeometry.disk_offsets(radius):
-			var weight := VoxelFalloff.weight_at(entry["distance"], float(radius), falloff, TerrainGeometry.disk_inner(radius))
-			if weight <= 0.0:
-				continue
-			var point: Vector3 = center + float(entry["u"]) * reflected.tangent_u + float(entry["v"]) * reflected.tangent_v
-			var base_point: Vector3 = center_point + float(entry["u"]) * terrain_frame.tangent_u + float(entry["v"]) * terrain_frame.tangent_v
-			var anchor := TerrainGeometry.cell_at(base_point) if mask == 0 else context.reflect(TerrainGeometry.cell_at(base_point), mask)
-			var seed0 := TerrainGeometry.cell_at(base_point)
-			seed0[floor_axis] = floor_cell
-			var seed := seed0 if mask == 0 else context.reflect(seed0, mask)
-			var base_key := TerrainGeometry.column_key(anchor, reflected.normal)
-			var tracked := known.has(anchor) or known_columns.has(base_key)
-			var surface := VoxelPicking.NONE
-			if known.has(anchor):
-				surface = known[anchor]
-			elif known_columns.has(base_key):
-				surface = known_columns[base_key]
-			else:
-				request_points.append(point)
-				request_records.append(candidates.size())
-				all_points.append(point)
-			candidates.append({
-				"anchor": anchor,
-				"point": point,
-				"normal": reflected.normal,
-				"plane_origin": reflected.origin,
-				"weight": weight,
-				"surface": surface,
-				"base_surface": VoxelPicking.NONE,
-				"seed": seed,
-				"claim": anchor,
-				"tracked": tracked,
-				"base_key": base_key,
-			})
-			completed += 1
-			if job != null and completed % CANCEL_CHECKPOINT == 0 and not job.checkpoint(completed):
-				return {}
-		mask_normals.append(reflected.normal)
-		mask_points.append(request_points)
-		mask_records.append(request_records)
-	if job != null and not job.checkpoint(completed):
-		return {}
-	if not all_points.is_empty():
-		var view := TerrainGeometry.surface_view_for_points(frame, all_points, depth)
-		for index in masks.size():
-			var request_points: PackedVector3Array = mask_points[index]
-			if request_points.is_empty():
-				continue
-			var normal: Vector3 = mask_normals[index]
-			var indices: PackedInt32Array = mask_records[index]
-			var records := TerrainGeometry.surface_batch(view, request_points, normal, depth)
-			if records.size() == request_points.size() * 4:
-				for point_index in request_points.size():
-					var record := point_index * 4
-					if records[record] == 0:
-						continue
-					candidates[indices[point_index]]["surface"] = Vector3i(records[record + 1], records[record + 2], records[record + 3])
-			else:
-				for point_index in request_points.size():
-					candidates[indices[point_index]]["surface"] = TerrainGeometry.surface_along_view(view, frame, request_points[point_index], normal, depth, query)
-	for candidate: Dictionary in candidates:
-		var surface: Vector3i = candidate["surface"]
-		if surface != VoxelPicking.NONE and not bool(candidate["tracked"]):
-			if TerrainGeometry.is_occupied(frame, {}, TerrainGeometry.next_cell(surface, candidate["normal"])):
-				surface = VoxelPicking.NONE
-				candidate["surface"] = surface
-		var base_key: Vector3i = candidate["base_key"]
-		var base: Vector3i
-		if base_known.has(base_key):
-			base = base_known[base_key]
-		else:
-			base = surface
-			base_known[base_key] = base
-		candidate["base_surface"] = base
-		candidate["claim"] = surface if surface != VoxelPicking.NONE else candidate["anchor"]
-	return TerrainGeometry.resolve_samples(candidates)
+	var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, base_known, floor_axis, floor_cell, known_columns)
+	if native is Dictionary:
+		return native
+	return {}
 
 
 static func _append_vector(array: PackedFloat32Array, vector: Vector3) -> void:
@@ -327,7 +232,7 @@ static func compute_smooth_fields(center_point: Vector3, radius: int, falloff: f
 	var native: Variant = _native_smooth_fields(center_point, radius, falloff, context, job)
 	if native is Array:
 		return native
-	return _smooth_fields_body(center_point, radius, falloff, context, job)
+	return []
 
 
 static func _native_smooth_fields(center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob) -> Variant:
@@ -378,37 +283,6 @@ static func _native_smooth_fields(center_point: Vector3, radius: int, falloff: f
 			weights[cell] = flat_weights[cursor + offset]
 		fields.append({"cells": cells, "weights": weights})
 		cursor += count
-	return fields
-
-
-static func _smooth_fields_body(center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob = null) -> Array:
-	var fields := []
-	var completed := 0
-	var selection: Dictionary = context.selection if context != null else {}
-	var sphere := _weighted_sphere(radius, falloff)
-	var offset_cells: Array = sphere[0]
-	var sphere_weights: PackedFloat64Array = sphere[1]
-	var offset_count := offset_cells.size()
-	for mask in masks_for(context):
-		var center := center_point if mask == 0 else TerrainFrame.mirror_point(center_point, context, mask)
-		var base := TerrainGeometry.cell_at(center)
-		var cells := []
-		var weights := {}
-		for i in offset_count:
-			var weight := sphere_weights[i]
-			if weight <= 0.0:
-				continue
-			var cell: Vector3i = base + offset_cells[i]
-			completed += 1
-			if job != null and completed % CANCEL_CHECKPOINT == 0 and not job.checkpoint(completed):
-				return []
-			if TerrainGeometry.allows(selection, cell) and (context == null or context.allows(cell)):
-				cells.append(cell)
-				weights[cell] = weight
-		fields.append({
-			"cells": cells,
-			"weights": weights,
-		})
 	return fields
 
 

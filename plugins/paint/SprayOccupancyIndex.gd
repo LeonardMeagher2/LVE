@@ -312,13 +312,11 @@ static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, sel
 	result._spans = spans if spans != null else SphereSpans.build(size)
 	result.surface = surface
 	if selection.is_empty():
-		if not _native_candidates(center, frame, size, null, job, result):
-			_build_indexed(center, frame, size, result, job)
+		_native_candidates(center, frame, size, null, job, result)
 		return result
 	if selection_index != null:
 		result.selection_index = selection_index
-		if not _native_candidates(center, frame, size, selection_index, job, result):
-			_build_indexed(center, frame, size, result, job)
+		_native_candidates(center, frame, size, selection_index, job, result)
 		return result
 	if selection.size() <= SELECTION_BUCKET_LIMIT:
 		_build_bucket(center, frame, size, selection, job, result)
@@ -330,8 +328,7 @@ static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, sel
 	result.selection_builds = 1
 	result.selection_work = built.selected_count
 	result.selection_index = built
-	if not _native_candidates(center, frame, size, built, job, result):
-		_build_indexed(center, frame, size, result, job)
+	_native_candidates(center, frame, size, built, job, result)
 	return result
 
 
@@ -414,53 +411,6 @@ static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, s
 		result.total = 0
 		result._flat = PackedInt32Array()
 	return true
-
-
-static func _build_indexed(center: Vector3i, frame: VoxelFrame, size: int, result: Candidates, job: VoxelFrame.EditJob) -> void:
-	var bounds := cell_bounds(center, size)
-	var min_chunk := VoxelFrame.chunk_position(bounds[0])
-	var max_chunk := VoxelFrame.chunk_position(bounds[1])
-	var start := 0
-	var completed := 0
-	for x in range(min_chunk.x, max_chunk.x + 1):
-		for y in range(min_chunk.y, max_chunk.y + 1):
-			for z in range(min_chunk.z, max_chunk.z + 1):
-				result.chunks_scanned += 1
-				var location := Vector3i(x, y, z)
-				var chunk: VoxelFrame.Chunk = frame.chunks.get(location)
-				var masks := {}
-				if result.selection_index != null:
-					masks = result.selection_index.masks_for(location)
-					if masks.is_empty():
-						completed += 1
-						if job and completed % 8 == 0 and not job.checkpoint(completed):
-							result.total = 0
-							result._records.clear()
-							return
-						continue
-				if chunk != null and chunk.occupied_count > 0 and chunk_intersects(center, size, chunk):
-					var was_current := chunk.occupancy_index_current()
-					var rows := [0]
-					var surface_masks := PackedInt32Array()
-					if result.surface != null:
-						surface_masks = result.surface.masks_for(location)
-					elif not was_current:
-						result.index_builds += 1
-					var count := _count_chunk(chunk, center, size, result._spans, rows, masks, surface_masks)
-					result.rows_scanned += rows[0]
-					if result.surface == null and not was_current:
-						var built := chunk.occupancy_rows()
-						result.index_grid_reads += built.grid_reads
-						result.index_build_slots += built.build_slots
-					if count > 0:
-						result._records.append([chunk, start, count])
-						start += count
-				completed += 1
-				if job and completed % 8 == 0 and not job.checkpoint(completed):
-					result.total = 0
-					result._records.clear()
-					return
-	result.total = start
 
 
 static func _build_bucket(center: Vector3i, frame: VoxelFrame, size: int, selection: Dictionary, job: VoxelFrame.EditJob, result: Candidates) -> void:

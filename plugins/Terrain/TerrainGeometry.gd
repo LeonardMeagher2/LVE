@@ -329,112 +329,27 @@ static func surface_along_view(view: Array, frame: VoxelFrame, point: Vector3, n
 	var native: Variant = _native_surface_along(view, point, normal, use_depth)
 	if native is Vector3i:
 		return native
-	return _surface_along_body(frame, {}, point, normal, use_depth, origin_cell)
+	return VoxelPicking.NONE
 
 
-static func surface_along(frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, changes := {}, context: TerrainQueryContext = null) -> Vector3i:
+static func surface_along(frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, context: TerrainQueryContext = null) -> Vector3i:
 	if normal == Vector3.ZERO:
 		return VoxelPicking.NONE
-	if changes.is_empty() and (frame == null or frame.chunks.is_empty()):
+	if frame == null or frame.chunks.is_empty():
 		return VoxelPicking.NONE
 	var use_depth := maxi(depth, 0)
 	var g := point + Vector3(0.5, 0.5, 0.5)
 	var origin_cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
-	if context != null and changes.is_empty():
+	if context != null:
 		var cardinal := cardinal_axis(normal)
 		if cardinal >= 0 and context.column_empty(cardinal, origin_cell):
 			return VoxelPicking.NONE
 		if context.misses_bounds(point, normal):
 			return VoxelPicking.NONE
-	if changes.is_empty():
-		var view := surface_view_for(frame, point, use_depth)
-		var native: Variant = _native_surface_along(view, point, normal, use_depth)
-		if native is Vector3i:
-			return native
-	return _surface_along_body(frame, changes, point, normal, use_depth, origin_cell)
-
-
-static func _surface_along_body(frame: VoxelFrame, changes: Dictionary, point: Vector3, normal: Vector3, use_depth: int, origin_cell: Vector3i) -> Vector3i:
-	var nearest := VoxelPicking.NONE
-	var first_distance := 1
-	if is_occupied(frame, changes, origin_cell):
-		nearest = origin_cell
-	elif use_depth >= 1:
-		nearest = _first_neighbor_along(frame, changes, origin_cell, normal, point)
-		first_distance = 2
-	if nearest == VoxelPicking.NONE:
-		if use_depth < first_distance:
-			return nearest
-		var outward := SurfaceWalk.new(point, normal)
-		var inward: SurfaceWalk = null
-		for _index in first_distance:
-			outward.advance()
-		for distance in range(first_distance, use_depth + 1):
-			if is_occupied(frame, changes, outward.cell):
-				nearest = outward.cell
-				break
-			if inward == null:
-				inward = SurfaceWalk.new(point, -normal)
-				for _index in first_distance:
-					inward.advance()
-			if is_occupied(frame, changes, inward.cell):
-				nearest = inward.cell
-				break
-			outward.advance()
-			inward.advance()
-	if nearest == VoxelPicking.NONE:
-		return nearest
-	var current := nearest
-	var walked := 0
-	while walked < use_depth + 1:
-		var next := next_cell(current, normal, point)
-		if not is_occupied(frame, changes, next):
-			break
-		current = next
-		walked += 1
-	if is_occupied(frame, changes, next_cell(current, normal, point)):
-		return VoxelPicking.NONE
-	return current
-
-
-class SurfaceWalk extends RefCounted:
-	var cell := Vector3i.ZERO
-	var step := Vector3i.ZERO
-	var t_max := Vector3(INF, INF, INF)
-	var t_delta := Vector3(INF, INF, INF)
-
-	func _init(origin: Vector3, direction: Vector3) -> void:
-		var dir := direction.normalized()
-		var g := origin + Vector3(0.5, 0.5, 0.5)
-		cell = Vector3i(floori(g.x), floori(g.y), floori(g.z))
-		step = Vector3i(
-			1 if dir.x > 0.0 else -1, 1 if dir.y > 0.0 else -1, 1 if dir.z > 0.0 else -1
-		)
-		for axis in 3:
-			if dir[axis] == 0.0:
-				continue
-			t_delta[axis] = absf(1.0 / dir[axis])
-			t_max[axis] = ((float(cell[axis]) + (1.0 if step[axis] > 0 else 0.0)) - g[axis]) / dir[axis]
-
-	func advance() -> void:
-		if t_max.x < t_max.y and t_max.x < t_max.z:
-			cell.x += step.x
-			t_max.x += t_delta.x
-		elif t_max.y < t_max.z:
-			cell.y += step.y
-			t_max.y += t_delta.y
-		else:
-			cell.z += step.z
-			t_max.z += t_delta.z
-
-
-static func _first_neighbor_along(frame: VoxelFrame, changes: Dictionary, origin_cell: Vector3i, normal: Vector3, point: Vector3) -> Vector3i:
-	var outward := next_cell(origin_cell, normal, point)
-	if is_occupied(frame, changes, outward):
-		return outward
-	var inward := next_cell(origin_cell, -normal, point)
-	if is_occupied(frame, changes, inward):
-		return inward
+	var view := surface_view_for(frame, point, use_depth)
+	var native: Variant = _native_surface_along(view, point, normal, use_depth)
+	if native is Vector3i:
+		return native
 	return VoxelPicking.NONE
 
 

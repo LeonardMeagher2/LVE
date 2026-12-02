@@ -13,44 +13,11 @@ static func column_key(sample: Dictionary) -> Vector3i:
 	return TerrainGeometry.column_key(cell, normal)
 
 
-static func progress_key(sample: Dictionary, tool: int) -> Vector3i:
-	if tool == TerrainSettings.Tools.BUILD:
-		return column_key(sample)
-	return sample["anchor"]
-
-
 static func collect_steps(samples: Dictionary, tool: int, strength: int) -> Array:
 	var native: Variant = _native_collect_steps(samples, tool, strength)
 	if native is Array:
 		return native
-	var out := []
-	var order := []
-	var best := {}
-	for anchor in samples:
-		var sample: Dictionary = samples[anchor]
-		var key := progress_key(sample, tool)
-		if not best.has(key):
-			best[key] = {"sample": sample, "weight": 0.0}
-			order.append(key)
-		var entry: Dictionary = best[key]
-		entry["weight"] = maxf(float(entry["weight"]), float(sample["weight"]))
-	for key in order:
-		var entry: Dictionary = best[key]
-		var steps := roundi(float(strength) * float(entry["weight"]))
-		if steps <= 0:
-			continue
-		var sample: Dictionary = entry["sample"]
-		out.append({
-			"anchor": sample["anchor"],
-			"key": key,
-			"point": sample["point"],
-			"normal": sample["normal"],
-			"plane_origin": sample["plane_origin"],
-			"surface": sample["surface"],
-			"seed": sample.get("seed", sample["anchor"]),
-			"steps": steps,
-		})
-	return out
+	return []
 
 
 static func _native_collect_steps(samples: Dictionary, tool: int, strength: int) -> Variant:
@@ -135,7 +102,7 @@ static func smooth_surface_frame(frame: VoxelFrame, stroke_frame: TerrainFrame, 
 	if entry != Vector3i.ZERO and absf(Vector3(entry).normalized().dot(stroke_frame.normal)) < 0.5:
 		use_entry = entry
 	if not frame.has(hit):
-		var surface := TerrainGeometry.surface_along(frame, center_point, Vector3(use_entry).normalized(), depth, {})
+		var surface := TerrainGeometry.surface_along(frame, center_point, Vector3(use_entry).normalized(), depth)
 		if surface == VoxelPicking.NONE:
 			return stroke_frame
 		hit = surface
