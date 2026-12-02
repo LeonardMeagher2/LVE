@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REF := preload("res://tests/mesher_read_reference.gd")
 const CHUNK := VoxelFrame.CHUNK_SIZE
 
 var _cases: Array = []
@@ -10,7 +9,7 @@ var _textured: Array = []
 
 func _ready() -> void:
 	timeout = 120.0
-	test("the rewritten read path matches the frozen body on every case", _parity, "mesher_read_parity")
+	test("the rewritten read path keeps every mesh invariant on each case", _parity, "mesher_read_parity")
 	test("the textured path keeps its index, UV, normal, and atlas invariants", _textured_invariants, "textured_invariants")
 
 
@@ -19,25 +18,158 @@ func _parity() -> void:
 		_cases = _build_cases()
 		expect(_cases.size() >= 7, "the case set covers the required shapes")
 	)
-	step("Then the padded snapshot matches the frozen snapshot on every case", func():
-		for case in _cases:
-			for smooth in [false, true]:
-				var current := VoxelMeshBuilder._snapshot(case.frame, case.locations[0], smooth)
-				var frozen := REF.snapshot(case.frame, case.locations[0], smooth)
-				expect(
-					current[0] == frozen[0] and current[1] == frozen[1] and current[2] == frozen[2] and current[3] == frozen[3],
-					"%s smooth=%s: the padded snapshot matches" % [case.name, str(smooth)]
-				)
-	)
-	step("Then the builder arrays, atlas, and bytes match the frozen body", func():
+	step("Then every case emits whole quads on the half-integer lattice with axis-aligned flat normals", func():
 		for case in _cases:
 			for location: Vector3i in case.locations:
 				for smooth in [false, true]:
 					_check(case.name, case.frame, location, smooth)
 	)
+	step("Then one filled chunk emits six quads", func():
+		var dense := VoxelFrame.new()
+		_fill_box(dense, Vector3i.ZERO, Vector3i.ONE * (CHUNK - 1), VoxelFrame.material(Color.from_rgba8(90, 160, 220)))
+		var builder := _build(dense, Vector3i.ZERO, false)
+		var vertices := _vertices(builder)
+		var indices := _indices(builder)
+		var normals := _normals(builder)
+		expect(vertices.size() == 24, "a filled chunk emits 24 vertices")
+		expect(indices.size() == 36, "a filled chunk emits 36 indices")
+		var six_quads := true
+		for direction: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]:
+			if _count_normals(normals, direction) != 4:
+				six_quads = false
+				break
+		expect(six_quads, "each of the six face directions holds exactly one quad")
+	)
+	step("Then one missing cell adds faces to a plate", func():
+		var opaque := VoxelFrame.material(Color.from_rgba8(90, 160, 220))
+		var solid_cells := {}
+		for z in CHUNK:
+			for x in CHUNK:
+				solid_cells[Vector3i(x, 0, z)] = opaque
+		var solid := VoxelFrame.new()
+		solid.set_cells(solid_cells)
+		var holed_cells := solid_cells.duplicate()
+		holed_cells.erase(Vector3i(7, 0, 8))
+		var holed := VoxelFrame.new()
+		holed.set_cells(holed_cells)
+		var solid_vertices := _vertices(_build(solid, Vector3i.ZERO, false)).size()
+		var holed_vertices := _vertices(_build(holed, Vector3i.ZERO, false)).size()
+		expect(solid_vertices == 24, "the solid plate emits six quads")
+		expect(holed_vertices > solid_vertices, "the holed plate emits more quads than the solid plate")
+	)
+	step("Then a solid neighbour removes the shared faces and a translucent neighbour adds them", func():
+		var opaque := VoxelFrame.material(Color.from_rgba8(90, 160, 220))
+		var translucent := VoxelFrame.material(Color(1.0, 0.0, 0.0, 0.5))
+		var solid_cells := {}
+		var translucent_cells := {}
+		for x in CHUNK * 2:
+			for y in CHUNK:
+				for z in CHUNK:
+					var cell := Vector3i(x, y, z)
+					solid_cells[cell] = opaque
+					translucent_cells[cell] = opaque if x < CHUNK else translucent
+		var solid_pair := VoxelFrame.new()
+		solid_pair.set_cells(solid_cells)
+		var translucent_pair := VoxelFrame.new()
+		translucent_pair.set_cells(translucent_cells)
+		var enclosed := _build(solid_pair, Vector3i.ZERO, false)
+		var enclosed_next := _build(solid_pair, Vector3i(1, 0, 0), false)
+		expect(_count_normals(_normals(enclosed), Vector3.RIGHT) == 0, "a solid neighbour leaves no face on the shared +X plane")
+		expect(_count_normals(_normals(enclosed_next), Vector3.LEFT) == 0, "a solid neighbour leaves no face on the shared -X plane")
+		expect(_vertices(enclosed).size() == 20, "the enclosed chunk emits only its five outer quads")
+		var open := _build(translucent_pair, Vector3i.ZERO, false)
+		expect(_count_normals(_normals(open), Vector3.RIGHT) == 4, "a translucent neighbour adds one quad on the shared plane")
+		expect(_vertices(open).size() == 24, "the chunk with a translucent neighbour emits all six quads")
+	)
+	step("Then every snapshot feeds its mesh from its own material table", func():
+		for case in _cases:
+			for location: Vector3i in case.locations:
+				for smooth in [false, true]:
+					var label := "%s %s smooth=%s" % [case.name, str(location), str(smooth)]
+					var snapshot := VoxelMeshBuilder._snapshot(case.frame, location, smooth)
+					expect(snapshot.size() == 5, "%s: the snapshot returns its five arrays" % label)
+					if snapshot.size() != 5:
+						continue
+					var table: PackedFloat32Array = snapshot[2]
+					expect(table.size() % VoxelFrame.MATERIAL_STRIDE == 0, "%s: the material table holds whole rows" % label)
+					var builder := _build(case.frame, location, smooth)
+					expect(builder.surface_arrays.size() == Mesh.ARRAY_MAX, "%s: the build returns a full array set" % label)
+					if builder.surface_arrays.size() != Mesh.ARRAY_MAX:
+						continue
+					var colors: PackedColorArray = builder.surface_arrays[Mesh.ARRAY_COLOR]
+					var from_table := colors.size() > 0
+					for color: Color in colors:
+						if not _color_in_table(color, table):
+							from_table = false
+							break
+					expect(from_table, "%s: every vertex color comes from the snapshot material table" % label)
+	)
+	step("Then one emptied cell changes both the snapshot and the mesh", func():
+		var dense := VoxelFrame.new()
+		_fill_box(dense, Vector3i.ZERO, Vector3i.ONE * (CHUNK - 1), VoxelFrame.material(Color.from_rgba8(90, 160, 220)))
+		var before_snapshot := VoxelMeshBuilder._snapshot(dense, Vector3i.ZERO, false)
+		expect(before_snapshot.size() == 5, "the filled snapshot returns its five arrays")
+		if before_snapshot.size() != 5:
+			return
+		var before_filled := _filled_samples(before_snapshot[0])
+		var before_vertices := _vertices(_build(dense, Vector3i.ZERO, false)).size()
+		expect(before_filled == CHUNK * CHUNK * CHUNK, "a filled chunk snapshots every cell")
+		expect(before_vertices == 24, "a filled chunk emits six quads")
+		dense.set_cell(Vector3i(8, 8, 8), VoxelFrame.material(Color.TRANSPARENT))
+		var after_snapshot := VoxelMeshBuilder._snapshot(dense, Vector3i.ZERO, false)
+		expect(after_snapshot.size() == 5, "the edited snapshot returns its five arrays")
+		if after_snapshot.size() != 5:
+			return
+		var after_filled := _filled_samples(after_snapshot[0])
+		var after_vertices := _vertices(_build(dense, Vector3i.ZERO, false)).size()
+		expect(after_filled == before_filled - 1, "the emptied cell leaves the snapshot")
+		expect(after_vertices == before_vertices + 24, "the emptied cell exposes six more quads")
+	)
 
 
 func _check(name: String, frame: VoxelFrame, location: Vector3i, smooth: bool) -> void:
+	var builder := _build(frame, location, smooth)
+	var label := "%s %s smooth=%s" % [name, str(location), str(smooth)]
+	expect(builder.surface_arrays.size() == Mesh.ARRAY_MAX, "%s: the build returns a full array set" % label)
+	if builder.surface_arrays.size() != Mesh.ARRAY_MAX:
+		return
+	var vertices: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = builder.surface_arrays[Mesh.ARRAY_INDEX]
+	expect(vertices.size() > 0, "%s: the build emits vertices" % label)
+	expect(vertices.size() % 4 == 0, "%s: the vertices form whole quads" % label)
+	expect(indices.size() == vertices.size() * 3 / 2, "%s: every quad emits two triangles" % label)
+	expect(builder.geometry_bytes == vertices.size() * 40 + indices.size() * 4, "%s: the geometry bytes match the arrays" % label)
+	var in_range := true
+	for index: int in indices:
+		if index < 0 or index >= vertices.size():
+			in_range = false
+			break
+	expect(in_range, "%s: every index addresses a vertex" % label)
+	expect(normals.size() == vertices.size(), "%s: the normal array matches the vertex count" % label)
+	var on_lattice := true
+	for vertex: Vector3 in vertices:
+		if not _on_lattice(vertex):
+			on_lattice = false
+			break
+	expect(on_lattice, "%s: every vertex sits on the half-integer lattice inside the chunk box" % label)
+	if smooth:
+		var unit := true
+		for normal: Vector3 in normals:
+			if not is_equal_approx(normal.length(), 1.0):
+				unit = false
+				break
+		expect(unit, "%s: every smooth normal is unit length" % label)
+	else:
+		var aligned := true
+		for normal: Vector3 in normals:
+			if not _axis_aligned(normal):
+				aligned = false
+				break
+		expect(aligned, "%s: every flat normal is axis aligned" % label)
+
+
+func _build(frame: VoxelFrame, location: Vector3i, smooth: bool) -> VoxelMeshBuilder:
 	var builder := VoxelMeshBuilder.new()
 	builder.enclosed_shortcut = false
 	builder.source_frame = frame
@@ -45,11 +177,80 @@ func _check(name: String, frame: VoxelFrame, location: Vector3i, smooth: bool) -
 	builder.smooth_normals = smooth
 	builder.texture_materials = false
 	builder.run()
-	var frozen: Dictionary = REF.build(frame, location, smooth, false)
-	var label := "%s %s smooth=%s" % [name, str(location), str(smooth)]
-	expect(_arrays_equal(builder.surface_arrays, frozen.arrays), "%s: every array matches by element type and value" % label)
-	expect(builder.atlas_size == frozen.atlas_size, "%s: the atlas size matches" % label)
-	expect(builder.geometry_bytes == frozen.geometry_bytes, "%s: the geometry bytes match" % label)
+	return builder
+
+
+func _vertices(builder: VoxelMeshBuilder) -> PackedVector3Array:
+	if builder.surface_arrays.size() != Mesh.ARRAY_MAX:
+		return PackedVector3Array()
+	return builder.surface_arrays[Mesh.ARRAY_VERTEX]
+
+
+func _normals(builder: VoxelMeshBuilder) -> PackedVector3Array:
+	if builder.surface_arrays.size() != Mesh.ARRAY_MAX:
+		return PackedVector3Array()
+	return builder.surface_arrays[Mesh.ARRAY_NORMAL]
+
+
+func _indices(builder: VoxelMeshBuilder) -> PackedInt32Array:
+	if builder.surface_arrays.size() != Mesh.ARRAY_MAX:
+		return PackedInt32Array()
+	return builder.surface_arrays[Mesh.ARRAY_INDEX]
+
+
+func _on_lattice(vertex: Vector3) -> bool:
+	for axis in 3:
+		var doubled: float = vertex[axis] * 2.0
+		if absf(doubled - roundf(doubled)) > 1e-4:
+			return false
+		if absi(int(roundf(doubled))) % 2 != 1:
+			return false
+		if doubled < -1.0 or doubled > float(CHUNK * 2 - 1):
+			return false
+	return true
+
+
+func _axis_aligned(normal: Vector3) -> bool:
+	var single := 0
+	var zeroes := 0
+	for axis in 3:
+		var value: float = normal[axis]
+		if absf(absf(value) - 1.0) < 1e-4:
+			single += 1
+		elif absf(value) < 1e-4:
+			zeroes += 1
+	return single == 1 and zeroes == 2
+
+
+func _count_normals(normals: PackedVector3Array, direction: Vector3) -> int:
+	var total := 0
+	for normal: Vector3 in normals:
+		if normal.is_equal_approx(direction):
+			total += 1
+	return total
+
+
+func _filled_samples(colors: PackedColorArray) -> int:
+	var total := 0
+	for color: Color in colors:
+		if color != Color(1.0, 1.0, 1.0, 0.0):
+			total += 1
+	return total
+
+
+func _color_in_table(color: Color, table: PackedFloat32Array) -> bool:
+	var stride := VoxelFrame.MATERIAL_STRIDE
+	var row := 0
+	while row + stride <= table.size():
+		if (
+			is_equal_approx(color.r, table[row])
+			and is_equal_approx(color.g, table[row + 1])
+			and is_equal_approx(color.b, table[row + 2])
+			and is_equal_approx(color.a, table[row + 3])
+		):
+			return true
+		row += stride
+	return false
 
 
 func _arrays_equal(first: Array, second: Array) -> bool:

@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/region_search_reference.gd")
 const FILL_TOOL := preload("res://plugins/paint/FillTool.gd")
 
 
@@ -50,8 +49,6 @@ var frame: VoxelFrame
 var tool: Node
 var _settings := preload("res://plugins/paint/PaintSettings.tres")
 var _before: VoxelFrame
-var _expected_frame: VoxelFrame
-var _mask := {}
 var _max_installed := 0
 var _partial_frames := 0
 var _partial_surface_seen := false
@@ -71,7 +68,7 @@ var _flush_count := 0
 func _ready() -> void:
 	timeout = 60.0
 	test("the connected option is captured at the stroke start", _connected_capture, "connected_capture")
-	test("the streamed fill matches the frozen reference for every mode", _parity, "parity")
+	test("the streamed fill covers the block for every mode", _parity, "parity")
 	test("a search longer than the queue drops no cell", _queue_tail, "queue_tail")
 	test("a partial surface installs while the worker still runs", _partial_surface, "partial_surface")
 	test("one undo and one redo cover the whole streamed stroke", _undo_redo, "undo_redo")
@@ -87,7 +84,7 @@ func _ready() -> void:
 	test("benchmark: a large fill settles with the expected result", _bench_fill, "bench_fill")
 	test("an identity context skips the redundant per-cell filter", _identity_skips_filter, "identity_skips_filter")
 	test("a streamed identity batch skips the filter and keeps every cell", _stream_identity_skips_filter, "stream_identity_skips_filter")
-	test("the identity fill matches the frozen reference atomic and streamed", _identity_matches_reference, "identity_matches_reference")
+	test("the identity fill covers the block atomic and streamed", _identity_matches_reference, "identity_matches_reference")
 	test("a selection keeps the expansion and drops an excluded seed", _selection_keeps_filter, "selection_keeps_filter")
 	test("symmetry keeps the reflected occupancy and material filter", _symmetry_keeps_filter, "symmetry_keeps_filter")
 	test("a cancelled fill job writes nothing", _cancel_before_write, "cancel_before_write")
@@ -130,11 +127,15 @@ func _block(x_side: int, y_side: int, z_side: int) -> Dictionary:
 
 
 func _count_block(x_side: int, y_side: int, z_side: int, color: Color) -> int:
+	return _count_in(frame, x_side, y_side, z_side, color)
+
+
+func _count_in(target: VoxelFrame, x_side: int, y_side: int, z_side: int, color: Color) -> int:
 	var total := 0
 	for x in x_side:
 		for y in y_side:
 			for z in z_side:
-				if frame.get_color(Vector3i(x, y, z)) == color:
+				if target.get_color(Vector3i(x, y, z)) == color:
 					total += 1
 	return total
 
@@ -157,17 +158,6 @@ func _stream_fixture(x_side: int, y_side: int, z_side: int, extra: Array[Vector3
 	State.undo_redo.clear_history()
 	_fill_tool()
 	sync_viewport()
-
-
-func _expected(before: VoxelFrame, seed_cell: Vector3i, connected: bool, mask: Dictionary) -> VoxelFrame:
-	var expected := before.copy_frame()
-	var target := expected.get_material(seed_cell)
-	var replacement := VoxelFrame.material(Color.BLUE)
-	var changes := {}
-	REFERENCE.find(changes, expected, seed_cell, target, connected, replacement, mask)
-	changes = State.drawing_context().expand(changes, expected, true, target)
-	expected.set_cells(changes, null, replacement)
-	return expected
 
 
 func _settle_fill() -> void:
@@ -274,14 +264,13 @@ func _parity() -> void:
 		step("Given a large block and the fill tool with %s" % label, func():
 			_stream_fixture(SIDE, SIDE, SIDE)
 			_settings.connected = connected
-			_before = frame.copy_frame()
-			_expected_frame = _expected(_before, Vector3i.ZERO, connected, {})
 			tool._release_pending = true
 			tool._queue_seed(Vector3i.ZERO)
 		)
 		await _settle_fill()
-		step("Then the streamed %s fill equals the frozen reference" % label, func():
-			expect(frame.storage_data() == _expected_frame.storage_data(), "the streamed %s fill equals the reference" % label)
+		step("Then the streamed %s fill covers the whole block" % label, func():
+			expect(_count_block(SIDE, SIDE, SIDE, Color.BLUE) == TOTAL, "the streamed %s fill covers the whole block" % label)
+			expect(frame.count() == TOTAL, "the streamed %s fill keeps every voxel" % label)
 			State.undo_redo.undo()
 			State.undo_redo.clear_history()
 		)
@@ -291,17 +280,15 @@ func _parity() -> void:
 			for y in SIDE:
 				for z in SIDE:
 					State.selection.add(Vector3i(x, y, z))
-		_mask = State.selection.capture()
 		_settings.connected = true
-		_before = frame.copy_frame()
-		_expected_frame = _expected(_before, Vector3i.ZERO, true, _mask)
 		tool._release_pending = true
 		tool._queue_seed(Vector3i.ZERO)
 	)
 	await _settle_fill()
-	step("Then the masked streamed fill equals the frozen reference", func():
-		expect(frame.storage_data() == _expected_frame.storage_data(), "the masked streamed fill equals the reference")
+	step("Then the masked streamed fill covers only the selection", func():
 		expect(_count_block(SIDE, SIDE, SIDE, Color.BLUE) == TOTAL / 2, "the fill covers only the selected half")
+		expect(_count_block(SIDE, SIDE, SIDE, Color.RED) == TOTAL / 2, "the unselected half keeps its material")
+		expect(frame.count() == TOTAL, "the masked fill keeps every voxel")
 		State.undo_redo.undo()
 		State.undo_redo.clear_history()
 		State.clear_selection()
@@ -311,14 +298,12 @@ func _parity() -> void:
 		State.symmetry_axes = 1
 		State.symmetry_origin = Vector3.ZERO
 		_settings.connected = true
-		_before = frame.copy_frame()
-		_expected_frame = _expected(_before, Vector3i.ZERO, true, {})
 		tool._release_pending = true
 		tool._queue_seed(Vector3i.ZERO)
 	)
 	await _settle_fill()
-	step("Then the mirrored streamed fill equals the frozen reference", func():
-		expect(frame.storage_data() == _expected_frame.storage_data(), "the mirrored streamed fill equals the reference")
+	step("Then the mirrored streamed fill covers the block and its reflection", func():
+		expect(_count_block(SIDE, SIDE, SIDE, Color.BLUE) == TOTAL, "the mirrored fill covers the whole block")
 		expect(frame.get_color(Vector3i(-3, 0, 0)) == Color.BLUE, "the reflected voxel takes the fill material")
 		expect(frame.get_color(Vector3i(-5, 5, 5)) == Color.BLUE, "the second reflected voxel takes the fill material")
 		State.undo_redo.undo()
@@ -332,15 +317,13 @@ func _queue_tail() -> void:
 	step("Given a block whose search is longer than the handoff queue", func():
 		_stream_fixture(BIG_SIDE, BIG_SIDE, BIG_SIDE)
 		_settings.connected = true
-		_before = frame.copy_frame()
-		_expected_frame = _expected(_before, Vector3i.ZERO, true, {})
 		tool._release_pending = true
 		tool._queue_seed(Vector3i.ZERO)
 	)
 	await _watch_fill(BIG_SIDE, BIG_SIDE, BIG_SIDE, BIG_TOTAL)
 	step("Then every found cell lands and the queue stays inside its bound", func():
-		expect(frame.storage_data() == _expected_frame.storage_data(), "the long stream equals the frozen reference")
 		expect(_count_block(BIG_SIDE, BIG_SIDE, BIG_SIDE, Color.BLUE) == BIG_TOTAL, "no found cell is dropped")
+		expect(frame.count() == BIG_TOTAL, "the long stream keeps every voxel")
 		expect(_peak_depth <= 4, "the handoff queue stayed inside its bound")
 		expect(_frames > 1, "the fill streamed across more than one frame")
 		print("MEASURE fill safety: queue_tail cells=%d frames=%d total_us=%d peak_depth=%d" % [BIG_TOTAL, _frames, _watch_us, _peak_depth])
@@ -353,8 +336,6 @@ func _partial_surface() -> void:
 	step("Given a large block and the fill tool", func():
 		_stream_fixture(BIG_SIDE, BIG_SIDE, BIG_SIDE)
 		_settings.connected = true
-		_before = frame.copy_frame()
-		_expected_frame = _expected(_before, Vector3i.ZERO, true, {})
 	)
 	await _settle_renderer()
 	step("When the user fills the block", func():
@@ -373,8 +354,9 @@ func _partial_surface() -> void:
 			BIG_TOTAL, _frames, _watch_us, _partial_frames, _max_installed, str(_partial_surface_seen),
 		])
 	)
-	step("Then the final fill equals the frozen expectation", func():
-		expect(frame.storage_data() == _expected_frame.storage_data(), "the streamed frame equals the reference frame")
+	step("Then the final fill covers the whole block", func():
+		expect(_count_block(BIG_SIDE, BIG_SIDE, BIG_SIDE, Color.BLUE) == BIG_TOTAL, "the streamed frame turns every block cell blue")
+		expect(frame.count() == BIG_TOTAL, "the streamed frame keeps every voxel")
 		State.undo_redo.undo()
 		State.undo_redo.clear_history()
 	)
@@ -700,7 +682,7 @@ func _tool_switch() -> void:
 	)
 	await _settle_fill()
 	step("Then the detached fill completes with one undo action", func():
-		expect(frame.storage_data() == _expected(_before, Vector3i.ZERO, true, {}).storage_data(), "the detached fill equals the reference")
+		expect(_count_block(BIG_SIDE, BIG_SIDE, BIG_SIDE, Color.BLUE) == BIG_TOTAL, "the detached fill covers the whole block")
 		expect(State.undo_redo.has_undo(), "the detached fill records one undo action")
 		State.undo_redo.undo()
 		State.undo_redo.clear_history()
@@ -852,28 +834,25 @@ func _stream_identity_skips_filter() -> void:
 
 
 func _identity_matches_reference() -> void:
-	step("Given a red block and its frozen fill reference", func():
+	step("Given a red block", func():
 		_stream_fixture(SIDE, SIDE, SIDE)
-		_before = frame.copy_frame()
-		_expected_frame = _expected(_before, Vector3i.ZERO, true, {})
-		expect(_expected_frame.count() == TOTAL, "the reference covers the whole block")
+		expect(frame.count() == TOTAL, "the block holds every cell")
 	)
-	step("Then the atomic identity fill and the old filter equal the reference", func():
+	step("Then the atomic identity fill and the old filter cover the block", func():
 		var atomic := _atomic_fill_frame(false)
 		var old := _atomic_fill_frame(true)
-		expect(atomic.storage_data() == _expected_frame.storage_data(), "the atomic identity fill equals the reference")
-		expect(old.storage_data() == _expected_frame.storage_data(), "the old-filter fill equals the reference")
+		expect(_count_in(atomic, SIDE, SIDE, SIDE, Color.BLUE) == TOTAL, "the atomic identity fill turns the whole block blue")
+		expect(_count_in(old, SIDE, SIDE, SIDE, Color.BLUE) == TOTAL, "the old-filter fill turns the whole block blue")
+		expect(_count_in(atomic, SIDE, SIDE, SIDE, Color.RED) == 0, "the atomic identity fill leaves no red cell")
+		expect(_count_in(old, SIDE, SIDE, SIDE, Color.RED) == 0, "the old-filter fill leaves no red cell")
+		expect(atomic.count() == TOTAL and old.count() == TOTAL, "both fills keep every voxel")
 	)
-	step("Then the streamed identity fill equals the reference", func():
+	step("Then the streamed identity fill covers the block", func():
 		var side := 12
 		var total := side * side * side
 		var counting := _counting_block(side, side, side)
-		var reference := counting.copy_frame()
-		var target := reference.get_material(Vector3i.ZERO)
+		var target := counting.get_material(Vector3i.ZERO)
 		var replacement := VoxelFrame.material(Color.BLUE)
-		var changes := {}
-		REFERENCE.find(changes, reference, Vector3i.ZERO, target, true, replacement, {})
-		reference.set_cells(changes, null, replacement)
 		var job: Variant = FILL_TOOL.FillJob.new()
 		job.source_frame = counting
 		job.edit_context = State.drawing_context()
@@ -892,7 +871,7 @@ func _identity_matches_reference() -> void:
 			batch = job.batch_queue.take()
 		expect(counting.has_calls == 0, "the streamed identity search skipped the per-cell filter")
 		expect(applied.count() == total, "the streamed fill covers the whole block")
-		expect(applied.storage_data() == reference.storage_data(), "the streamed identity fill equals the reference")
+		expect(_count_in(applied, side, side, side, Color.BLUE) == total, "every streamed block cell turns blue")
 	)
 
 

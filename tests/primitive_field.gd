@@ -19,6 +19,7 @@ func _ready() -> void:
 	test("invalid cones are refused", _validation, "validation")
 	test("a rotated box keeps its local field and bounds", _rotation, "rotation")
 	test("a rasterized box writes the expected cells", _rasterize, "rasterize")
+	test("a box primitive adds, subtracts, and intersects exactly its bounds", _rasterize_ops, "rasterize_ops")
 	test("the same request produces the same cells", _determinism, "determinism")
 
 
@@ -236,6 +237,82 @@ func _rasterize() -> void:
 		expect(changes.has(Vector3i.ZERO), "the box includes the center")
 		expect(not changes.has(Vector3i(2, 0, 0)), "the box excludes the outside cell")
 	)
+
+
+func _rasterize_ops() -> void:
+	var box := [_box_primitive(Vector3.ZERO, Vector3(2.0, 2.0, 2.0))]
+	var inside := _cube_cells(2)
+	var solid_cells := _cube_cells(4)
+	var solid := _solid_frame(4)
+	var outside := {}
+	for cell: Vector3i in solid_cells:
+		if not inside.has(cell):
+			outside[cell] = true
+	step("Then add writes exactly the cells inside the bounds", func():
+		var request := _request(box, PrimitiveField.OP_ADD, 0.0, 0.0)
+		var changes: Dictionary = PrimitiveField.rasterize(request, VoxelFrame.new())["changes"]
+		expect(changes.size() == 125, "the box adds the 125 cells inside its bounds")
+		expect(_cell_set(changes) == _cell_set(inside), "the added cells are exactly the bounds cells")
+		expect(changes[Vector3i.ZERO] == request["material"], "an added cell holds the request material")
+	)
+	step("Then subtract removes exactly those cells", func():
+		var request := _request(box, PrimitiveField.OP_SUBTRACT, 0.0, 0.0)
+		var changes: Dictionary = PrimitiveField.rasterize(request, solid)["changes"]
+		expect(changes.size() == 125, "the box removes the 125 cells inside its bounds")
+		expect(_cell_set(changes) == _cell_set(inside), "the removed cells are exactly the bounds cells")
+		var empty := true
+		for cell: Vector3i in changes:
+			empty = empty and VoxelFrame.is_empty(changes[cell])
+		expect(empty, "every removed cell is empty")
+	)
+	step("Then intersect clears every cell outside those bounds", func():
+		var request := _request(box, PrimitiveField.OP_INTERSECT, 0.0, 0.0)
+		var changes: Dictionary = PrimitiveField.rasterize(request, solid)["changes"]
+		expect(changes.size() == solid_cells.size() - 125, "intersect clears the 604 cells outside its bounds")
+		expect(_cell_set(changes) == outside, "every cell outside the bounds is cleared and no other cell changes")
+	)
+	step("Then a step of two stamps one block per sampled cell", func():
+		var request := _request(box, PrimitiveField.OP_ADD, 0.0, 0.0, 2)
+		var changes: Dictionary = PrimitiveField.rasterize(request, VoxelFrame.new())["changes"]
+		var scan: Array = PrimitiveField.scan_bounds(request)
+		var low: Vector3i = scan[0]
+		var high: Vector3i = scan[1]
+		var expected := {}
+		for x in range(low.x, high.x + 1, 2):
+			for y in range(low.y, high.y + 1, 2):
+				for z in range(low.z, high.z + 1, 2):
+					if absi(x) > 2 or absi(y) > 2 or absi(z) > 2:
+						continue
+					for dx in 2:
+						for dy in 2:
+							for dz in 2:
+								expected[Vector3i(x + dx, y + dy, z + dz)] = true
+		expect(_cell_set(changes) == expected, "the coarse step writes one block per sampled cell inside the bounds")
+		expect(changes.size() < 125, "the coarse step writes fewer cells than step one")
+	)
+
+
+func _cell_set(cells: Dictionary) -> Dictionary:
+	var result := {}
+	for cell: Vector3i in cells:
+		result[cell] = true
+	return result
+
+
+func _solid_frame(half: int) -> VoxelFrame:
+	var frame := VoxelFrame.new()
+	frame.set_cells(_cube_cells(half))
+	return frame
+
+
+func _cube_cells(half: int) -> Dictionary:
+	var cells := {}
+	var material := VoxelFrame.material(Color.WHITE)
+	for x in range(-half, half + 1):
+		for y in range(-half, half + 1):
+			for z in range(-half, half + 1):
+				cells[Vector3i(x, y, z)] = material
+	return cells
 
 
 func _determinism() -> void:

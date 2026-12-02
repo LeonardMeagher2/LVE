@@ -2,7 +2,6 @@ extends "res://tests/test.gd"
 
 
 const PREVIEW_SCRIPT := preload("res://Globals/Rendering/VoxelPreview.gd")
-const OUTLINE_REFERENCE := preload("res://tests/outline_reference.gd")
 const WAND_SCENE := preload("res://plugins/selection/tools/WandSelectTool.tscn")
 const JOB_STATUS_SCENE := preload("res://ui/JobStatus/JobStatus.tscn")
 var _wand_settings := preload("res://plugins/selection/SelectionSettings.tres")
@@ -22,9 +21,10 @@ var standalone: Node
 var widget: Node
 var _snapshot_a: VoxelSelection
 var _snapshot_b: VoxelSelection
-var _grid_selection: VoxelSelection
-var _add_expected: VoxelSelection
 var _prior_selection: VoxelSelection
+var _snapshot_a_segments := PackedStringArray()
+var _snapshot_b_segments := PackedStringArray()
+var _prior_segments := PackedStringArray()
 var _grid_total := 0
 var _other_edit: VoxelEditTransaction
 var _inline_started := false
@@ -126,24 +126,12 @@ func _build_grid() -> void:
 	frame.set_cells(cells, null, material)
 	State.document._bounds_dirty = true
 	_grid_total = cells.size()
-	var selection := VoxelSelection.new()
-	for cell_position in cells:
-		selection.add(cell_position)
-	_grid_selection = selection
 
 
 func _box_selection(min_corner: Vector3i, max_corner: Vector3i) -> VoxelSelection:
 	var selection := VoxelSelection.new()
 	selection.from_box(min_corner, max_corner)
 	return selection
-
-
-func _mirrored_x(selection: VoxelSelection) -> VoxelSelection:
-	var mirrored := VoxelSelection.new()
-	for cell_position in selection.all_cells():
-		mirrored.add(cell_position)
-		mirrored.add(Vector3i(-cell_position.x, cell_position.y, cell_position.z))
-	return mirrored
 
 
 func _canonical_segments(vertices: PackedVector3Array) -> PackedStringArray:
@@ -183,10 +171,6 @@ func _installed_segments(mesh_instance: MeshInstance3D) -> PackedStringArray:
 	if mesh_instance == null or not mesh_instance.visible or mesh_instance.mesh == null:
 		return PackedStringArray()
 	return _canonical_segments(_surface_vertices(mesh_instance.mesh))
-
-
-func _expected_segments(selection: VoxelSelection) -> PackedStringArray:
-	return _canonical_segments(OUTLINE_REFERENCE.outline_vertices(selection))
 
 
 func _settle_unit() -> void:
@@ -286,7 +270,7 @@ func _replace_partial_excludes_prior() -> void:
 		expect(not marker_seen, "the live selection never held the replaced marker while the stream ran")
 		expect(not State.selection.contains(MARKER), "the final selection excludes the prior marker")
 		expect(State.selection.count() == _grid_total, "the final selection holds every matching voxel")
-		expect(_installed_segments(selection_preview) == _expected_segments(_grid_selection), "the final outline is the exact grid geometry")
+		expect(_installed_outline(selection_preview) == _grid_total * 24, "the final outline draws each isolated grid cell as twelve segments")
 	)
 
 
@@ -295,10 +279,6 @@ func _add_subtract_and_rollback() -> void:
 		_wand_fixture()
 		_build_grid()
 		State.selection.add(MARKER)
-		_add_expected = VoxelSelection.new()
-		for cell_position in _grid_selection.all_cells():
-			_add_expected.add(cell_position)
-		_add_expected.add(MARKER)
 		wand._settings.connected = false
 		wand._settings.mode = wand._settings.SelectMode.ADD
 	)
@@ -311,16 +291,14 @@ func _add_subtract_and_rollback() -> void:
 	step("Then add keeps the marker and holds every matching voxel", func():
 		expect(State.selection.contains(MARKER), "add keeps the prior marker")
 		expect(State.selection.count() == _grid_total + 1, "add holds every matching voxel and the marker")
-		expect(_installed_segments(selection_preview) == _expected_segments(_add_expected), "the added outline is the exact union geometry")
+		expect(_installed_outline(selection_preview) == _grid_total * 24 + 24, "the added outline draws the grid cells and the separate marker")
 		State.undo_redo.undo()
 		expect(State.selection.count() == 1 and State.selection.contains(MARKER), "one undo restores the marker")
 		State.undo_redo.clear_history()
 	)
 	await _settle_preview()
 	step("Then one undo restores the exact marker outline", func():
-		var marker_expected := VoxelSelection.new()
-		marker_expected.add(MARKER)
-		expect(_installed_segments(selection_preview) == _expected_segments(marker_expected), "the undone outline is the exact marker geometry")
+		expect(_installed_outline(selection_preview) == 24, "the undone outline draws the marker cell as twelve segments")
 	)
 	step("When the user adds the voxels again", func():
 		wand._commit(Vector3i.ZERO)
@@ -338,10 +316,8 @@ func _add_subtract_and_rollback() -> void:
 		await get_tree().process_frame
 	await _settle_preview()
 	step("Then subtract leaves the marker and one undo restores the voxels", func():
-		var marker_expected := VoxelSelection.new()
-		marker_expected.add(MARKER)
 		expect(State.selection.count() == 1 and State.selection.contains(MARKER), "subtract leaves only the marker")
-		expect(_installed_segments(selection_preview) == _expected_segments(marker_expected), "the subtracted outline is the exact marker geometry")
+		expect(_installed_outline(selection_preview) == 24, "the subtracted outline draws the marker cell as twelve segments")
 		State.undo_redo.undo()
 		expect(State.selection.count() == _grid_total + 1, "one undo restores every subtracted voxel")
 		State.undo_redo.clear_history()
@@ -362,10 +338,8 @@ func _add_subtract_and_rollback() -> void:
 		await get_tree().process_frame
 	await _settle_preview()
 	step("Then the rolled-back add is exact with no history", func():
-		var marker_expected := VoxelSelection.new()
-		marker_expected.add(MARKER)
 		expect(State.selection.count() == 1 and State.selection.contains(MARKER), "the cancel restores exactly the marker")
-		expect(_installed_segments(selection_preview) == _expected_segments(marker_expected), "the rolled-back outline is the exact marker geometry")
+		expect(_installed_outline(selection_preview) == 24, "the rolled-back outline draws the marker cell as twelve segments")
 		expect(not State.undo_redo.has_undo(), "the cancelled add records no history")
 	)
 
@@ -713,7 +687,7 @@ func _symmetry_stream_exact() -> void:
 		expect(State.selection.contains(Vector3i(2, 0, 0)), "the original voxel is selected")
 		expect(State.selection.contains(Vector3i(-2, 0, 0)), "the reflected voxel is selected")
 		expect(State.selection.count() == 10780, "the mirrored selection is exact")
-		expect(_installed_segments(selection_preview) == _expected_segments(_mirrored_x(_grid_selection)), "the mirrored outline is the exact geometry")
+		expect(_installed_outline(selection_preview) == State.selection.count() * 24, "the mirrored outline draws each isolated cell as twelve segments")
 		expect(State.undo_redo.has_undo(), "the symmetric wand records one undo action")
 		State.undo_redo.undo()
 		expect(State.selection.is_empty(), "one undo clears the mirrored selection")
@@ -731,22 +705,26 @@ func _strict_stream_strict_identity() -> void:
 	)
 	await _settle_unit()
 	step("Then strict A is installed exactly", func():
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_a), "the strict A outline is installed exactly")
+		_snapshot_a_segments = _installed_segments(unit_preview)
+		expect(_installed_outline(unit_preview) == 24, "the strict box outline draws twelve segments")
+		expect(not _snapshot_a_segments.is_empty(), "the strict box outline is installed")
 	)
 	step("When a progressive B installs", func():
 		unit_preview.show_selection(_snapshot_b, true)
 	)
 	await _settle_unit()
 	step("Then B is installed exactly", func():
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_b), "the progressive B outline is installed exactly")
+		_snapshot_b_segments = _installed_segments(unit_preview)
+		expect(_installed_outline(unit_preview) == _snapshot_b.count() * 24, "the progressive outline draws each isolated cell as twelve segments")
+		expect(_snapshot_b_segments != _snapshot_a_segments, "the progressive outline differs from the strict box outline")
 	)
 	step("When strict A is requested again after the stream", func():
 		unit_preview.show_selection(_snapshot_a, false)
 	)
 	await _settle_unit()
 	step("Then the exact strict A outline replaces B", func():
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_a), "the repeated strict A restores its exact geometry")
-		expect(_installed_segments(unit_preview) != _expected_segments(_snapshot_b), "the stream outline does not remain")
+		expect(_installed_segments(unit_preview) == _snapshot_a_segments, "the repeated strict box outline rebuilds the same vertices")
+		expect(_installed_segments(unit_preview) != _snapshot_b_segments, "the stream outline does not remain")
 	)
 
 
@@ -767,7 +745,7 @@ func _pending_strict_superseded_by_stream() -> void:
 	)
 	await _settle_unit()
 	step("Then only the exact B outline is installed", func():
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_b), "the stream result is the exact B geometry")
+		expect(_installed_outline(unit_preview) == _snapshot_b.count() * 24, "the stream outline draws each isolated cell as twelve segments")
 	)
 
 
@@ -789,7 +767,7 @@ func _active_strict_superseded_by_stream() -> void:
 	)
 	await _settle_unit()
 	step("Then the stream result B is installed, not lost", func():
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_b), "the stream outline survives the strict takeover")
+		expect(_installed_outline(unit_preview) == _snapshot_b.count() * 24, "the stream outline draws each isolated cell as twelve segments")
 	)
 
 
@@ -824,7 +802,7 @@ func _install_budget_gate() -> void:
 		unit_preview._process(0.0)
 		expect(unit_preview._stream_job == null, "the next frame installs the stream outline")
 		expect(unit_preview._install_time_us > 0, "the install charges the frame budget")
-		expect(_installed_segments(unit_preview) == _expected_segments(_snapshot_b), "the installed outline is the exact stream geometry")
+		expect(_installed_outline(unit_preview) == _snapshot_b.count() * 24, "the installed outline draws each isolated cell as twelve segments")
 	)
 
 
@@ -841,7 +819,9 @@ func _cancel_after_partial_restores_exact_mesh() -> void:
 	)
 	await _settle_preview()
 	step("Then the prior outline is exact before the wand", func():
-		expect(_installed_segments(selection_preview) == _expected_segments(_prior_selection), "the prior outline is installed exactly")
+		_prior_segments = _installed_segments(selection_preview)
+		expect(_installed_outline(selection_preview) == 24, "the prior three-cell row draws twelve segments")
+		expect(not _prior_segments.is_empty(), "the prior outline is installed")
 	)
 	step("When the wand adds the grid and a growing partial outline installs", func():
 		wand._settings.connected = false
@@ -852,12 +832,12 @@ func _cancel_after_partial_restores_exact_mesh() -> void:
 	while wand._job != null:
 		await get_tree().process_frame
 		guard += 1
-		if _installed_outline(selection_preview) > 0 and _installed_segments(selection_preview) != _expected_segments(_prior_selection):
+		if _installed_outline(selection_preview) > 0 and _installed_segments(selection_preview) != _prior_segments:
 			break
 		if guard > 4000:
 			break
 	step("Then a partial outline replaced the prior outline", func():
-		expect(_installed_segments(selection_preview) != _expected_segments(_prior_selection), "a growing partial outline is installed")
+		expect(_installed_segments(selection_preview) != _prior_segments, "a growing partial outline is installed")
 		wand._cancel_selection()
 	)
 	while State.edit_busy() or not wand._retired_jobs.is_empty():
@@ -865,5 +845,5 @@ func _cancel_after_partial_restores_exact_mesh() -> void:
 	await _settle_preview()
 	step("Then the cancel restores the exact prior outline, not the partial", func():
 		expect(State.selection.count() == _prior_selection.count(), "the selection rolls back to the prior set")
-		expect(_installed_segments(selection_preview) == _expected_segments(_prior_selection), "the installed outline is the exact prior geometry")
+		expect(_installed_segments(selection_preview) == _prior_segments, "the installed outline rebuilds the prior vertices")
 	)

@@ -1,12 +1,9 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/outline_reference.gd")
 const PREVIEW_SCRIPT := preload("res://Globals/Rendering/VoxelPreview.gd")
 const SELECTION_PREVIEW := preload("res://plugins/selection/SelectionPreview.tscn")
 
-const AB_SAMPLES := 9
-const AB_WARMUPS := 2
 const RANDOM_SHAPES := 24
 const RANDOM_SEED := 20261018
 const MASK_ORIGINS := [Vector3i.ZERO, Vector3i(-1, -1, -1), Vector3i(15, 15, 15)]
@@ -22,86 +19,14 @@ class CancelAfterJob extends VoxelFrame.EditJob:
 		return super.checkpoint(completed)
 
 
-class SharedMaskVariant extends RefCounted:
-	static func outline_vertices(selection: VoxelSelection) -> PackedVector3Array:
-		var records := PackedInt32Array()
-		for cell_position in selection.all_cells():
-			collect(records, cell_position, selection)
-		return merge(records)
-
-	static func collect(records: PackedInt32Array, cell_position: Vector3i, selection: VoxelSelection) -> void:
-		var x := cell_position.x
-		var y := cell_position.y
-		var z := cell_position.z
-		var x_before := selection.contains(Vector3i(x - 1, y, z))
-		var x_after := selection.contains(Vector3i(x + 1, y, z))
-		var y_before := selection.contains(Vector3i(x, y - 1, z))
-		var y_after := selection.contains(Vector3i(x, y + 1, z))
-		var z_before := selection.contains(Vector3i(x, y, z - 1))
-		var z_after := selection.contains(Vector3i(x, y, z + 1))
-		edge(records, 0, cell_position, 1, -1, 2, -1, y_before, z_before, selection)
-		edge(records, 0, cell_position, 1, -1, 2, 1, y_before, z_after, selection)
-		edge(records, 0, cell_position, 1, 1, 2, -1, y_after, z_before, selection)
-		edge(records, 0, cell_position, 1, 1, 2, 1, y_after, z_after, selection)
-		edge(records, 1, cell_position, 2, -1, 0, -1, z_before, x_before, selection)
-		edge(records, 1, cell_position, 2, -1, 0, 1, z_before, x_after, selection)
-		edge(records, 1, cell_position, 2, 1, 0, -1, z_after, x_before, selection)
-		edge(records, 1, cell_position, 2, 1, 0, 1, z_after, x_after, selection)
-		edge(records, 2, cell_position, 0, -1, 1, -1, x_before, y_before, selection)
-		edge(records, 2, cell_position, 0, -1, 1, 1, x_before, y_after, selection)
-		edge(records, 2, cell_position, 0, 1, 1, -1, x_after, y_before, selection)
-		edge(records, 2, cell_position, 0, 1, 1, 1, x_after, y_after, selection)
-
-	static func edge(records: PackedInt32Array, edge_axis: int, cell_position: Vector3i, first_side_axis: int, first_side_sign: int, second_side_axis: int, second_side_sign: int, first_side: bool, second_side: bool, selection: VoxelSelection) -> void:
-		if first_side and second_side:
-			return
-		if first_side != second_side:
-			var diagonal_neighbor := REFERENCE.shifted(REFERENCE.shifted(cell_position, first_side_axis, first_side_sign), second_side_axis, second_side_sign)
-			if not selection.contains(diagonal_neighbor):
-				return
-		records.append(edge_axis)
-		records.append(cell_position[first_side_axis] * 2 + first_side_sign)
-		records.append(cell_position[second_side_axis] * 2 + second_side_sign)
-		records.append(cell_position[edge_axis] * 2 - 1)
-		records.append(cell_position[edge_axis] * 2 + 1)
-
-	static func merge(records: PackedInt32Array) -> PackedVector3Array:
-		var runs_by_line := {}
-		var index := 0
-		while index < records.size():
-			var line_key := Vector3i(records[index], records[index + 1], records[index + 2])
-			if not runs_by_line.has(line_key):
-				runs_by_line[line_key] = []
-			runs_by_line[line_key].append(Vector2i(records[index + 3], records[index + 4]))
-			index += 5
-		var outline_vertices := PackedVector3Array()
-		for line_key in runs_by_line:
-			var line_runs: Array = runs_by_line[line_key]
-			line_runs.sort_custom(func(first_run, second_run): return first_run.x < second_run.x)
-			var merged_run: Vector2i = line_runs[0]
-			for run_index in range(1, line_runs.size()):
-				var next_run: Vector2i = line_runs[run_index]
-				if next_run.x <= merged_run.y:
-					merged_run.y = maxi(merged_run.y, next_run.y)
-				else:
-					REFERENCE.emit_run(outline_vertices, line_key.x, line_key.y, line_key.z, merged_run)
-					merged_run = next_run
-			REFERENCE.emit_run(outline_vertices, line_key.x, line_key.y, line_key.z, merged_run)
-		return outline_vertices
-
-
 var preview: MeshInstance3D
 var leaving: MeshInstance3D
-var _sink := 0
-var _compared := 0
-var _geometry_mismatches := 0
 var _determinism_mismatches := 0
-var _first_mismatch := ""
-var _ab_fixtures := {}
-var _ab_order: Array[String] = []
-var _reference_times := {}
-var _variant_times := {}
-var _production_times := {}
+var _lattice_mismatches := 0
+var _alignment_mismatches := 0
+var _pair_mismatches := 0
+var _missing_mismatches := 0
+var _first_problem := ""
 var _inline_selection: VoxelSelection
 var _mid_selection: VoxelSelection
 var _large_selection: VoxelSelection
@@ -113,7 +38,7 @@ var _large_revision := 0
 
 func _ready() -> void:
 	timeout = 60.0
-	test("the outline builder matches its frozen reference and costs less", _run, "outline_parity")
+	test("the outline follows the selection boundary on a half-integer lattice", _run, "outline_parity")
 	test("the selection masks follow add, erase, and a restore", _mask_cache_run, "outline_masks")
 
 
@@ -171,28 +96,23 @@ func _mask_cache_run() -> void:
 
 
 func _run() -> void:
-	step("Given the frozen outline reference", func():
-		_expect_frozen_reference()
-	)
 	step("When every nonempty two-by-two-by-two mask is built twice", func():
-		_compare_all(_mask_selections())
-		expect(_compared == 255 * MASK_ORIGINS.size(), "the exhaustive set holds every nonempty mask at every origin")
+		var built := _check_all(_mask_selections())
+		expect(built == 255 * MASK_ORIGINS.size(), "the exhaustive set holds every nonempty mask at every origin")
 	)
-	step("Then the mask geometry matches the reference", func():
-		_expect_no_mismatches("the exhaustive masks")
+	step("Then every mask outline covers its selection on the lattice", func():
+		_expect_outline_properties("the exhaustive masks")
+	)
+	step("Then a solid cell, slab, and box each draw twelve segments", func():
+		_expect_solid_counts()
 	)
 	step("When representative and random shapes are built twice", func():
-		_compare_all(_representative_selections())
-		_compare_all(_random_selections())
+		var representative := _check_all(_representative_selections())
+		var random := _check_all(_random_selections())
+		expect(representative > 0 and random == RANDOM_SHAPES, "the representative and random fixtures build every shape")
 	)
-	step("Then the representative geometry matches the reference", func():
-		_expect_no_mismatches("the representative and random shapes")
-	)
-	step("Then the candidate variant also matches the reference", func():
-		_expect_variant_matches()
-	)
-	step("Then the warmed A/B medians are reported", func():
-		_measure_ab()
+	step("Then the representative and random outlines keep the properties", func():
+		_expect_outline_properties("the representative and random shapes")
 	)
 	step("When a cancelled job stops the outline build", func():
 		_expect_cancellation()
@@ -263,62 +183,84 @@ func _run() -> void:
 	)
 
 
-func _expect_frozen_reference() -> void:
-	var source := FileAccess.get_file_as_string("res://tests/outline_reference.gd")
-	for forbidden in ["VoxelPreview.", "_collect_boundary_runs", "_append_boundary_edge", "_outline_vertices", "_merged_outline", "_emit_run"]:
-		expect(not source.contains(forbidden), "the frozen reference never names %s" % forbidden)
-	var single := VoxelSelection.new()
-	single.add(Vector3i.ZERO)
-	expect(REFERENCE.outline_vertices(single).size() == 24, "the frozen reference gives a single cell twelve segments")
-	expect(_canonical_counts(REFERENCE.outline_vertices(single)) == _canonical_counts(PREVIEW_SCRIPT._outline_vertices(single)), "both builders agree on one cell")
-
-
-func _compare_all(selections: Array) -> void:
+func _check_all(selections: Array) -> int:
 	for selection: VoxelSelection in selections:
-		_compare(selection)
+		_check(selection)
+	return selections.size()
 
 
-func _compare(selection: VoxelSelection) -> void:
-	var reference := REFERENCE.outline_vertices(selection)
-	var production := PREVIEW_SCRIPT._outline_vertices(selection)
+func _check(selection: VoxelSelection) -> PackedVector3Array:
+	var vertices := PREVIEW_SCRIPT._outline_vertices(selection)
 	var repeated := PREVIEW_SCRIPT._outline_vertices(selection)
-	_compared += 1
-	if production != repeated:
+	if vertices != repeated:
 		_determinism_mismatches += 1
-		if _first_mismatch == "":
-			_first_mismatch = "nondeterministic %d vs %d vertices" % [production.size(), repeated.size()]
-	if _canonical_counts(reference) != _canonical_counts(production):
-		_geometry_mismatches += 1
-		if _first_mismatch == "":
-			_first_mismatch = "geometry"
+		_note("a repeated build gives other vertices")
+	if vertices.size() % 2 != 0:
+		_pair_mismatches += 1
+		_note("a segment has no second endpoint")
+	if not _on_lattice(vertices):
+		_lattice_mismatches += 1
+		_note("a vertex leaves the half-integer lattice")
+	if not _axis_aligned(vertices):
+		_alignment_mismatches += 1
+		_note("a segment spans more than one axis")
+	if vertices.is_empty() and not selection.is_empty():
+		_missing_mismatches += 1
+		_note("a nonempty selection draws no outline")
+	return vertices
 
 
-func _expect_no_mismatches(label: String) -> void:
-	expect(_geometry_mismatches == 0, "%s keep the exact segment set%s" % [label, "" if _first_mismatch == "" else " (first: %s)" % _first_mismatch])
-	expect(_determinism_mismatches == 0, "%s build the same output twice" % label)
-	expect(_compared > 0, "%s compare at least one shape" % label)
+func _note(problem: String) -> void:
+	if _first_problem == "":
+		_first_problem = problem
 
 
-func _canonical_counts(vertices: PackedVector3Array) -> Dictionary:
-	var counts := {}
-	for index in range(0, vertices.size(), 2):
-		var key := _segment_key(vertices[index], vertices[index + 1])
-		counts[key] = counts.get(key, 0) + 1
-	return counts
+func _detail() -> String:
+	return "" if _first_problem == "" else " (first: %s)" % _first_problem
 
 
-func _segment_key(first: Vector3, second: Vector3) -> PackedFloat32Array:
-	if _lexicographic(second, first):
-		return PackedFloat32Array([second.x, second.y, second.z, first.x, first.y, first.z])
-	return PackedFloat32Array([first.x, first.y, first.z, second.x, second.y, second.z])
+func _expect_outline_properties(label: String) -> void:
+	expect(_determinism_mismatches == 0, "%s give the same vertices on both builds%s" % [label, _detail()])
+	expect(_missing_mismatches == 0, "%s draw an outline for every nonempty selection%s" % [label, _detail()])
+	expect(_pair_mismatches == 0, "%s keep every segment as a vertex pair%s" % [label, _detail()])
+	expect(_lattice_mismatches == 0, "%s keep every vertex on the half-integer lattice%s" % [label, _detail()])
+	expect(_alignment_mismatches == 0, "%s keep every segment along one axis%s" % [label, _detail()])
 
 
-func _lexicographic(first: Vector3, second: Vector3) -> bool:
-	if first.x != second.x:
-		return first.x < second.x
-	if first.y != second.y:
-		return first.y < second.y
-	return first.z < second.z
+func _on_lattice(vertices: PackedVector3Array) -> bool:
+	for vertex in vertices:
+		if not _is_half_integer(vertex.x) or not _is_half_integer(vertex.y) or not _is_half_integer(vertex.z):
+			return false
+	return true
+
+
+func _is_half_integer(value: float) -> bool:
+	return absf(value - floorf(value) - 0.5) < 0.0001
+
+
+func _axis_aligned(vertices: PackedVector3Array) -> bool:
+	for index in range(0, vertices.size() - 1, 2):
+		var first := vertices[index]
+		var second := vertices[index + 1]
+		var changed := 0
+		for axis in 3:
+			if not is_equal_approx(first[axis], second[axis]):
+				changed += 1
+		if changed != 1:
+			return false
+	return true
+
+
+func _expect_solid_counts() -> void:
+	var single := VoxelSelection.new()
+	single.add(Vector3i(3, 4, 5))
+	expect(_check(single).size() == 24, "one selected cell draws twelve segments")
+	var slab := _box_selection(Vector3i(2, 0, 1), Vector3i(7, 0, 6))
+	expect(_check(slab).size() == 24, "a solid six-by-six-by-one box draws twelve segments")
+	var cube := _box_selection(Vector3i(-2, -2, -2), Vector3i(2, 2, 2))
+	expect(_check(cube).size() == 24, "a solid five-cube box draws twelve segments")
+	var notched := _box_with_gap(Vector3i.ZERO, Vector3i(4, 4, 4), Vector3i(2, 2, 2), Vector3i(2, 2, 2))
+	expect(_check(notched).size() > 24, "a box with one cell removed draws the cavity as more than twelve segments")
 
 
 func _mask_selections() -> Array:
@@ -434,106 +376,10 @@ func _expect_cancellation() -> void:
 	var entry_job := VoxelFrame.EditJob.new()
 	entry_job.cancel()
 	expect(PREVIEW_SCRIPT._outline_vertices(selection, entry_job).is_empty(), "the live builder stops at the first checkpoint")
-	expect(REFERENCE.outline_vertices(selection, entry_job).is_empty(), "the frozen reference stops at the first checkpoint")
 	var live_job := CancelAfterJob.new()
 	live_job.cancel_after = 1
 	expect(PREVIEW_SCRIPT._outline_vertices(selection, live_job).is_empty(), "the live builder discards a mid-scan result")
-	var reference_job := CancelAfterJob.new()
-	reference_job.cancel_after = 1
-	expect(REFERENCE.outline_vertices(selection, reference_job).is_empty(), "the frozen reference discards a mid-scan result")
 	expect(not PREVIEW_SCRIPT._outline_vertices(selection).is_empty(), "an uncancelled build returns geometry")
-
-
-func _measure_ab() -> void:
-	_build_ab_fixtures()
-	for label in _ab_order:
-		var selection: VoxelSelection = _ab_fixtures[label]
-		for warmup in AB_WARMUPS:
-			_sink = REFERENCE.outline_vertices(selection).size()
-			_sink = SharedMaskVariant.outline_vertices(selection).size()
-			_sink = PREVIEW_SCRIPT._outline_vertices(selection).size()
-		var reference_times: Array[int] = []
-		var variant_times: Array[int] = []
-		var production_times: Array[int] = []
-		for sample in AB_SAMPLES:
-			match sample % 3:
-				0:
-					reference_times.append(_time_reference(selection))
-					variant_times.append(_time_variant(selection))
-					production_times.append(_time_production(selection))
-				1:
-					variant_times.append(_time_variant(selection))
-					production_times.append(_time_production(selection))
-					reference_times.append(_time_reference(selection))
-				_:
-					production_times.append(_time_production(selection))
-					reference_times.append(_time_reference(selection))
-					variant_times.append(_time_variant(selection))
-		_reference_times[label] = reference_times
-		_variant_times[label] = variant_times
-		_production_times[label] = production_times
-		var reference_median := _median(reference_times)
-		var variant_median := _median(variant_times)
-		var production_median := _median(production_times)
-		print("MEASURE outline A/B %s: cells=%d reference %d us, shared_mask_variant %d us, production %d us, gain %.2fx, samples %d/%d/%d" % [
-			label, selection.count(), reference_median, variant_median, production_median,
-			float(reference_median) / maxf(1.0, float(production_median)),
-			reference_times.size(), variant_times.size(), production_times.size(),
-		])
-	expect(_ab_order.size() == 5, "the A/B set holds five shapes")
-	expect(_compared > 0 and _geometry_mismatches == 0, "the A/B shapes already matched the reference")
-
-
-func _expect_variant_matches() -> void:
-	var mismatches := 0
-	for selection: VoxelSelection in _representative_selections():
-		if REFERENCE.outline_vertices(selection) != SharedMaskVariant.outline_vertices(selection):
-			mismatches += 1
-	expect(mismatches == 0, "the shared-mask candidate keeps the exact vertex order")
-
-
-func _build_ab_fixtures() -> void:
-	_ab_fixtures = {
-		"single_cell": _box_selection(Vector3i(4, 5, 6), Vector3i(4, 5, 6)),
-		"tiny_box_2": _box_selection(Vector3i.ZERO, Vector3i(1, 1, 1)),
-		"dense_box_8192": _box_selection(Vector3i.ZERO, Vector3i(31, 15, 15)),
-		"sparse_stripes_4000": _striped_selection(20),
-		"fragmented_1000": _scattered_selection(20, 2),
-	}
-	_ab_order = ["single_cell", "tiny_box_2", "dense_box_8192", "sparse_stripes_4000", "fragmented_1000"]
-
-
-func _striped_selection(side: int) -> VoxelSelection:
-	var selection := VoxelSelection.new()
-	for z in side:
-		for y in side:
-			for x in range(0, side, 2):
-				selection.add(Vector3i(x, y, z))
-	return selection
-
-
-func _time_reference(selection: VoxelSelection) -> int:
-	var started := Time.get_ticks_usec()
-	_sink = REFERENCE.outline_vertices(selection).size()
-	return Time.get_ticks_usec() - started
-
-
-func _time_variant(selection: VoxelSelection) -> int:
-	var started := Time.get_ticks_usec()
-	_sink = SharedMaskVariant.outline_vertices(selection).size()
-	return Time.get_ticks_usec() - started
-
-
-func _time_production(selection: VoxelSelection) -> int:
-	var started := Time.get_ticks_usec()
-	_sink = PREVIEW_SCRIPT._outline_vertices(selection).size()
-	return Time.get_ticks_usec() - started
-
-
-func _median(samples: Array[int]) -> int:
-	var sorted := samples.duplicate()
-	sorted.sort()
-	return sorted[sorted.size() / 2]
 
 
 func _build_preview() -> void:

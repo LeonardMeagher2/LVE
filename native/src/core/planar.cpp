@@ -123,11 +123,8 @@ inline uint64_t shift_left(uint64_t p_bits, int p_shift) {
 	return p_bits << p_shift;
 }
 
-inline uint64_t shift_right_signed(uint64_t p_bits, int p_shift) {
-	if ((p_bits & 0x8000000000000000ull) == 0ull) {
-		return p_bits >> p_shift;
-	}
-	return (p_bits >> p_shift) | ~(~0ull >> p_shift);
+inline uint64_t shift_right(uint64_t p_bits, int p_shift) {
+	return p_bits >> p_shift;
 }
 
 inline Vec2 subtract(const Vec2 &p_first, const Vec2 &p_second) {
@@ -298,7 +295,7 @@ bool all_cells_isolated(const Box &p_box) {
 				continue;
 			}
 			if ((above & bit) != 0ull || (below & bit) != 0ull ||
-					(row & shift_left(bit, 1)) != 0ull || (row & shift_right_signed(bit, 1)) != 0ull) {
+					(row & shift_left(bit, 1)) != 0ull || (row & shift_right(bit, 1)) != 0ull) {
 				return false;
 			}
 		}
@@ -345,7 +342,7 @@ std::vector<Edge> edge_starts(const Box &p_box) {
 			if ((below & bit) == 0ull) {
 				starts.push_back({ cell_x + 1, cell_y + 1, 2 });
 			}
-			if ((row & shift_right_signed(bit, 1)) == 0ull) {
+			if ((row & shift_right(bit, 1)) == 0ull) {
 				starts.push_back({ cell_x, cell_y + 1, 3 });
 			}
 		}

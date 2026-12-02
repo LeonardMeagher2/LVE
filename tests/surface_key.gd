@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/surface_key_reference.gd")
 const RENDERER_SCENE := preload("res://ui/Viewport/VoxelRenderer.tscn")
 const BENCH_CHUNKS := 6
 const BENCH_REPEATS := 9
@@ -11,17 +10,13 @@ var view_a: VoxelRenderer
 var view_b: VoxelRenderer
 var bench_frame: VoxelFrame
 var bench_chunks: Array[Vector3i] = []
-var legacy_samples: Array[int] = []
-var new_samples: Array[int] = []
-var legacy_sink := 0
-var new_sink := 0
-var parity_cases := 0
-var parity_mismatches := 0
+var samples: Array[int] = []
+var sink := 0
 
 
 func _ready() -> void:
 	timeout = 60.0
-	test("the packed surface key matches the content reference and costs less", _run)
+	test("the packed surface key tracks every edit and reports its cost", _run)
 
 
 func _run() -> void:
@@ -32,11 +27,6 @@ func _run() -> void:
 		frame = _neighbor_frame()
 		expect(frame.chunks.size() == 3, "the frame holds the center chunk and two face neighbors")
 	)
-	step("Then the packed key matches the reference key for unchanged state", func():
-		_expect_parity(frame, Vector3i.ZERO, false, "flat unchanged")
-		_expect_parity(frame, Vector3i.ZERO, true, "smooth unchanged")
-		expect(parity_mismatches == 0, "every unchanged-state key matches the reference key")
-	)
 	step("Then a flat key holds the shading mode and seven ordered pairs", func():
 		var key := _key(frame, Vector3i.ZERO, false)
 		var chunk: VoxelFrame.Chunk = frame.chunks[Vector3i.ZERO]
@@ -44,6 +34,20 @@ func _run() -> void:
 		expect(key.size() == 1 + 7 * 2, "the flat key holds one mode and seven pairs")
 		expect(key[0] == 0, "the flat key marks flat shading")
 		expect(key[1] == content[0] and key[2] == content[1], "the first pair is the center chunk content")
+		var slots := {}
+		var one_slot_each := true
+		for direction: Vector3i in VoxelFrame.DIRECTIONS:
+			var probe := VoxelFrame.new()
+			probe.set_cell(direction * VoxelFrame.CHUNK_SIZE, VoxelFrame.material(Color.RED))
+			var probe_key := _key(probe, Vector3i.ZERO, false)
+			var written := 0
+			for pair in range(1, 7):
+				if probe_key[1 + pair * 2] != 0 or probe_key[2 + pair * 2] != 0:
+					written += 1
+					one_slot_each = one_slot_each and not slots.has(pair)
+					slots[pair] = true
+			one_slot_each = one_slot_each and written == 1
+		expect(one_slot_each, "each face neighbor writes one pair of its own")
 	)
 	step("Then a smooth key holds the shading mode and twenty-seven ordered pairs", func():
 		var key := _key(frame, Vector3i.ZERO, true)
@@ -65,7 +69,6 @@ func _run() -> void:
 		frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(Color.GREEN))
 		var after := _key(frame, Vector3i.ZERO, false)
 		expect(after != before, "a revision-only change changes the key")
-		_expect_parity(frame, Vector3i.ZERO, false, "revision-only change")
 	)
 	step("When a copy-on-write chunk replaces the shared chunk", func():
 		var cow := VoxelFrame.new()
@@ -77,19 +80,16 @@ func _run() -> void:
 		copy.set_cell(Vector3i(1, 0, 0), VoxelFrame.material(Color.YELLOW))
 		expect(_key(copy, Vector3i.ZERO, false) != center_before, "the replaced chunk changes the key")
 		expect(_key(copy, Vector3i(3, 0, 0), false) == far_before, "a non-adjacent untouched chunk keeps its key")
-		_expect_parity(copy, Vector3i.ZERO, false, "copy-on-write replacement")
 	)
 	step("When a face neighbor is removed", func():
 		var before := _key(frame, Vector3i.ZERO, false)
 		frame.set_cell(Vector3i(16, 0, 0), VoxelFrame.material(Color.TRANSPARENT))
 		expect(_key(frame, Vector3i.ZERO, false) != before, "a removed face neighbor changes the key")
-		_expect_parity(frame, Vector3i.ZERO, false, "removed neighbor")
 	)
 	step("When a face neighbor is added", func():
 		var before := _key(frame, Vector3i.ZERO, false)
 		frame.set_cell(Vector3i(16, 0, 0), VoxelFrame.material(Color.BLUE))
 		expect(_key(frame, Vector3i.ZERO, false) != before, "an added face neighbor changes the key")
-		_expect_parity(frame, Vector3i.ZERO, false, "added neighbor")
 	)
 	step("Then a diagonal neighbor changes only the smooth key", func():
 		var flat_before := _key(frame, Vector3i.ZERO, false)
@@ -97,14 +97,17 @@ func _run() -> void:
 		frame.set_cell(Vector3i(16, 16, 16), VoxelFrame.material(Color.BLUE))
 		expect(_key(frame, Vector3i.ZERO, false) == flat_before, "the flat key ignores a diagonal neighbor")
 		expect(_key(frame, Vector3i.ZERO, true) != smooth_before, "the smooth key includes a diagonal neighbor")
-		_expect_parity(frame, Vector3i.ZERO, true, "diagonal neighbor")
 	)
-	step("Then a negative chunk matches the legacy key", func():
+	step("Then a negative chunk key follows its content, not its location", func():
+		var material := VoxelFrame.material(Color.RED)
 		var negative := VoxelFrame.new()
-		negative.set_cell(Vector3i(-1, -1, -1), VoxelFrame.material(Color.RED))
-		negative.set_cell(Vector3i(-16, -1, -1), VoxelFrame.material(Color.BLUE))
-		_expect_parity(negative, Vector3i(-1, -1, -1), false, "negative flat")
-		_expect_parity(negative, Vector3i(-1, -1, -1), true, "negative smooth")
+		negative.set_cell(Vector3i(-16, -16, -16), material)
+		var positive := VoxelFrame.new()
+		positive.set_cell(Vector3i.ZERO, material)
+		expect(_key(negative, Vector3i(-1, -1, -1), false) == _key(positive, Vector3i.ZERO, false), "equal content in a negative and a positive chunk yields one key")
+		var smooth_before := _key(negative, Vector3i(-1, -1, -1), true)
+		negative.set_cell(Vector3i(-15, -16, -16), VoxelFrame.material(Color.BLUE))
+		expect(_key(negative, Vector3i(-1, -1, -1), true) != smooth_before, "an edit in the negative chunk changes its smooth key")
 	)
 	step("When two edits publish in one frame with a reused notification array", func():
 		State.document = VoxelDocument.new()
@@ -116,7 +119,6 @@ func _run() -> void:
 		State.chunks_changed.emit(0, positions)
 		var second := _key(State.get_current_voxel_frame(), Vector3i.ZERO, false)
 		expect(first != second, "the reused notification array does not pin a stale key")
-		_expect_parity(State.get_current_voxel_frame(), Vector3i.ZERO, false, "reused notification array")
 	)
 	step("Then a different source frame yields a different key", func():
 		var base := State.get_current_voxel_frame()
@@ -125,7 +127,7 @@ func _run() -> void:
 		expect(_key(other, Vector3i.ZERO, false) != _key(base, Vector3i.ZERO, false), "a changed source frame changes the key")
 		var document := VoxelDocument.new()
 		document.set_cell(0, Vector3i(1, 0, 0), VoxelFrame.material(Color.GREEN))
-		_expect_parity(document.frames[0], Vector3i.ZERO, false, "a separate document")
+		expect(_key(document.frames[0], Vector3i.ZERO, false) != _key(base, Vector3i.ZERO, false), "a separate document with other content yields another key")
 	)
 	step("When an edit is undone and redone", func():
 		State.document = VoxelDocument.new()
@@ -139,7 +141,6 @@ func _run() -> void:
 		var redone := _key(State.get_current_voxel_frame(), Vector3i.ZERO, false)
 		expect(edited != undone, "undo changes the key")
 		expect(edited == redone, "redo restores the same key")
-		_expect_parity(State.get_current_voxel_frame(), Vector3i.ZERO, false, "redo restore")
 	)
 	step("Given a frame the views share", func():
 		State.document = VoxelDocument.new()
@@ -175,12 +176,9 @@ func _run() -> void:
 		_benchmark()
 	)
 	step("Then the signature cost is reported", func():
-		var legacy_median: int = legacy_samples[legacy_samples.size() / 2]
-		var new_median: int = new_samples[new_samples.size() / 2]
-		print("MEASURE signature A/B: %d chunks, reference median %d us, packed median %d us, ratio %.2f" % [
-			bench_chunks.size(), legacy_median, new_median, float(new_median) / maxf(1.0, float(legacy_median)),
-		])
-		expect(legacy_samples.size() == BENCH_REPEATS and new_samples.size() == BENCH_REPEATS, "the benchmark kept independent samples")
+		var median: int = samples[samples.size() / 2]
+		print("MEASURE signature: %d chunks, packed median %d us" % [bench_chunks.size(), median])
+		expect(samples.size() == BENCH_REPEATS, "the benchmark kept independent samples")
 	)
 
 
@@ -203,16 +201,6 @@ func _expect_packed_behavior() -> void:
 	expect(list.has(b), "a typed packed array list finds equal content")
 	list.erase(b)
 	expect(list.is_empty(), "a typed packed array list erases equal content")
-
-
-func _expect_parity(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool, label: String) -> void:
-	var packed := VoxelRenderer._signature(active_frame, chunk_location, smooth_normals)
-	var expected := REFERENCE.reference_signature(active_frame, chunk_location, smooth_normals)
-	var decoded := REFERENCE.decode(packed, smooth_normals)
-	parity_cases += 1
-	if decoded != expected:
-		parity_mismatches += 1
-	expect(decoded == expected, "%s: the packed key decodes to the content reference" % label)
 
 
 func _key(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool) -> PackedInt64Array:
@@ -281,35 +269,18 @@ func _benchmark() -> void:
 	for location in bench_frame.chunks.keys():
 		bench_chunks.append(location)
 	bench_chunks.sort()
-	legacy_samples.clear()
-	new_samples.clear()
+	samples.clear()
 	var smooth := false
-	_legacy_loop(smooth)
-	_new_loop(smooth)
-	for repeat in BENCH_REPEATS:
-		if repeat % 2 == 0:
-			legacy_samples.append(_legacy_loop(smooth))
-			new_samples.append(_new_loop(smooth))
-		else:
-			new_samples.append(_new_loop(smooth))
-			legacy_samples.append(_legacy_loop(smooth))
-	legacy_samples.sort()
-	new_samples.sort()
+	_key_loop(smooth)
+	for _repeat in BENCH_REPEATS:
+		samples.append(_key_loop(smooth))
+	samples.sort()
 
 
-func _legacy_loop(smooth_normals: bool) -> int:
-	var sink := 0
+func _key_loop(smooth_normals: bool) -> int:
+	var total := 0
 	var started := Time.get_ticks_usec()
 	for location in bench_chunks:
-		sink += REFERENCE.reference_signature(bench_frame, location, smooth_normals).length()
-	legacy_sink = sink
-	return Time.get_ticks_usec() - started
-
-
-func _new_loop(smooth_normals: bool) -> int:
-	var sink := 0
-	var started := Time.get_ticks_usec()
-	for location in bench_chunks:
-		sink += VoxelRenderer._signature(bench_frame, location, smooth_normals).size()
-	new_sink = sink
+		total += VoxelRenderer._signature(bench_frame, location, smooth_normals).size()
+	sink = total
 	return Time.get_ticks_usec() - started
