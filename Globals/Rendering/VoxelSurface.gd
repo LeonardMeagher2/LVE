@@ -238,12 +238,19 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 					dbl.x = roundi(2.0 * point.x - 1.0)
 					dbl.y = roundi(2.0 * point.y - 1.0)
 				var position := Vector3.ZERO
-				if axis0 == 0:
-					position = Vector3(plane_z, point.x - 0.5, point.y - 0.5)
-				elif axis0 == 1:
-					position = Vector3(point.y - 0.5, plane_z, point.x - 0.5)
-				else:
-					position = Vector3(point.x - 0.5, point.y - 0.5, plane_z)
+				if not use_corner_table:
+					if axis0 == 0:
+						position.x = plane_z
+						position.y = point.x - 0.5
+						position.z = point.y - 0.5
+					elif axis0 == 1:
+						position.y = plane_z
+						position.x = point.y - 0.5
+						position.z = point.x - 0.5
+					else:
+						position.z = plane_z
+						position.x = point.x - 0.5
+						position.y = point.y - 0.5
 				var normal: Vector3
 				if flat:
 					normal = fallback_normal
@@ -298,6 +305,19 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 					if existing < 0:
 						existing = positions.size()
 						vertices[key] = existing
+						if use_corner_table:
+							if axis0 == 0:
+								position.x = plane_z
+								position.y = point.x - 0.5
+								position.z = point.y - 0.5
+							elif axis0 == 1:
+								position.y = plane_z
+								position.x = point.y - 0.5
+								position.z = point.x - 0.5
+							else:
+								position.z = plane_z
+								position.x = point.x - 0.5
+								position.y = point.y - 0.5
 						positions.append(position)
 						normals.append(normal)
 						if not projected:
