@@ -93,13 +93,6 @@ func run() -> void:
 	surface_arrays[Mesh.ARRAY_COLOR] = vertex_colors
 	surface_arrays[Mesh.ARRAY_INDEX] = triangle_indices
 	geometry_bytes = vertex_positions.size() * 40 + triangle_indices.size() * 4
-	if texture_materials:
-		var surface_started_us := Time.get_ticks_usec() if profile else 0
-		var surface := SURFACE.new()
-		surface.run(surface_arrays, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals)
-		if profile:
-			finish_us += Time.get_ticks_usec() - surface_started_us
-		_take_atlas(surface)
 
 
 func _take_atlas(surface) -> void:

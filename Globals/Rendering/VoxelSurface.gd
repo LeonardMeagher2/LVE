@@ -101,6 +101,7 @@ static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Array:
 	if not checkpoint.call(0):
 		return []
+	CLEANUP.profile = profile
 	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected, cell_materials)
 	if groups == null:
 		return []
@@ -191,7 +192,6 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var normals := PackedVector3Array()
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
-	CLEANUP.profile = profile
 	var protect_started := Time.get_ticks_usec()
 	var protected := _protect_groups(groups, checkpoint, raw, projected)
 	_profile_add("protect", protect_started)

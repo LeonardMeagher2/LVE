@@ -556,7 +556,9 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 
 func _snapshot_for_launch(active_frame: VoxelFrame) -> VoxelFrame:
 	if _launch_snapshot == null:
-		var started_us := Time.get_ticks_usec()
+		var started_us := 0
+		if profile_surfaces:
+			started_us = Time.get_ticks_usec()
 		_launch_snapshot = active_frame.copy_frame()
 		if profile_surfaces:
 			_profile.snapshot_us += Time.get_ticks_usec() - started_us
@@ -635,7 +637,9 @@ static func _atlas_texture(atlas_size: Vector2i, atlas_data: PackedByteArray) ->
 
 
 func _install(chunk_location: Vector3i, surface_key: PackedInt64Array, entry: Dictionary) -> void:
-	var install_started_us := Time.get_ticks_usec()
+	var install_started_us := 0
+	if profile_surfaces:
+		install_started_us = Time.get_ticks_usec()
 	var chunk_surface: ArrayMesh = entry.surface
 	if chunk_surface == null:
 		_retire(chunk_location)
