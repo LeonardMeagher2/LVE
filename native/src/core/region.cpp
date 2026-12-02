@@ -1,5 +1,7 @@
 #include "region.h"
 
+#include "chunk_coords.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -10,7 +12,6 @@ namespace lve {
 
 namespace {
 
-constexpr int32_t CHUNK_SHIFT = 4;
 constexpr int64_t CHECKPOINT_CELLS = 4096;
 
 struct CellKey {
@@ -33,16 +34,8 @@ struct CellKeyHash {
 	}
 };
 
-// Matches the arithmetic shift that GDScript applies to a negative cell.
-inline int32_t chunk_coordinate(int32_t p_cell) {
-	if (p_cell >= 0) {
-		return p_cell >> CHUNK_SHIFT;
-	}
-	return -(((-p_cell) + (REGION_CHUNK - 1)) >> CHUNK_SHIFT);
-}
-
 inline bool in_slice(const int32_t p_cell[3], int p_axis, int p_first, int p_count) {
-	if (p_axis < 0) {
+	if (p_axis < 0 || p_axis > 2) {
 		return true;
 	}
 	const int32_t layer = p_cell[p_axis];

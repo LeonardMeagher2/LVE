@@ -1,5 +1,7 @@
 #include "spray.h"
 
+#include "chunk_coords.h"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,14 +13,6 @@ namespace {
 
 inline int32_t first_offset(int32_t p_size) {
 	return -(p_size >> 1);
-}
-
-// Matches the arithmetic shift that GDScript applies to a negative cell.
-inline int32_t chunk_coordinate(int32_t p_cell) {
-	if (p_cell >= 0) {
-		return p_cell >> 4;
-	}
-	return -(((-p_cell) + (SPRAY_CHUNK - 1)) >> 4);
 }
 
 inline int32_t clamp_int(int32_t p_value, int32_t p_low, int32_t p_high) {

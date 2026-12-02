@@ -1,6 +1,6 @@
 #include "gif.h"
 
-#include <algorithm>
+#include <unordered_map>
 
 namespace lve {
 
@@ -8,7 +8,6 @@ namespace {
 
 constexpr int MAX_CODE = 4096;
 constexpr int MAX_CODE_BITS = 12;
-constexpr int TABLE_BITS = 20;
 
 class BitWriter {
 public:
@@ -49,7 +48,7 @@ bool gif_lzw_encode(const uint8_t *p_indices, int64_t p_count, int p_min_code_si
 	if (p_count < 0 || (p_count > 0 && p_indices == nullptr)) {
 		return false;
 	}
-	std::vector<int16_t> table((size_t)1 << TABLE_BITS, -1);
+	std::unordered_map<int32_t, int16_t> table;
 	BitWriter writer(r_out);
 	const int clear = 1 << p_min_code_size;
 	const int end = clear + 1;
@@ -65,9 +64,9 @@ bool gif_lzw_encode(const uint8_t *p_indices, int64_t p_count, int p_min_code_si
 	for (int64_t index = 1; index < p_count; index++) {
 		const int value = p_indices[index];
 		const int key = (prefix << 8) | value;
-		const int16_t stored = table[(size_t)key];
-		if (stored >= 0) {
-			prefix = stored;
+		const std::unordered_map<int32_t, int16_t>::const_iterator found = table.find(key);
+		if (found != table.end()) {
+			prefix = found->second;
 			continue;
 		}
 		writer.put(prefix, code_size);
@@ -75,11 +74,11 @@ bool gif_lzw_encode(const uint8_t *p_indices, int64_t p_count, int p_min_code_si
 			if (next_code == (1 << code_size) && code_size < MAX_CODE_BITS) {
 				code_size += 1;
 			}
-			table[(size_t)key] = (int16_t)next_code;
+			table.emplace(key, (int16_t)next_code);
 			next_code += 1;
 		} else {
 			writer.put(clear, code_size);
-			std::fill(table.begin(), table.end(), (int16_t)-1);
+			table.clear();
 			code_size = p_min_code_size + 1;
 			next_code = end + 1;
 		}

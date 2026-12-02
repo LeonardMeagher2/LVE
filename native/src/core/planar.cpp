@@ -146,12 +146,6 @@ inline float dot_product(const Vec2 &p_first, const Vec2 &p_second) {
 	return first + second;
 }
 
-inline float length_squared(const Vec2 &p_point) {
-	const float first = (float)((double)p_point.x * (double)p_point.x);
-	const float second = (float)((double)p_point.y * (double)p_point.y);
-	return first + second;
-}
-
 inline double orientation(const Vec2 &p_first, const Vec2 &p_second, const Vec2 &p_third) {
 	const double bx = (double)p_second.x - (double)p_first.x;
 	const double by = (double)p_second.y - (double)p_first.y;
@@ -644,7 +638,7 @@ void improve(const Loop &p_points, std::vector<int32_t> &r_indices) {
 bool triangles(const Loop &p_points, TriangulateFn p_triangulate, std::vector<int32_t> &r_indices) {
 	r_indices.clear();
 	if (unit_square(p_points)) {
-		r_indices = { 3, 0, 1, 1, 2, 3 };
+		append_unit_square_order(r_indices);
 		return true;
 	}
 	Loop turns;

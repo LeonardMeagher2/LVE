@@ -26,7 +26,6 @@ void finish_surface(
 		int p_polygon_count,
 		const float *p_points,
 		const int32_t *p_indices,
-		int p_index_count,
 		const int32_t *p_corner_ids,
 		bool p_corner_mode,
 		MeshData &r_out);

@@ -10,7 +10,7 @@ struct OutlineChunk {
 	const int32_t *grids[3] = { nullptr, nullptr, nullptr };
 };
 
-typedef bool (*OutlineCancelFn)(void *p_user);
+typedef bool (*OutlineCancelFn)(void *p_user, int64_t p_completed);
 
 bool build_outline(
 		const OutlineChunk *p_chunks,

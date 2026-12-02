@@ -100,7 +100,7 @@ void build_snapshot(
 		int z_first = 0 > -origin_z ? 0 : -origin_z;
 		int z_last = CHUNK < PADDED - origin_z ? CHUNK : PADDED - origin_z;
 
-		if (p_slice_axis >= 0) {
+		if (p_slice_axis >= 0 && p_slice_axis < 3) {
 			const int chunk_base = (p_origin_chunk[p_slice_axis] + p_offsets[neighbor_index * 3 + p_slice_axis]) * CHUNK;
 			const int local_first = p_slice_index - chunk_base;
 			const int local_last = local_first + p_slice_count;

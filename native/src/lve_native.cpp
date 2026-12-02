@@ -26,7 +26,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 3;
+constexpr int LVE_NATIVE_VERSION = 4;
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -84,7 +84,8 @@ Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const Pac
 	if (p_padded_colors.size() != expected_cells ||
 			p_padded_ids.size() != expected_cells ||
 			p_occupied_planes.size() != 3 ||
-			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE * 2) {
+			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE ||
+			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0) {
 		return result;
 	}
 
@@ -132,7 +133,7 @@ Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const Pac
 
 Array LVENative::build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const {
 	Array result;
-	if (p_offsets.size() % 3 != 0) {
+	if (p_offsets.size() % 3 != 0 || p_slice_axis < -1 || p_slice_axis > 2) {
 		return result;
 	}
 	const int neighbor_count = (int)(p_offsets.size() / 3);
@@ -290,7 +291,6 @@ Array LVENative::finish_surface(const PackedInt32Array &p_groups, const PackedIn
 			polygon_count,
 			reinterpret_cast<const float *>(p_points.ptr()),
 			p_indices.ptr(),
-			(int)index_count,
 			p_corner_mode ? p_corner_ids.ptr() : nullptr,
 			p_corner_mode,
 			mesh);
@@ -503,7 +503,8 @@ Array LVENative::build_marching(const PackedByteArray &p_occupancy, const Packed
 			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0 ||
 			p_occupied <= 0 ||
 			p_occupied >= lve::MARCH_SAMPLE_CELLS ||
-			p_dissolve_link_limit < 3) {
+			p_dissolve_link_limit < 3 ||
+			p_dissolve_link_limit > 1024) {
 		return result;
 	}
 
@@ -578,12 +579,12 @@ namespace {
 constexpr int64_t OUTLINE_MASK_SIZE = 16 * 16;
 constexpr int64_t PICK_GRID_CELLS = 16 * 16 * 16;
 
-bool outline_cancel(void *p_user) {
+bool outline_cancel(void *p_user, int64_t p_completed) {
 	const Callable *cancel = static_cast<const Callable *>(p_user);
 	if (cancel == nullptr || !cancel->is_valid()) {
 		return false;
 	}
-	const Variant value = cancel->call(0);
+	const Variant value = cancel->call(p_completed);
 	return !(bool)value;
 }
 
@@ -640,7 +641,7 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 
 Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const {
 	Array result;
-	if (p_locations.size() % 3 != 0) {
+	if (p_locations.size() % 3 != 0 || p_slice_axis < -1 || p_slice_axis > 2) {
 		return result;
 	}
 	const int chunk_count = (int)(p_locations.size() / 3);
@@ -715,7 +716,8 @@ Array LVENative::search_region(const PackedInt32Array &p_locations, const Array 
 	Array result;
 	if (p_locations.size() % 3 != 0 ||
 			p_target.size() != lve::REGION_MATERIAL_STRIDE ||
-			p_mask.size() % 3 != 0) {
+			p_mask.size() % 3 != 0 ||
+			p_slice_axis < -1 || p_slice_axis > 2) {
 		return result;
 	}
 	const int chunk_count = (int)(p_locations.size() / 3);
@@ -1637,6 +1639,9 @@ Array LVENative::dissolve_surface(const PackedVector3Array &p_positions, const P
 	const float *colors = vertex_count > 0 ? reinterpret_cast<const float *>(p_colors.ptr()) : nullptr;
 	const int32_t *materials = vertex_count > 0 ? p_materials.ptr() : nullptr;
 	const int32_t *indices = p_indices.size() > 0 ? p_indices.ptr() : nullptr;
+	if (p_link_limit < 0 || p_link_limit > 1024) {
+		return result;
+	}
 	if (!lve::dissolve_surface(positions, normals, colors, materials, vertex_count, indices, p_indices.size(), p_link_limit, p_crease_cosine, p_normal_cosine, simplified)) {
 		return result;
 	}
@@ -1857,7 +1862,7 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 			p_padded_ids.size() != expected_cells ||
 			p_occupied_planes.size() != 3 ||
 			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0 ||
-			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE * 2) {
+			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE) {
 		return result;
 	}
 
@@ -1899,7 +1904,6 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 			(int)polygons.size(),
 			plan.points.empty() ? nullptr : plan.points.data(),
 			plan.indices.empty() ? nullptr : plan.indices.data(),
-			(int)plan.indices.size(),
 			p_smooth_normals ? p_padded_ids.ptr() : nullptr,
 			p_smooth_normals,
 			mesh);

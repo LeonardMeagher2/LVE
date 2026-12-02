@@ -1,6 +1,7 @@
 #include "simplify.h"
 
 #include "dissolve_rule.h"
+#include "seam.h"
 #include "vec_math.h"
 
 #include <algorithm>
@@ -22,6 +23,8 @@ struct Mesh {
 	std::vector<int32_t> materials;
 	std::vector<int32_t> indices;
 };
+
+Mesh compact_simple(const Mesh &p_mesh, const std::vector<int32_t> &p_triangles, const std::unordered_set<int32_t> &p_removed);
 
 inline int64_t edge_key(int32_t p_first, int32_t p_second) {
 	return p_first < p_second
@@ -59,7 +62,7 @@ public:
 			}
 			triangle_normals[triangle] = -normalized(winding);
 		}
-		const std::vector<uint8_t> seam = seam_vertices(p_mesh, triangle_normals);
+		const std::vector<uint8_t> seam = seam_vertices(p_mesh.positions, p_mesh.indices, triangle_normals, crease_cosine, edges_set);
 		std::vector<int32_t> triangles = p_mesh.indices;
 		std::unordered_map<int32_t, std::vector<int32_t>> vertex_triangles;
 		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
@@ -157,7 +160,7 @@ public:
 				removed_triangles.insert((int32_t)triangle);
 			}
 		}
-		compact_mesh(p_mesh, triangles, removed_triangles, r_out);
+		r_out = compact_simple(p_mesh, triangles, removed_triangles);
 	}
 
 private:
@@ -166,65 +169,6 @@ private:
 		for (int corner = 0; corner < 3; corner++) {
 			r_vertex_triangles[p_triangles[base + (size_t)corner]].push_back(p_triangle);
 		}
-	}
-
-	std::vector<uint8_t> seam_vertices(const Mesh &p_mesh, const std::vector<Vec3> &p_triangle_normals) {
-		const size_t count = p_mesh.positions.size();
-		std::vector<uint8_t> seam(count, 0);
-		std::unordered_map<int64_t, int64_t> edges;
-		const size_t triangle_count = p_mesh.indices.size() / 3;
-		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
-			const size_t base = triangle * 3;
-			for (int corner = 0; corner < 3; corner++) {
-				const int32_t first = p_mesh.indices[base + (size_t)corner];
-				const int32_t second = p_mesh.indices[base + (size_t)((corner + 1) % 3)];
-				if (first == second) {
-					continue;
-				}
-				const int32_t low = first < second ? first : second;
-				const int32_t high = first < second ? second : first;
-				const int64_t key = ((int64_t)low << 32) | (uint32_t)high;
-				auto found = edges.find(key);
-				if (found == edges.end()) {
-					edges.emplace(key, (int64_t)triangle);
-					continue;
-				}
-				if (found->second < 0) {
-					seam[(size_t)low] = 1;
-					seam[(size_t)high] = 1;
-					continue;
-				}
-				const int64_t other = found->second;
-				if (!dissolve::cosine_allows(dot(p_triangle_normals[(size_t)other], p_triangle_normals[triangle]), crease_cosine)) {
-					seam[(size_t)low] = 1;
-					seam[(size_t)high] = 1;
-				}
-				found->second = -1;
-			}
-		}
-		for (auto &entry : edges) {
-			if (entry.second < 0) {
-				continue;
-			}
-			seam[(size_t)(entry.first >> 32)] = 1;
-			seam[(size_t)(entry.first & 0xFFFFFFFF)] = 1;
-		}
-		std::unordered_map<Vec3i, int32_t, Vec3iHash, Vec3iEqual> known;
-		for (size_t index = 0; index < p_mesh.positions.size(); index++) {
-			const Vec3i key = position_key(p_mesh.positions[index]);
-			auto found = known.find(key);
-			if (found != known.end()) {
-				seam[index] = 1;
-				seam[(size_t)found->second] = 1;
-			} else {
-				known.emplace(key, (int32_t)index);
-			}
-		}
-		edges_set.clear();
-		for (auto &entry : edges) {
-			edges_set.insert(entry.first);
-		}
-		return seam;
 	}
 
 	dissolve::Fan fan_view() const {
@@ -439,37 +383,6 @@ private:
 			added[index] = cycle[(size_t)list[index]];
 		}
 		return added;
-	}
-
-	void compact_mesh(const Mesh &p_mesh, const std::vector<int32_t> &p_triangles, const std::unordered_set<int32_t> &p_removed, Mesh &r_out) const {
-		std::vector<int32_t> kept;
-		const size_t triangle_count = p_triangles.size() / 3;
-		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
-			if (p_removed.find((int32_t)triangle) != p_removed.end()) {
-				continue;
-			}
-			kept.push_back(p_triangles[triangle * 3]);
-			kept.push_back(p_triangles[triangle * 3 + 1]);
-			kept.push_back(p_triangles[triangle * 3 + 2]);
-		}
-		std::unordered_map<int32_t, int32_t> vertex_map;
-		r_out = Mesh();
-		for (size_t index = 0; index < kept.size(); index++) {
-			const int32_t vertex = kept[index];
-			auto found = vertex_map.find(vertex);
-			if (found != vertex_map.end()) {
-				continue;
-			}
-			vertex_map.emplace(vertex, (int32_t)r_out.positions.size());
-			r_out.positions.push_back(p_mesh.positions[(size_t)vertex]);
-			r_out.normals.push_back(p_mesh.normals[(size_t)vertex]);
-			r_out.colors.push_back(p_mesh.colors[(size_t)vertex]);
-			r_out.materials.push_back(p_mesh.materials[(size_t)vertex]);
-		}
-		r_out.indices.resize(kept.size());
-		for (size_t index = 0; index < kept.size(); index++) {
-			r_out.indices[index] = vertex_map[kept[index]];
-		}
 	}
 
 	const int link_limit;

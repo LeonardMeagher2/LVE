@@ -54,12 +54,6 @@ struct VertexTable {
 		values.clear();
 	}
 
-	void clear() {
-		std::fill(slots.begin(), slots.end(), -1);
-		keys.clear();
-		values.clear();
-	}
-
 	int32_t find(const VertexKey &p_key) const {
 		const size_t mask = slots.size() - 1;
 		size_t slot = VertexKeyHash()(p_key) & mask;
@@ -122,7 +116,6 @@ void finish_surface(
 		int p_polygon_count,
 		const float *p_points,
 		const int32_t *p_indices,
-		int p_index_count,
 		const int32_t *p_corner_ids,
 		bool p_corner_mode,
 		MeshData &r_out) {
@@ -151,7 +144,7 @@ void finish_surface(
 		const FinishGroup &group = p_groups[group_index];
 		const bool flat = !p_corner_mode;
 		if (flat) {
-			vertices_table.clear();
+			vertices_table.reset();
 		}
 		const float plane_z = (float)group.depth2 * 0.5f;
 		const int plane_slot = (int)std::floor((double)group.depth2 * 0.5) + 1;

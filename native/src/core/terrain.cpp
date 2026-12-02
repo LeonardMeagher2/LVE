@@ -600,7 +600,8 @@ bool terrain_sample_map(const TerrainSampleArgs &p_args) {
 			bool has_surface = !(surface[0] == p_args.none_cell[0] && surface[1] == p_args.none_cell[1] && surface[2] == p_args.none_cell[2]);
 			if (has_surface && !tracked) {
 				int32_t next[3];
-				next_cell(surface, normal, point, next);
+				const float surface_origin[3] = { (float)surface[0], (float)surface[1], (float)surface[2] };
+				next_cell(surface, normal, surface_origin, next);
 				if (occupied_at(state, next)) {
 					has_surface = false;
 					surface[0] = p_args.none_cell[0];

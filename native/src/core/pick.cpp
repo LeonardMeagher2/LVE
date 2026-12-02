@@ -1,5 +1,7 @@
 #include "pick.h"
 
+#include "chunk_coords.h"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -9,9 +11,6 @@
 namespace lve {
 
 namespace {
-
-constexpr int32_t PICK_CHUNK = 16;
-constexpr int32_t PICK_CHUNK_SHIFT = 4;
 
 struct LocationKey {
 	int32_t x = 0;
@@ -33,14 +32,6 @@ struct LocationKeyHash {
 	}
 };
 
-// Matches the arithmetic shift that GDScript applies to a negative cell.
-inline int32_t chunk_coordinate(int32_t p_cell) {
-	if (p_cell >= 0) {
-		return p_cell >> PICK_CHUNK_SHIFT;
-	}
-	return -(((-p_cell) + (PICK_CHUNK - 1)) >> PICK_CHUNK_SHIFT);
-}
-
 bool grid_has(const std::unordered_map<LocationKey, int, LocationKeyHash> &p_chunk_index, const PickChunk *p_chunks,
 		const int32_t p_cell[3]) {
 	const int32_t chunk_x = chunk_coordinate(p_cell[0]);
@@ -52,10 +43,10 @@ bool grid_has(const std::unordered_map<LocationKey, int, LocationKeyHash> &p_chu
 		return false;
 	}
 	const PickChunk &chunk = p_chunks[found->second];
-	const int32_t local_x = p_cell[0] - chunk_x * PICK_CHUNK;
-	const int32_t local_y = p_cell[1] - chunk_y * PICK_CHUNK;
-	const int32_t local_z = p_cell[2] - chunk_z * PICK_CHUNK;
-	const int32_t slot = local_x + PICK_CHUNK * (local_y + PICK_CHUNK * local_z);
+	const int32_t local_x = p_cell[0] - chunk_x * CHUNK_SIZE;
+	const int32_t local_y = p_cell[1] - chunk_y * CHUNK_SIZE;
+	const int32_t local_z = p_cell[2] - chunk_z * CHUNK_SIZE;
+	const int32_t slot = local_x + CHUNK_SIZE * (local_y + CHUNK_SIZE * local_z);
 	if (chunk.grid != nullptr) {
 		return chunk.grid[slot] > 0;
 	}

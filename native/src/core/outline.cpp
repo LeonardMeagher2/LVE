@@ -1,5 +1,7 @@
 #include "outline.h"
 
+#include "chunk_coords.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -10,7 +12,6 @@ namespace lve {
 
 namespace {
 
-constexpr int32_t OUTLINE_CHUNK = 16;
 constexpr int32_t OUTLINE_CELL_BITS = 0xFFFF;
 
 struct CellKey {
@@ -56,10 +57,10 @@ struct OutlineState {
 
 int32_t mask_at(OutlineState &p_state, const int32_t p_location[3], int p_grid_index, const int32_t *p_own_grid,
 		int32_t p_first, int32_t p_second, int p_first_axis, int p_second_axis) {
-	if (p_first > 0 && p_first <= OUTLINE_CHUNK && p_second > 0 && p_second <= OUTLINE_CHUNK) {
-		return p_own_grid[(p_first - 1) * OUTLINE_CHUNK + (p_second - 1)];
+	if (p_first > 0 && p_first <= CHUNK_SIZE && p_second > 0 && p_second <= CHUNK_SIZE) {
+		return p_own_grid[(p_first - 1) * CHUNK_SIZE + (p_second - 1)];
 	}
-	if (p_first < 0 || p_first > OUTLINE_CHUNK + 1 || p_second < 0 || p_second > OUTLINE_CHUNK + 1) {
+	if (p_first < 0 || p_first > CHUNK_SIZE + 1 || p_second < 0 || p_second > CHUNK_SIZE + 1) {
 		return 0;
 	}
 	int32_t neighbor[3] = { p_location[0], p_location[1], p_location[2] };
@@ -67,15 +68,15 @@ int32_t mask_at(OutlineState &p_state, const int32_t p_location[3], int p_grid_i
 	int32_t second_own = p_second - 1;
 	if (p_first == 0) {
 		neighbor[p_first_axis] -= 1;
-		first_own = OUTLINE_CHUNK - 1;
-	} else if (p_first == OUTLINE_CHUNK + 1) {
+		first_own = CHUNK_SIZE - 1;
+	} else if (p_first == CHUNK_SIZE + 1) {
 		neighbor[p_first_axis] += 1;
 		first_own = 0;
 	}
 	if (p_second == 0) {
 		neighbor[p_second_axis] -= 1;
-		second_own = OUTLINE_CHUNK - 1;
-	} else if (p_second == OUTLINE_CHUNK + 1) {
+		second_own = CHUNK_SIZE - 1;
+	} else if (p_second == CHUNK_SIZE + 1) {
 		neighbor[p_second_axis] += 1;
 		second_own = 0;
 	}
@@ -85,7 +86,7 @@ int32_t mask_at(OutlineState &p_state, const int32_t p_location[3], int p_grid_i
 		return 0;
 	}
 	const int32_t *grid = p_state.chunks[found->second].grids[p_grid_index];
-	return grid[first_own * OUTLINE_CHUNK + second_own];
+	return grid[first_own * CHUNK_SIZE + second_own];
 }
 
 void collect_runs(OutlineState &p_state, int32_t p_edge_axis, int32_t p_first_coord, int32_t p_second_coord,
@@ -107,13 +108,13 @@ void collect_runs(OutlineState &p_state, int32_t p_edge_axis, int32_t p_first_co
 	}
 	std::vector<Run> &line_runs = p_state.runs[line_slot];
 	int32_t bit = 0;
-	while (bit < OUTLINE_CHUNK) {
+	while (bit < CHUNK_SIZE) {
 		if ((bits & (1 << bit)) == 0) {
 			bit += 1;
 			continue;
 		}
 		const int32_t run_start = bit;
-		while (bit + 1 < OUTLINE_CHUNK && (bits & (1 << (bit + 1))) != 0) {
+		while (bit + 1 < CHUNK_SIZE && (bits & (1 << (bit + 1))) != 0) {
 			bit += 1;
 		}
 		line_runs.push_back({ p_run_offset + run_start * 2 - 1, p_run_offset + bit * 2 + 1 });
@@ -129,26 +130,26 @@ void collect_chunk(OutlineState &p_state, const OutlineChunk &p_chunk) {
 	const int32_t offset_y = p_chunk.location[1] * 32;
 	const int32_t offset_z = p_chunk.location[2] * 32;
 
-	for (int32_t y = 0; y < OUTLINE_CHUNK; y++) {
+	for (int32_t y = 0; y < CHUNK_SIZE; y++) {
 		const int32_t py = y + 1;
-		const int32_t row = y * OUTLINE_CHUNK;
-		const bool y_inner = py > 1 && py < OUTLINE_CHUNK;
-		for (int32_t z = 0; z < OUTLINE_CHUNK; z++) {
+		const int32_t row = y * CHUNK_SIZE;
+		const bool y_inner = py > 1 && py < CHUNK_SIZE;
+		for (int32_t z = 0; z < CHUNK_SIZE; z++) {
 			const int32_t cell = x_grid[row + z];
 			if (cell == 0) {
 				continue;
 			}
 			const int32_t pz = z + 1;
-			const bool z_inner = pz > 1 && pz < OUTLINE_CHUNK;
+			const bool z_inner = pz > 1 && pz < CHUNK_SIZE;
 			for (int y_sign = -1; y_sign <= 1; y_sign += 2) {
 				const int32_t first_y = py + y_sign;
 				for (int z_sign = -1; z_sign <= 1; z_sign += 2) {
 					const int32_t second_z = pz + z_sign;
 					if (y_inner && z_inner) {
 						collect_runs(p_state, 0, offset_y + y * 2 + y_sign, offset_z + z * 2 + z_sign, offset_x, cell,
-								x_grid[(first_y - 1) * OUTLINE_CHUNK + z],
+								x_grid[(first_y - 1) * CHUNK_SIZE + z],
 								x_grid[row + second_z - 1],
-								x_grid[(first_y - 1) * OUTLINE_CHUNK + second_z - 1]);
+								x_grid[(first_y - 1) * CHUNK_SIZE + second_z - 1]);
 					} else {
 						collect_runs(p_state, 0, offset_y + y * 2 + y_sign, offset_z + z * 2 + z_sign, offset_x, cell,
 								mask_at(p_state, p_chunk.location, 0, x_grid, first_y, pz, 1, 2),
@@ -160,26 +161,26 @@ void collect_chunk(OutlineState &p_state, const OutlineChunk &p_chunk) {
 		}
 	}
 
-	for (int32_t z = 0; z < OUTLINE_CHUNK; z++) {
+	for (int32_t z = 0; z < CHUNK_SIZE; z++) {
 		const int32_t pz = z + 1;
-		const int32_t row = z * OUTLINE_CHUNK;
-		const bool z_inner = pz > 1 && pz < OUTLINE_CHUNK;
-		for (int32_t x = 0; x < OUTLINE_CHUNK; x++) {
+		const int32_t row = z * CHUNK_SIZE;
+		const bool z_inner = pz > 1 && pz < CHUNK_SIZE;
+		for (int32_t x = 0; x < CHUNK_SIZE; x++) {
 			const int32_t cell = y_grid[row + x];
 			if (cell == 0) {
 				continue;
 			}
 			const int32_t px = x + 1;
-			const bool x_inner = px > 1 && px < OUTLINE_CHUNK;
+			const bool x_inner = px > 1 && px < CHUNK_SIZE;
 			for (int z_sign = -1; z_sign <= 1; z_sign += 2) {
 				const int32_t first_z = pz + z_sign;
 				for (int x_sign = -1; x_sign <= 1; x_sign += 2) {
 					const int32_t second_x = px + x_sign;
 					if (z_inner && x_inner) {
 						collect_runs(p_state, 1, offset_z + z * 2 + z_sign, offset_x + x * 2 + x_sign, offset_y, cell,
-								y_grid[(first_z - 1) * OUTLINE_CHUNK + x],
+								y_grid[(first_z - 1) * CHUNK_SIZE + x],
 								y_grid[row + second_x - 1],
-								y_grid[(first_z - 1) * OUTLINE_CHUNK + second_x - 1]);
+								y_grid[(first_z - 1) * CHUNK_SIZE + second_x - 1]);
 					} else {
 						collect_runs(p_state, 1, offset_z + z * 2 + z_sign, offset_x + x * 2 + x_sign, offset_y, cell,
 								mask_at(p_state, p_chunk.location, 1, y_grid, first_z, px, 2, 0),
@@ -191,26 +192,26 @@ void collect_chunk(OutlineState &p_state, const OutlineChunk &p_chunk) {
 		}
 	}
 
-	for (int32_t x = 0; x < OUTLINE_CHUNK; x++) {
+	for (int32_t x = 0; x < CHUNK_SIZE; x++) {
 		const int32_t px = x + 1;
-		const int32_t row = x * OUTLINE_CHUNK;
-		const bool x_inner = px > 1 && px < OUTLINE_CHUNK;
-		for (int32_t y = 0; y < OUTLINE_CHUNK; y++) {
+		const int32_t row = x * CHUNK_SIZE;
+		const bool x_inner = px > 1 && px < CHUNK_SIZE;
+		for (int32_t y = 0; y < CHUNK_SIZE; y++) {
 			const int32_t cell = z_grid[row + y];
 			if (cell == 0) {
 				continue;
 			}
 			const int32_t py = y + 1;
-			const bool y_inner = py > 1 && py < OUTLINE_CHUNK;
+			const bool y_inner = py > 1 && py < CHUNK_SIZE;
 			for (int x_sign = -1; x_sign <= 1; x_sign += 2) {
 				const int32_t first_x = px + x_sign;
 				for (int y_sign = -1; y_sign <= 1; y_sign += 2) {
 					const int32_t second_y = py + y_sign;
 					if (x_inner && y_inner) {
 						collect_runs(p_state, 2, offset_x + x * 2 + x_sign, offset_y + y * 2 + y_sign, offset_z, cell,
-								z_grid[(first_x - 1) * OUTLINE_CHUNK + y],
+								z_grid[(first_x - 1) * CHUNK_SIZE + y],
 								z_grid[row + second_y - 1],
-								z_grid[(first_x - 1) * OUTLINE_CHUNK + second_y - 1]);
+								z_grid[(first_x - 1) * CHUNK_SIZE + second_y - 1]);
 					} else {
 						collect_runs(p_state, 2, offset_x + x * 2 + x_sign, offset_y + y * 2 + y_sign, offset_z, cell,
 								mask_at(p_state, p_chunk.location, 2, z_grid, first_x, py, 0, 1),
@@ -264,7 +265,7 @@ bool build_outline(
 		state.chunk_index.emplace(key, index);
 	}
 	for (int index = 0; index < p_chunk_count; index++) {
-		if (p_cancel != nullptr && p_cancel(p_cancel_user)) {
+		if (p_cancel != nullptr && p_cancel(p_cancel_user, (int64_t)index)) {
 			r_positions.clear();
 			return false;
 		}
@@ -274,7 +275,7 @@ bool build_outline(
 	// Line and run order follow the first appearance of each line key, as the
 	// GDScript builder does.
 	for (size_t line_slot = 0; line_slot < state.lines.size(); line_slot++) {
-		if (p_cancel != nullptr && p_cancel(p_cancel_user)) {
+		if (p_cancel != nullptr && p_cancel(p_cancel_user, (int64_t)line_slot)) {
 			r_positions.clear();
 			return false;
 		}

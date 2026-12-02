@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vec_math.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -11,11 +13,6 @@ struct PlanarLoops {
 };
 
 bool planar_loops(const int32_t *p_cells, int64_t p_count, PlanarLoops &r_out);
-
-struct Vec2 {
-	float x = 0.0f;
-	float y = 0.0f;
-};
 
 typedef std::vector<Vec2> Loop;
 

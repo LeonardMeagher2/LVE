@@ -1,6 +1,7 @@
 #include "marching.h"
 
 #include "dissolve_rule.h"
+#include "seam.h"
 #include "vec_math.h"
 
 #include <algorithm>
@@ -715,6 +716,9 @@ private:
 
 	std::vector<float> material_key(int32_t p_id) const {
 		std::vector<float> key;
+		if (p_id < 0 || p_id >= material_count) {
+			return key;
+		}
 		key.reserve((size_t)material_stride);
 		const float *base = materials + (size_t)p_id * (size_t)material_stride;
 		for (int index = 0; index < material_stride; index++) {
@@ -1228,8 +1232,6 @@ private:
 		if (length_squared(normal) < 0.0000000001f) {
 			return result;
 		}
-		const bool clean_a = p_data.labels[0] == p_data.labels[1] && p_data.labels[1] == p_data.labels[2] && p_data.labels[2] == p_data.labels[3];
-		const bool clean_b = clean_a;
 		const int first_indices[3] = { 0, 1, 2 };
 		const int second_indices[3] = { 0, 2, 3 };
 		const int third_indices[3] = { 1, 2, 3 };
@@ -1237,9 +1239,7 @@ private:
 		const int first_distinct = distinct_count(p_data.labels, first_indices, 3) + distinct_count(p_data.labels, second_indices, 3);
 		const int second_distinct = distinct_count(p_data.labels, third_indices, 3) + distinct_count(p_data.labels, fourth_indices, 3);
 		bool choose_a = true;
-		if (clean_a != clean_b) {
-			choose_a = clean_a;
-		} else if (first_distinct != second_distinct) {
+		if (first_distinct != second_distinct) {
 			choose_a = first_distinct > second_distinct;
 		} else if (p_data.sums[0] >= 0 && p_data.sums[1] >= 0 && p_data.sums[0] != p_data.sums[1]) {
 			choose_a = p_data.sums[0] < p_data.sums[1];
@@ -1836,7 +1836,7 @@ private:
 		return true;
 	}
 
-	static std::vector<float> uniform_field(const std::vector<uint8_t> &p_occupancy) {
+	static std::vector<float> uniform_field(const uint8_t *p_occupancy, int p_count) {
 		std::vector<float> field((size_t)FIELD_SIZE * FIELD_SIZE * FIELD_SIZE, 4.0f);
 		const float *distances = field_distances();
 		const int row_step = SAMPLE_SIZE;
@@ -1844,10 +1844,10 @@ private:
 		const int field_row_step = FIELD_SIZE;
 		const int field_layer_step = FIELD_SIZE * FIELD_SIZE;
 		int solid_count = 0;
-		for (size_t index = 0; index < p_occupancy.size(); index++) {
+		for (int index = 0; index < p_count; index++) {
 			solid_count += p_occupancy[index];
 		}
-		const bool skip_interior = solid_count * 4 > (int)p_occupancy.size();
+		const bool skip_interior = solid_count * 4 > p_count;
 		for (int z = 0; z < SAMPLE_SIZE; z++) {
 			for (int y = 0; y < SAMPLE_SIZE; y++) {
 				for (int x = 0; x < SAMPLE_SIZE; x++) {
@@ -1964,8 +1964,7 @@ private:
 
 	Surfaces build_surfaces() {
 		Surfaces surfaces;
-		std::vector<uint8_t> occupancy_copy(occupancy, occupancy + MARCH_SAMPLE_CELLS);
-		std::vector<float> field = uniform_field(occupancy_copy);
+		std::vector<float> field = uniform_field(occupancy, MARCH_SAMPLE_CELLS);
 		const std::array<uint8_t, 27> owners = build_owners(present);
 		const CaseTable &table = case_table();
 		for (int z = -MESH_PADDING; z <= CHUNK; z++) {
@@ -2616,65 +2615,6 @@ private:
 		return compact_mesh(p_surfaces, triangles, removed);
 	}
 
-	std::vector<uint8_t> dissolve_seam_vertices(const Surfaces &p_surfaces, const std::vector<Vec3> &p_triangle_normals) {
-		const size_t count = p_surfaces.positions.size();
-		std::vector<uint8_t> seam(count, 0);
-		std::unordered_map<int64_t, int64_t> edges;
-		const size_t triangle_count = p_surfaces.indices.size() / 3;
-		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
-			const size_t base = triangle * 3;
-			for (int corner = 0; corner < 3; corner++) {
-				const int32_t first = p_surfaces.indices[base + (size_t)corner];
-				const int32_t second = p_surfaces.indices[base + (size_t)((corner + 1) % 3)];
-				if (first == second) {
-					continue;
-				}
-				const int32_t low = first < second ? first : second;
-				const int32_t high = first < second ? second : first;
-				const int64_t key = ((int64_t)low << 32) | (uint32_t)high;
-				auto found = edges.find(key);
-				if (found == edges.end()) {
-					edges.emplace(key, (int64_t)triangle);
-					continue;
-				}
-				if (found->second < 0) {
-					seam[(size_t)low] = 1;
-					seam[(size_t)high] = 1;
-					continue;
-				}
-				const int64_t other = found->second;
-				if (!dissolve::cosine_allows(dot(p_triangle_normals[(size_t)other], p_triangle_normals[triangle]), dissolve::CREASE_COSINE)) {
-					seam[(size_t)low] = 1;
-					seam[(size_t)high] = 1;
-				}
-				found->second = -1;
-			}
-		}
-		for (auto &entry : edges) {
-			if (entry.second < 0) {
-				continue;
-			}
-			seam[(size_t)(entry.first >> 32)] = 1;
-			seam[(size_t)(entry.first & 0xFFFFFFFF)] = 1;
-		}
-		std::unordered_map<Vec3i, int32_t, Vec3iHash, Vec3iEqual> known;
-		for (size_t index = 0; index < p_surfaces.positions.size(); index++) {
-			const Vec3i key = position_key(p_surfaces.positions[index]);
-			auto found = known.find(key);
-			if (found != known.end()) {
-				seam[index] = 1;
-				seam[(size_t)found->second] = 1;
-			} else {
-				known.emplace(key, (int32_t)index);
-			}
-		}
-		dissolve_edges.clear();
-		for (auto &entry : edges) {
-			dissolve_edges.insert(entry.first);
-		}
-		return seam;
-	}
-
 	dissolve::Fan fan_view() const {
 		dissolve::Fan view;
 		view.points = dissolve_points.data();
@@ -2906,7 +2846,7 @@ private:
 			}
 			triangle_normals[triangle] = -normalized(winding);
 		}
-		const std::vector<uint8_t> seam = dissolve_seam_vertices(p_surfaces, triangle_normals);
+		const std::vector<uint8_t> seam = seam_vertices(p_surfaces.positions, p_surfaces.indices, triangle_normals, dissolve::CREASE_COSINE, dissolve_edges);
 		std::vector<int32_t> triangles = p_surfaces.indices;
 		std::unordered_map<int32_t, std::vector<int32_t>> vertex_triangles;
 		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
@@ -3046,6 +2986,13 @@ void build_marching(
 		bool p_skip_normals,
 		bool p_collect_dissolve_edges,
 		MarchingOutput &r_out) {
+	r_out = MarchingOutput();
+	if (p_occupancy == nullptr || p_material_ids == nullptr || p_materials == nullptr || p_present == nullptr) {
+		return;
+	}
+	if (p_material_stride < 1 || p_material_count < 1 || p_dissolve_link_limit < dissolve::LINK_MINIMUM) {
+		return;
+	}
 	Builder builder(p_occupancy, p_material_ids, p_materials, p_material_stride, p_material_count, p_present,
 			p_smooth_normals, p_merge_coplanar, p_dissolve_limited, p_dissolve_link_limit, p_skip_normals, p_collect_dissolve_edges);
 	builder.run(r_out);
