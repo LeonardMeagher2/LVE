@@ -324,6 +324,5 @@ func _build_atlas_uvs(vertex_materials: PackedInt32Array, materials: PackedFloat
 	atlas_orm = bake.orm.get_data()
 	atlas_emission = bake.emission.get_data()
 	return uvs
-	surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
 
 

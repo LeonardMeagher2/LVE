@@ -1725,6 +1725,9 @@ private:
 		int neighbor_bits = 0;
 		for (int corner = 0; corner < 8; corner++) {
 			const Vec3i sample = neighbor + vec3i(CORNER_OFFSETS[corner][0], CORNER_OFFSETS[corner][1], CORNER_OFFSETS[corner][2]) + vec3i(SAMPLE_PADDING, SAMPLE_PADDING, SAMPLE_PADDING);
+			if (sample.x < 0 || sample.y < 0 || sample.z < 0 || sample.x >= SAMPLE_SIZE || sample.y >= SAMPLE_SIZE || sample.z >= SAMPLE_SIZE) {
+				continue;
+			}
 			const int index = sample.x + SAMPLE_SIZE * (sample.y + SAMPLE_SIZE * sample.z);
 			if (occupancy[index] != 0) {
 				neighbor_bits |= 1 << corner;
