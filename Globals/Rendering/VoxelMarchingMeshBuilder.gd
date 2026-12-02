@@ -50,12 +50,6 @@ const PRESENT_SELF := 13
 const FIELD_RADIUS := 2
 const DEGENERATE_NORMAL_KEY := -999999
 const DISSOLVE_LINK_LIMIT := 9
-const DISSOLVE_CREASE_COSINE := 0.9063077870366499
-const DISSOLVE_NORMAL_COSINE := 0.9902680687415704
-const DISSOLVE_COLOUR_LIMIT := 0.02
-const DISSOLVE_PLANAR_LIMIT := 0.2
-const DISSOLVE_QUALITY_LIMIT := 0.022
-const DISSOLVE_AREA_LIMIT := 0.000001
 const FIELD_SIZE := SAMPLE_SIZE + FIELD_RADIUS * 2
 const FIELD_PADDING := SAMPLE_PADDING + FIELD_RADIUS
 const FIELD_CORNER_STEPS := [
@@ -68,6 +62,12 @@ const FIELD_CORNER_STEPS := [
 	FIELD_SIZE * FIELD_SIZE + FIELD_SIZE,
 	FIELD_SIZE * FIELD_SIZE + FIELD_SIZE + 1,
 ]
+
+
+enum Dissolve {
+	OFF,
+	LIMITED,
+}
 
 
 var source_frame: VoxelFrame
@@ -83,37 +83,26 @@ var enclosed_culled := false
 var worker_task_id := -1
 var profile := false
 var sample_us := 0
-var field_us := 0
 var cells_us := 0
-var cells_seen := 0
-var cells_active := 0
-var drop_us := 0
-var normals_us := 0
-var merge_us := 0
-var dissolve_us := 0
 var atlas_us := 0
 var smooth_normals := false
 var merge_coplanar := true
-var dissolve_limited := true
+var dissolve := Dissolve.LIMITED
 var dissolve_link_limit := DISSOLVE_LINK_LIMIT
 var skip_atlas := false
-var skip_normals := false
+var raw_normals := false
 var vertex_materials := PackedInt32Array()
 var material_table := PackedFloat32Array()
 var slice_axis := -1
 var slice_index := 0
 var slice_count := 1
-var per_material := false
-var hard_boundaries := false
-var ignore_materials := false
+var uniform_material := false
 var trace_native_edges := false
 var _pinned_seams: Dictionary = {}
 var _dissolve_edge_set: Dictionary = {}
 var _triangle_spread := 0.0
 var _triangle_quality := 0.0
 var _triangle_covers := false
-
-var material_groups: Array = []
 
 
 func run() -> void:
@@ -134,7 +123,7 @@ func run() -> void:
 		materials = sampled[2]
 		present = sampled[3]
 		occupied = sampled[4]
-		if ignore_materials:
+		if uniform_material:
 			material_ids.fill(0)
 			materials = VoxelFrame.material(Color.WHITE)
 	_build(occupancy, material_ids, materials, present, occupied)
@@ -243,7 +232,7 @@ func _native_surface(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 	var started := Time.get_ticks_usec() if profile else 0
 	var result: Array = LVENativeKernels.build_marching(
 		occupancy, material_ids, materials, present, occupied,
-		smooth_normals, merge_coplanar, dissolve_limited, dissolve_link_limit, skip_normals, trace_native_edges
+		smooth_normals, merge_coplanar, dissolve == Dissolve.LIMITED, dissolve_link_limit, raw_normals, trace_native_edges
 	)
 	if result.is_empty():
 		return false
@@ -260,6 +249,8 @@ func _native_surface(occupancy: PackedByteArray, material_ids: PackedInt32Array,
 		_dissolve_edge_set.clear()
 		for edge: int in native_edges:
 			_dissolve_edge_set[edge] = true
+	else:
+		_dissolve_edge_set.clear()
 	vertex_materials = native_materials
 	material_table = native_table
 	var atlas_started := Time.get_ticks_usec() if profile else 0
@@ -291,8 +282,7 @@ func _set_empty() -> void:
 	geometry_bytes = 0
 	vertex_materials = PackedInt32Array()
 	material_table = PackedFloat32Array()
-	merge_us = 0
-	dissolve_us = 0
+	_dissolve_edge_set.clear()
 
 
 func _build_atlas_uvs(vertex_materials: PackedInt32Array, materials: PackedFloat32Array) -> PackedVector2Array:

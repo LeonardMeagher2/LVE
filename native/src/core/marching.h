@@ -33,7 +33,7 @@ void build_marching(
 		bool p_merge_coplanar,
 		bool p_dissolve_limited,
 		int p_dissolve_link_limit,
-		bool p_skip_normals,
+		bool p_raw_normals,
 		bool p_collect_dissolve_edges,
 		MarchingOutput &r_out);
 

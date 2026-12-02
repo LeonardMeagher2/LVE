@@ -611,7 +611,7 @@ public:
 	Builder(const uint8_t *p_occupancy, const int32_t *p_material_ids, const float *p_materials,
 			int p_material_stride, int p_material_count, const uint8_t *p_present, bool p_smooth_normals,
 			bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit,
-			bool p_skip_normals, bool p_collect_dissolve_edges) :
+			bool p_raw_normals, bool p_collect_dissolve_edges) :
 			occupancy(p_occupancy),
 			material_ids(p_material_ids),
 			materials(p_materials),
@@ -622,7 +622,7 @@ public:
 			merge_coplanar(p_merge_coplanar),
 			dissolve_limited(p_dissolve_limited),
 			dissolve_link_limit(p_dissolve_link_limit),
-			skip_normals(p_skip_normals),
+			raw_normals(p_raw_normals),
 			collect_dissolve_edges(p_collect_dissolve_edges),
 			edge_site(vec3(0.0f, 0.0f, 0.0f)),
 			edge_label(0),
@@ -678,7 +678,7 @@ private:
 	bool merge_coplanar;
 	bool dissolve_limited;
 	int dissolve_link_limit;
-	bool skip_normals;
+	bool raw_normals;
 	bool collect_dissolve_edges;
 	std::vector<int64_t> collected_edges;
 
@@ -1994,7 +1994,7 @@ private:
 
 	Surfaces build_surfaces(Surfaces &r_ring) {
 		Surfaces surfaces;
-		const bool collect_ring = smooth_normals && !skip_normals;
+		const bool collect_ring = smooth_normals && !raw_normals;
 		std::vector<float> field = uniform_field(occupancy, MARCH_SAMPLE_CELLS);
 		const std::array<uint8_t, 27> owners = build_owners(present);
 		const CaseTable &table = case_table();
@@ -2254,7 +2254,7 @@ private:
 		}
 		std::vector<Vec3> face_normals;
 		std::unordered_map<Vec3i, Vec3, Vec3iHash, Vec3iEqual> smooth_map;
-		const bool use_smooth = smooth_normals && !p_surfaces.indices.empty() && !skip_normals;
+		const bool use_smooth = smooth_normals && !p_surfaces.indices.empty() && !raw_normals;
 		if (use_smooth) {
 			face_normals.resize(p_surfaces.indices.size() / 3);
 			auto accumulate = [&](const Surfaces &p_source, std::vector<Vec3> *r_face_normals) {
@@ -2310,7 +2310,7 @@ private:
 			const Vec3 second = p_surfaces.positions[(size_t)p_surfaces.indices[triangle + 1]];
 			const Vec3 third = p_surfaces.positions[(size_t)p_surfaces.indices[triangle + 2]];
 			Vec3 normal = p_surfaces.normals[(size_t)p_surfaces.indices[triangle]];
-			if (!skip_normals) {
+			if (!raw_normals) {
 				if (smooth_normals) {
 					normal = face_normals[triangle / 3];
 				} else {
@@ -2340,7 +2340,7 @@ private:
 			Vec3 first_normal = normal;
 			Vec3 second_normal = normal;
 			Vec3 third_normal = normal;
-			if (smooth_normals && !skip_normals) {
+			if (smooth_normals && !raw_normals) {
 				first_normal = smooth_value(smooth_map, first, normal);
 				second_normal = smooth_value(smooth_map, second, normal);
 				third_normal = smooth_value(smooth_map, third, normal);
@@ -3032,7 +3032,7 @@ void build_marching(
 		bool p_merge_coplanar,
 		bool p_dissolve_limited,
 		int p_dissolve_link_limit,
-		bool p_skip_normals,
+		bool p_raw_normals,
 		bool p_collect_dissolve_edges,
 		MarchingOutput &r_out) {
 	r_out = MarchingOutput();
@@ -3043,7 +3043,7 @@ void build_marching(
 		return;
 	}
 	Builder builder(p_occupancy, p_material_ids, p_materials, p_material_stride, p_material_count, p_present,
-			p_smooth_normals, p_merge_coplanar, p_dissolve_limited, p_dissolve_link_limit, p_skip_normals, p_collect_dissolve_edges);
+			p_smooth_normals, p_merge_coplanar, p_dissolve_limited, p_dissolve_link_limit, p_raw_normals, p_collect_dissolve_edges);
 	builder.run(r_out);
 }
 

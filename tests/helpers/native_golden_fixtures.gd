@@ -21,10 +21,10 @@ static func marching_flags() -> Array:
 		{},
 		{"smooth_normals": true},
 		{"smooth_normals": true, "skip_atlas": true},
-		{"smooth_normals": true, "dissolve_limited": false, "skip_atlas": true},
+		{"smooth_normals": true, "dissolve": VoxelMarchingMeshBuilder.Dissolve.OFF, "skip_atlas": true},
 		{"merge_coplanar": false, "skip_atlas": true},
-		{"ignore_materials": true, "skip_atlas": true},
-		{"skip_normals": true, "smooth_normals": true, "dissolve_limited": false, "skip_atlas": true},
+		{"uniform_material": true, "skip_atlas": true},
+		{"raw_normals": true, "smooth_normals": true, "dissolve": VoxelMarchingMeshBuilder.Dissolve.OFF, "skip_atlas": true},
 	]
 
 

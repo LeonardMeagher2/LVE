@@ -41,7 +41,7 @@ func before_test() -> void:
 	var merged_builder := VoxelMarchingMeshBuilder.new()
 	merged_builder.smooth_normals = true
 	merged_builder.merge_coplanar = true
-	merged_builder.dissolve_limited = false
+	merged_builder.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
 	merged_builder.source_frame = _frame
 	merged_builder.chunk_location = Vector3i.ZERO
 	merged_builder.run()
@@ -216,7 +216,7 @@ func _dissolve_sphere_seams() -> void:
 		sphere.set_cells(cells)
 		var merged_builder := VoxelMarchingMeshBuilder.new()
 		merged_builder.smooth_normals = true
-		merged_builder.dissolve_limited = false
+		merged_builder.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
 		merged_builder.source_frame = sphere
 		merged_builder.chunk_location = Vector3i.ZERO
 		merged_builder.run()

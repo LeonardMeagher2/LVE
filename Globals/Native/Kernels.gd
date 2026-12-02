@@ -127,11 +127,11 @@ static func build_surface(padded_colors: PackedColorArray, padded_ids: PackedInt
 	return []
 
 
-static func build_marching(occupancy: PackedByteArray, material_ids: PackedInt32Array, materials: PackedFloat32Array, present: PackedByteArray, occupied: int, smooth_normals: bool, merge_coplanar: bool, dissolve_limited: bool, dissolve_link_limit: int, skip_normals: bool, collect_dissolve_edges: bool) -> Array:
+static func build_marching(occupancy: PackedByteArray, material_ids: PackedInt32Array, materials: PackedFloat32Array, present: PackedByteArray, occupied: int, smooth_normals: bool, merge_coplanar: bool, dissolve_limited: bool, dissolve_link_limit: int, raw_normals: bool, collect_dissolve_edges: bool) -> Array:
 	var native: Object = _native()
 	if native == null:
 		return []
-	var result: Variant = native.call("build_marching", occupancy, material_ids, materials, present, occupied, smooth_normals, merge_coplanar, dissolve_limited, dissolve_link_limit, skip_normals, collect_dissolve_edges)
+	var result: Variant = native.call("build_marching", occupancy, material_ids, materials, present, occupied, smooth_normals, merge_coplanar, dissolve_limited, dissolve_link_limit, raw_normals, collect_dissolve_edges)
 	if result is Array:
 		return result
 	return []

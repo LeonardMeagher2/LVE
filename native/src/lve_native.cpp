@@ -38,7 +38,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_surface);
-	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "skip_normals", "collect_dissolve_edges"), &LVENative::build_marching);
+	ClassDB::bind_method(D_METHOD("build_marching", "occupancy", "material_ids", "materials", "present", "occupied", "smooth_normals", "merge_coplanar", "dissolve_limited", "dissolve_link_limit", "raw_normals", "collect_dissolve_edges"), &LVENative::build_marching);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
@@ -494,7 +494,7 @@ Array LVENative::region_polygons(const PackedInt32Array &p_cells, const PackedIn
 	return result;
 }
 
-Array LVENative::build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_skip_normals, bool p_collect_dissolve_edges) const {
+Array LVENative::build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_raw_normals, bool p_collect_dissolve_edges) const {
 	Array result;
 	if (p_occupancy.size() != lve::MARCH_SAMPLE_CELLS ||
 			p_material_ids.size() != lve::MARCH_SAMPLE_CELLS ||
@@ -520,7 +520,7 @@ Array LVENative::build_marching(const PackedByteArray &p_occupancy, const Packed
 			p_merge_coplanar,
 			p_dissolve_limited,
 			p_dissolve_link_limit,
-			p_skip_normals,
+			p_raw_normals,
 			p_collect_dissolve_edges,
 			output);
 
