@@ -47,6 +47,7 @@ func _ready() -> void:
 	test("the write compares all nine material values", _nine_values, "nine_values")
 	test("the table stays bounded under many one-cell repaints", _growth_bounded, "growth_bounded")
 	test("the no-hint baseline keeps its class through a copy", _no_hint_copy, "no_hint_copy")
+	test("a full-chunk uniform write marks the chunk as shared", _shared_flag, "shared_flag")
 
 
 func _origin(location: Vector3i) -> Vector3i:
@@ -420,6 +421,20 @@ func _final_rows(source: VoxelFrame, sequence: Array, palette: Array[PackedFloat
 		frame.set_cells(sequence[index], null, palette[index] if hint else null)
 	var chunk: VoxelFrame.Chunk = frame.chunks.values()[0]
 	return chunk.materials.size() / VoxelFrame.MATERIAL_STRIDE
+
+
+func _shared_flag() -> void:
+	step("Given an empty frame and a full-chunk uniform write", func():
+		var frame := VoxelFrame.new()
+		var material := VoxelFrame.material(Color.BLUE)
+		var cells := _pick_cells(Vector3i.ZERO, CHUNK_CELLS, 67)
+		var changed := frame.set_cells(_changes(cells, material), null, material)
+		var chunk: VoxelFrame.Chunk = frame.chunks[Vector3i.ZERO]
+		expect(changed.size() > 0, "the write reports the changed chunk")
+		expect(frame.count() == CHUNK_CELLS, "the write fills the chunk")
+		expect(chunk.shared_materials, "the full chunk shares one material row")
+		expect(_row_count(frame, Vector3i.ZERO) == 1, "the chunk holds one material row")
+	)
 
 
 func _no_hint_copy() -> void:

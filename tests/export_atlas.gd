@@ -62,6 +62,8 @@ func _run() -> void:
 			uv_grid_aligned = uv_grid_aligned and absf(point.x - roundf(point.x)) < 0.001 and absf(point.y - roundf(point.y)) < 0.001
 		expect(uv_grid_aligned, "the chart corners stay on the atlas texel grid")
 		expect(_positive_uv_areas(arrays, job.shared_atlas.size), "every box face keeps its UV orientation")
+		expect(arrays[Mesh.ARRAY_TEX_UV].size() == arrays[Mesh.ARRAY_VERTEX].size(), "the exported mesh carries one UV per vertex")
+		expect(arrays[Mesh.ARRAY_TEX_UV2] == null, "the exported mesh carries no second UV channel")
 		_expect_samples(true)
 	)
 	step("When the same frame uses smooth normals", func():
