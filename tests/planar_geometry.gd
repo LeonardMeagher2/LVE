@@ -236,7 +236,7 @@ func _count_workload() -> void:
 			if REGION._twice_area(loop) < 0.0:
 				holes += 1
 	var always := func(_progress: int) -> bool: return true
-	var protected: Dictionary = SURFACE._protect_groups(groups, always, always)
+	var protected: Dictionary = SURFACE._protect_groups(groups, always)
 	var rounds := _mirror_rounds(groups, protected)
 	counts = {
 		"groups": groups.size(),

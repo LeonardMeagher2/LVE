@@ -152,6 +152,7 @@ static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 		known_records, known_key_records, base_records,
 		VoxelPicking.NONE, origin_twice, floor_axis, floor_cell, maxi(depth, 0), cancel)
 	if native_result.size() != 13:
+		push_error("The native sample map returned no result")
 		return null
 	if int(native_result[0]) == 0:
 		return {}

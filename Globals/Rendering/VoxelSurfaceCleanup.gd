@@ -158,12 +158,12 @@ static func _protect_task(index: int, context: Dictionary) -> void:
 	context["lock"].unlock()
 
 
-static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> Dictionary:
+static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel := false) -> Dictionary:
 	var protected_positions := {}
 	var protected_planes := {}
 	var uses_planes := false
 	var work: Array = groups.values()
-	var context := {"work": work, "raw": raw, "results": {}, "lock": Mutex.new()}
+	var context := {"work": work, "results": {}, "lock": Mutex.new()}
 	if not checkpoint.call(0):
 		return {}
 	if work.size() > 1 and not profile and parallel:

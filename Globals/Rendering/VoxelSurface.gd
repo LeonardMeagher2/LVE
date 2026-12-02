@@ -178,7 +178,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var protect_started := Time.get_ticks_usec()
-	var protected := _protect_groups(groups, checkpoint, raw, projected)
+	var protected := _protect_groups(groups, checkpoint, projected)
 	_profile_add("protect", protect_started)
 	if protected.is_empty():
 		return []
@@ -365,8 +365,8 @@ static func _protect_task(index: int, context: Dictionary) -> void:
 	CLEANUP._protect_task(index, context)
 
 
-static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> Dictionary:
-	return CLEANUP._protect_groups(groups, checkpoint, raw, parallel)
+static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel := false) -> Dictionary:
+	return CLEANUP._protect_groups(groups, checkpoint, parallel)
 
 
 static func _triangulate_groups(groups: Dictionary, protected: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> bool:
