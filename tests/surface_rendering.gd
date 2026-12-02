@@ -1,14 +1,19 @@
 extends "res://tests/test.gd"
 
+const SURFACE := preload("res://Globals/Rendering/VoxelSurface.gd")
+
 var renderer: VoxelRenderer
 var first_mesh: Mesh
 var quads := 0
+var _textured_slice: VoxelMeshBuilder
+var _blocky_slice: VoxelMeshBuilder
 
 
 func _ready() -> void:
 	timeout = 30.0
 	test("surface rendering merges faces, closes chunk seams, and reuses cached frame meshes", _run)
 	test("a slice build keeps only the floor layer geometry", _slice_mesh, "slice_mesh")
+	test("a slice build with no cells on the layer returns an empty mesh", _empty_slice_mesh, "empty_slice_mesh")
 
 
 func _run() -> void:
@@ -129,6 +134,68 @@ func _slice_mesh() -> void:
 		expect(inside, "every vertex of the slab build lies between layers 1 and 3")
 		expect(_highest_vertex(slab) == 3.5, "the slab build closes on its top layer")
 	)
+
+
+func _empty_slice_mesh() -> void:
+	var frame := VoxelFrame.new()
+	frame.set_cells({
+		Vector3i(0, 0, 0): VoxelFrame.material(Color.RED),
+		Vector3i(0, 1, 0): VoxelFrame.material(Color.RED),
+	})
+	step("Given a chunk with cells but none on layer five", func():
+		expect(frame.count() == 2, "the chunk holds two cells on the other layers")
+	)
+	step("When the textured build slices layer five", func():
+		_textured_slice = _slice_builder(frame, Vector3.Axis.AXIS_Y, 5, true)
+	)
+	step("Then the textured build returns an empty mesh and a zero atlas", func():
+		var builder := _textured_slice
+		expect(builder != null, "the textured build ran")
+		if builder == null:
+			return
+		expect(builder.surface_arrays.size() == Mesh.ARRAY_MAX, "the textured build returns a full array set")
+		expect(builder.atlas_size == Vector2i.ZERO, "the textured build bakes a zero-size atlas")
+		if builder.surface_arrays.size() == Mesh.ARRAY_MAX:
+			expect(builder.surface_arrays[Mesh.ARRAY_VERTEX].size() == 0, "the textured build emits no vertex")
+			expect(builder.surface_arrays[Mesh.ARRAY_INDEX].size() == 0, "the textured build emits no triangle")
+	)
+	step("Then the textured surface reports no error for the empty layer", func():
+		var snapshot := VoxelMeshBuilder._snapshot(frame, Vector3i.ZERO, false, false, Vector3.Axis.AXIS_Y, 5, 1)
+		expect(snapshot.size() == 5, "the sliced snapshot returns its arrays")
+		if snapshot.size() != 5:
+			return
+		var surface := SURFACE.new()
+		surface.run_native(snapshot[0], snapshot[1], snapshot[2], snapshot[3], false)
+		expect(surface.error == OK, "the textured surface reports no error when the layer holds no cell")
+		if surface.error == OK:
+			expect(surface.atlas.size == Vector2i.ZERO, "the textured surface bakes no atlas for the empty layer")
+			expect(surface.arrays[Mesh.ARRAY_VERTEX].size() == 0, "the textured surface emits no vertex for the empty layer")
+	)
+	step("When the blocky build slices layer five", func():
+		_blocky_slice = _slice_builder(frame, Vector3.Axis.AXIS_Y, 5, false)
+	)
+	step("Then the blocky build returns an empty mesh", func():
+		var builder := _blocky_slice
+		expect(builder != null, "the blocky build ran")
+		if builder == null:
+			return
+		expect(builder.surface_arrays.size() == Mesh.ARRAY_MAX, "the blocky build returns a full array set")
+		expect(builder.atlas_size == Vector2i.ZERO, "the blocky build bakes no atlas")
+		if builder.surface_arrays.size() == Mesh.ARRAY_MAX:
+			expect(builder.surface_arrays[Mesh.ARRAY_VERTEX].size() == 0, "the blocky build emits no vertex")
+			expect(builder.surface_arrays[Mesh.ARRAY_INDEX].size() == 0, "the blocky build emits no triangle")
+	)
+
+
+func _slice_builder(frame: VoxelFrame, slice_axis: int, slice_index: int, texture: bool) -> VoxelMeshBuilder:
+	var builder := VoxelMeshBuilder.new()
+	builder.source_frame = frame
+	builder.chunk_location = Vector3i.ZERO
+	builder.slice_axis = slice_axis
+	builder.slice_index = slice_index
+	builder.texture_materials = texture
+	builder.run()
+	return builder
 
 
 func _highest_vertex(arrays: Array) -> float:

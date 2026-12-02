@@ -53,6 +53,12 @@ func _run() -> void:
 	step("Then the random and special searches match the reference", func():
 		_expect_no_mismatches("the random and special shapes")
 	)
+	step("When a block is searched inside and outside a slice band", func():
+		_expect_slice_band()
+	)
+	step("Then the sliced searches match the masked reference", func():
+		_expect_no_mismatches("the sliced searches")
+	)
 	step("Then the seed contract is stated", func():
 		_expect_seed_contract()
 	)
@@ -145,6 +151,49 @@ func _fail(label: String, what: String) -> void:
 func _expect_no_mismatches(label: String) -> void:
 	expect(_mismatches == 0, "%s keep the exact match set and order%s" % [label, "" if _first_mismatch == "" else " (first: %s)" % _first_mismatch])
 	expect(_compared > 0, "%s compare at least one shape" % label)
+
+
+func _expect_slice_band() -> void:
+	var cells := _block_cells(Vector3i.ZERO, Vector3i(7, 7, 7))
+	var built := _frame_of(cells)
+	var target := built.get_material(Vector3i.ZERO)
+	var band := {}
+	for cell_position: Vector3i in cells:
+		if cell_position.x >= 3 and cell_position.x < 5:
+			band[cell_position] = true
+	var cases: Array = [
+		{"label": "connected seed in band", "seed": Vector3i(3, 4, 4), "connected": true},
+		{"label": "disconnected seed in band", "seed": Vector3i(3, 4, 4), "connected": false},
+		{"label": "disconnected seed outside", "seed": Vector3i(0, 0, 0), "connected": false},
+	]
+	for fixture: Dictionary in cases:
+		var label: String = fixture["label"]
+		var seed_cell: Vector3i = fixture["seed"]
+		var connected: bool = fixture["connected"]
+		var reference := {}
+		REFERENCE.find(reference, built, seed_cell, target, connected, true, band)
+		var production := {}
+		var accepted := VoxelRegionSearch.find(production, built, seed_cell, target, connected, true, {}, null, Callable(), 0, 3, 2)
+		_compared += 1
+		if not accepted:
+			_fail(label, "the sliced search reported failure")
+			continue
+		if reference.size() != production.size():
+			_fail(label, "sliced size %d vs %d" % [reference.size(), production.size()])
+			continue
+		if reference != production:
+			_fail(label, "sliced content")
+			continue
+		if reference.keys() != production.keys():
+			_fail(label, "sliced insertion order")
+	var seed_outside := {}
+	VoxelRegionSearch.find(seed_outside, built, Vector3i(0, 0, 0), target, true, true, {}, null, Callable(), 0, 3, 2)
+	expect(seed_outside.is_empty(), "a connected search whose seed lies outside the slice band finds nothing")
+	var banded := {}
+	VoxelRegionSearch.find(banded, built, Vector3i(3, 4, 4), target, true, true, {}, null, Callable(), 0, 3, 2)
+	expect(banded.size() == 128, "the slice band holds exactly its two layers of the block")
+	expect(banded.has(Vector3i(3, 0, 0)) and banded.has(Vector3i(4, 7, 7)), "the slice band includes its first and last layer")
+	expect(not banded.has(Vector3i(2, 7, 7)) and not banded.has(Vector3i(5, 0, 0)), "the slice band excludes the layers on either side")
 
 
 func _expect_seed_contract() -> void:

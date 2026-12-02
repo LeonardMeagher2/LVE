@@ -18,6 +18,7 @@ var _detail := ""
 var _compared := 0
 var _mismatches := 0
 var _kernel_total := 0
+var _kernel_hits := 0
 
 
 func _ready() -> void:
@@ -41,6 +42,7 @@ func before_test() -> void:
 	_compared = 0
 	_mismatches = 0
 	_kernel_total = 0
+	_kernel_hits = 0
 
 
 func after_test() -> void:
@@ -48,6 +50,34 @@ func after_test() -> void:
 
 
 func always_true(_progress: int) -> bool:
+	return true
+
+
+func _steps_shaped(steps: Array) -> bool:
+	for row: Variant in steps:
+		if not (row is Dictionary):
+			return false
+		var entry: Dictionary = row
+		for key in ["anchor", "key", "point", "normal", "plane_origin", "surface", "seed", "steps"]:
+			if not entry.has(key):
+				return false
+		if not (entry["anchor"] is Vector3i) or not (entry["key"] is Vector3i):
+			return false
+		if not (entry["surface"] is Vector3i) or not (entry["seed"] is Vector3i):
+			return false
+		if not (entry["point"] is Vector3) or not (entry["normal"] is Vector3) or not (entry["plane_origin"] is Vector3):
+			return false
+		if not (entry["steps"] is int) or int(entry["steps"]) <= 0:
+			return false
+	return true
+
+
+func _loops_shaped(loops: Array) -> bool:
+	for loop: Variant in loops:
+		if not (loop is PackedVector2Array):
+			return false
+		if (loop as PackedVector2Array).is_empty():
+			return false
 	return true
 
 
@@ -65,24 +95,38 @@ func _collect_steps_parity() -> void:
 		_compared = 0
 		_mismatches = 0
 		_kernel_total = 0
+		_kernel_hits = 0
 		_detail = ""
 		for samples: Dictionary in _sample_maps:
 			for tool in [TOOL_SETTINGS.Tools.BUILD, TOOL_SETTINGS.Tools.SMOOTH, TOOL_SETTINGS.Tools.FLATTEN]:
 				for strength in [1, 2, 3, 8]:
-					var native := TerrainPrep.collect_steps(samples, tool, strength)
+					var native: Variant = TerrainPrep._native_collect_steps(samples, tool, strength)
 					LVENativeKernels.set_available_for_test(false)
 					var body := TerrainPrep.collect_steps(samples, tool, strength)
 					LVENativeKernels.reset_availability_for_test()
 					_compared += 1
-					_kernel_total += native.size()
-					if native == body:
+					if not (native is Array):
+						_mismatches += 1
+						if _detail.is_empty():
+							_detail = " (tool %d strength %d returned no kernel step list)" % [tool, strength]
+						continue
+					var kernel_steps: Array = native
+					_kernel_hits += 1
+					_kernel_total += kernel_steps.size()
+					if not _steps_shaped(kernel_steps):
+						_mismatches += 1
+						if _detail.is_empty():
+							_detail = " (tool %d strength %d returned a malformed kernel step list)" % [tool, strength]
+						continue
+					if kernel_steps == body:
 						continue
 					_mismatches += 1
 					if _detail.is_empty():
-						_detail = " (tool %d strength %d returns %d kernel steps against %d GDScript steps)" % [tool, strength, native.size(), body.size()]
+						_detail = " (tool %d strength %d returns %d kernel steps against %d GDScript steps)" % [tool, strength, kernel_steps.size(), body.size()]
 	)
 	step("Then every step list is equal", func():
 		expect(_compared == 24, "the comparison covers every tool, strength and falloff")
+		expect(_kernel_hits == _compared, "the kernel returned a shaped step list for every tool, strength and falloff")
 		expect(_kernel_total > 0, "the kernel collected steps for the maps")
 		expect(_mismatches == 0, "every collected step list matches the GDScript grouping (%d of %d mismatched)%s" % [_mismatches, _compared, _detail])
 	)
@@ -102,16 +146,23 @@ func _group_loops_parity() -> void:
 		_compared = 0
 		_mismatches = 0
 		_kernel_total = 0
+		_kernel_hits = 0
 		_detail = ""
 		for group: Dictionary in _groups.values():
 			var cells: Dictionary = group.cells
 			if cells.is_empty():
 				continue
-			var native := CLEANUP._group_loops(cells, _always)
+			var native: Array[PackedVector2Array] = CLEANUP._native_loops(cells)
 			LVENativeKernels.set_available_for_test(false)
 			var body := CLEANUP._group_loops(cells, _always)
 			LVENativeKernels.reset_availability_for_test()
 			_compared += 1
+			if native.is_empty() or not _loops_shaped(native):
+				_mismatches += 1
+				if _detail.is_empty():
+					_detail = " (plane %s returned no shaped kernel loops)" % str(group.plane)
+				continue
+			_kernel_hits += 1
 			_kernel_total += native.size()
 			if native == body:
 				continue
@@ -121,6 +172,7 @@ func _group_loops_parity() -> void:
 	)
 	step("Then every loop list is equal", func():
 		expect(_compared >= 6, "every plane and material group reached the comparison")
+		expect(_kernel_hits == _compared, "the kernel built shaped loops for every group")
 		expect(_kernel_total > 0, "the kernel built loops for the groups")
 		expect(_mismatches == 0, "every loop list matches the GDScript contours (%d of %d mismatched)%s" % [_mismatches, _compared, _detail])
 	)
@@ -139,7 +191,11 @@ func _finish_parity() -> void:
 	)
 	step("When the surface finish runs with the kernel and then with the kernel forced unavailable", func():
 		var bake_native := ATLAS.new()
-		var native_arrays: Array = SURFACE._finish(_flat_groups(_fixture["source"], _fixture["frame"]), _fixture["frame"], Vector3.ZERO, bake_native, _always, _always, false)
+		var native_groups := _flat_groups(_fixture["source"], _fixture["frame"])
+		var native_protected: Dictionary = SURFACE._protect_groups(native_groups, _always, _always, false)
+		expect(not native_protected.is_empty(), "the flat groups protect for the native finish")
+		expect(SURFACE._triangulate_groups(native_groups, native_protected, _always, _always, false), "the flat groups triangulate for the native finish")
+		var native_arrays: Array = SURFACE._native_finish(native_groups, bake_native, null, false)
 		LVENativeKernels.set_available_for_test(false)
 		var bake_body := ATLAS.new()
 		var body_arrays: Array = SURFACE._finish(_flat_groups(_fixture["source"], _fixture["frame"]), _fixture["frame"], Vector3.ZERO, bake_body, _always, _always, false)

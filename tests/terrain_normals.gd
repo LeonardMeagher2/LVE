@@ -17,6 +17,7 @@ var _viewport: SubViewport
 var _tool
 var _frame: VoxelFrame
 var _press := Vector2.ZERO
+var _burial := {}
 
 
 func _ready() -> void:
@@ -24,6 +25,7 @@ func _ready() -> void:
 	test("the native surface walk matches the GDScript walk on a rough fixture", _surface_along_parity, "surface_along_parity")
 	test("the native smooth fields match the GDScript gather for every context", _smooth_fields_parity, "smooth_fields_parity")
 	test("the native sample map matches the GDScript sample map on a rough fixture", _sample_map_parity, "sample_map_parity")
+	test("the native sample map discards a surface buried by the cell-centre step", _burial_parity, "burial_parity")
 
 
 func before_test() -> void:
@@ -55,6 +57,7 @@ func before_test() -> void:
 	terrain.add_editor_node(_tool)
 	_tool.set_process(true)
 	_frame = State.get_current_voxel_frame()
+	_burial = {}
 	camera_rig().is_orthogonal = true
 	camera_rig().set_view("top")
 	await get_tree().process_frame
@@ -238,6 +241,15 @@ func _surface_along_parity() -> void:
 				mismatches += 1
 	expect(compared > 1000, "the parity fixture compares many surface reads")
 	expect(mismatches == 0, "every native surface read matches the GDScript walk (%d of %d mismatched)" % [mismatches, compared])
+	var probe_point := Vector3(0.25, 4.75, 0.25)
+	var probe_g := probe_point + Vector3(0.5, 0.5, 0.5)
+	var probe_origin := Vector3i(floori(probe_g.x), floori(probe_g.y), floori(probe_g.z))
+	var probe_view: Array = TerrainGeometry.surface_view_for(_frame, probe_point, 8)
+	var probe_native: Variant = TerrainGeometry._native_surface_along(probe_view, probe_point, Vector3.UP, 8)
+	expect(probe_native is Vector3i, "the native surface walk returns a cell for the probe ray")
+	expect(probe_native != VoxelPicking.NONE, "the native surface walk finds a surface for the probe ray")
+	expect(probe_native == Vector3i(0, 7, 0), "the native surface walk finds the raised cell above the probe ray")
+	expect(probe_native == TerrainGeometry._surface_along_body(_frame, {}, probe_point, Vector3.UP, 8, probe_origin), "the direct kernel walk matches the GDScript walk")
 
 
 func _smooth_contexts() -> Array:
@@ -314,6 +326,32 @@ func _sample_map_parity() -> void:
 	mirror.origin_twice = Vector3i(1, 0, -3)
 	var contexts: Array = [null, VoxelFrame.EditContext.new(), mirror]
 	var center := Vector3(0.25, 4.75, 0.25)
+	var probe: Variant = TerrainPreview._native_sample_map(_frame, base, center, 4, 0.0, null, 16, {}, null, {}, 1, 0, {})
+	expect(probe is Dictionary, "the native sample map returns a table for the probe")
+	if probe is Dictionary:
+		var probe_samples: Dictionary = probe
+		expect(probe_samples.size() > 0, "the native sample map finds samples on the rough fixture")
+		var probe_surfaces := 0
+		var probe_shaped := true
+		for probe_anchor: Vector3i in probe_samples:
+			var sample: Variant = probe_samples[probe_anchor]
+			if not (sample is Dictionary):
+				probe_shaped = false
+				break
+			var probe_entry: Dictionary = sample
+			if not (probe_entry.get("surface") is Vector3i) or not (probe_entry.get("base_key") is Vector3i):
+				probe_shaped = false
+				break
+			if not (probe_entry.get("point") is Vector3) or not (probe_entry.get("normal") is Vector3):
+				probe_shaped = false
+				break
+			if not (probe_entry.get("anchor") is Vector3i):
+				probe_shaped = false
+				break
+			if probe_entry["surface"] != VoxelPicking.NONE:
+				probe_surfaces += 1
+		expect(probe_shaped, "every native sample carries a cell, vector and surface field")
+		expect(probe_surfaces > 0, "the native sample map reports a surface for some sample")
 	var compared := 0
 	var mismatches := 0
 	for radius in [1, 4, 9, 16]:
@@ -344,6 +382,65 @@ func _sample_map_parity() -> void:
 					mismatches += 1
 	expect(compared >= 40, "the sample map parity covers every radius, falloff and context")
 	expect(mismatches == 0, "every native sample map matches the GDScript sample map (%d of %d mismatched)" % [mismatches, compared])
+
+
+func _burial_parity() -> void:
+	var normal := Vector3(0.25, 1.0, 0.125)
+	var point := Vector3(0.0, -0.4375, 0.4375)
+	var frame := TerrainFrame.new()
+	frame.normal = normal
+	frame.tangent_u = normal.cross(Vector3.RIGHT).normalized()
+	frame.tangent_v = normal.cross(frame.tangent_u).normalized()
+	frame.axis = TerrainGeometry.dominant_axis(normal)
+	frame.sign = 1
+	frame.origin = point
+	frame.follows_surface = true
+	step("Given one occupied cell with an occupied cell directly above it", func():
+		expect(LVENativeKernels.probe() >= LVENativeKernels.REQUIRED_VERSION, "the native sample map is loaded")
+		expect(TerrainGeometry.cardinal_axis(normal) < 0, "the frame normal is tilted off the axes")
+		var changes := {}
+		changes[Vector3i(0, 0, 0)] = VoxelFrame.material(Color.WHITE)
+		changes[Vector3i(0, 1, 0)] = VoxelFrame.material(Color.WHITE)
+		_frame.set_cells(changes)
+		sync_viewport()
+		expect(TerrainGeometry.cell_at(point) == Vector3i.ZERO, "the sample point rounds to the occupied cell")
+		expect(TerrainGeometry.is_occupied(_frame, {}, Vector3i(0, 0, 0)), "the fixture fills the cell under the sample point")
+		expect(TerrainGeometry.is_occupied(_frame, {}, Vector3i(0, 1, 0)), "the fixture fills the cell above the surface")
+		expect(not TerrainGeometry.is_occupied(_frame, {}, Vector3i(0, 0, 1)), "the fixture leaves the sideways neighbour empty")
+		expect(TerrainGeometry.next_cell(Vector3i(0, 0, 0), normal) == Vector3i(0, 1, 0), "the cell-centre origin steps into the occupied cell above")
+		expect(TerrainGeometry.next_cell(Vector3i(0, 0, 0), normal, point) == Vector3i(0, 0, 1), "the sample point origin steps sideways into the empty cell")
+	)
+	step("When the kernel and the GDScript body build the sample map", func():
+		var native_known := {}
+		var reference_known := {}
+		var native_bases := {}
+		var reference_bases := {}
+		_burial["native"] = TerrainPreview.compute_sample_map(_frame, frame, point, 1, 0.0, null, 16, native_known, null, null, native_bases, 1, 0, {})
+		_burial["reference"] = TerrainPreview._sample_map_body(_frame, frame, point, 1, 0.0, null, 16, reference_known, null, null, reference_bases, 1, 0, {})
+		_burial["native_bases"] = native_bases
+		_burial["reference_bases"] = reference_bases
+	)
+	step("Then both discard the surface that the cell centre buries", func():
+		var native: Variant = _burial["native"]
+		var reference: Variant = _burial["reference"]
+		expect(native is Dictionary, "the kernel returns a sample table")
+		expect(reference is Dictionary, "the GDScript body returns a sample table")
+		if not (native is Dictionary) or not (reference is Dictionary):
+			return
+		var native_samples: Dictionary = native
+		var reference_samples: Dictionary = reference
+		expect(reference_samples.size() == 1, "the single disk point yields one sample")
+		expect(native_samples.size() == reference_samples.size(), "the kernel yields the same sample count as the body")
+		var anchor := Vector3i(0, 0, 0)
+		expect(reference_samples.has(anchor), "the body anchors the sample on the occupied cell")
+		expect(native_samples.has(anchor), "the kernel anchors the sample on the occupied cell")
+		if reference_samples.has(anchor):
+			expect(reference_samples[anchor]["surface"] == VoxelPicking.NONE, "the body discards the surface buried by the cell-centre step")
+		if native_samples.has(anchor):
+			expect(native_samples[anchor]["surface"] == VoxelPicking.NONE, "the kernel discards the surface buried by the cell-centre step")
+		expect(native_samples == reference_samples, "the kernel sample map equals the GDScript sample map")
+		expect(_burial["native_bases"] == _burial["reference_bases"], "both maps record the same base columns")
+	)
 
 
 func _near_cell(view: String) -> Vector3i:
