@@ -1,33 +1,33 @@
 # User flows
 
-This document follows six user actions from the pointer event to the pixels in the viewport. Each section names the GDScript methods that run and the point where the C++ extension takes over. The text also marks the steps that would collapse if a stroke became one job instead of one job per pointer sample.
+This document follows six user actions from the pointer event to the pixels in the viewport. Each section names the GDScript methods that run and the point where the C++ extension takes over. The text also marks the steps that would collapse if a stroke became one job. Today each pointer sample starts its own job.
 
 ## How to read this
 
 - Every node names a real class, method, or file. Read the code before you trust a diagram.
 - A blue node is the C++ boundary. `LVENativeKernels.<name>` is the GDScript call in `Globals/Native/Kernels.gd`. The binding is the same method in `native/src/lve_native.cpp`. The kernel is the matching function in `native/src/core/`. The next GDScript node is the return crossing.
 - An amber node repeats for each pointer sample, seed, or dab today. The planned coalescing runs it once for the whole stroke. The stroke flows carry the most amber.
-- The graphs mark no fallback node. Nine paths still keep a GDScript body. The prose names all nine: the five terrain bodies, `SprayOccupancyIndex._build_indexed`, and `VoxelSurface._finish`, `_finish_uvs`, `_group_loops`. The other kernels report an error and stop.
+- The graphs mark no fallback node. Nine paths still keep a GDScript body. The prose names all nine: the five terrain bodies, `SprayOccupancyIndex._build_indexed`, `VoxelSurface._finish`, `VoxelSurfaceUv._finish_uvs` and `VoxelSurfaceCleanup._group_loops`. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
-`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
+`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 4 today. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
 
 Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads and writes the `State` autoload, and it reaches the viewport through `State.chunks_changed` and `State.cells_changed`. A tool never holds the renderer. `VoxelRenderer` listens to those signals and owns the mesh jobs.
 
 | Flow | Entry point | Native kernels on the path |
 | --- | --- | --- |
-| Pencil stroke | `VoxelTool.handle_input` | `expand_offsets`, `apply_change_set`, `build_greedy`, `build_surface` |
+| Pencil stroke | `VoxelTool.handle_input` | `expand_offsets`, `apply_change_set`, `build_snapshot`, `build_surface`, `build_greedy` |
 | Fill and wand | `FillTool.handle_input`, `WandSelectTool.handle_input` | `search_region`, `apply_change_set`, `build_outline` |
-| Terrain drag | `TerrainTool.handle_input` | `terrain_sample_map`, `terrain_collect_steps`, `terrain_build_steps`, `terrain_smooth_fields` |
+| Terrain drag | `TerrainTool.handle_input` | `terrain_sample_map`, `terrain_surface_batch`, `terrain_surface_along`, `terrain_collect_steps`, `terrain_build_steps`, `terrain_smooth_fields` |
 | Outline and picking | `SelectionPlugin._on_selection_changed`, `VoxelPicking.start_pick` | `build_outline`, `ray_voxel` |
-| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_gif_settings` | `build_marching`, all four simplifier kernels, both `gif_*` kernels |
+| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_marching`, `build_greedy`, all four simplifier kernels, `assign_uvs`, both `gif_*` kernels |
 | Undo and redo | `State.undo`, `State.redo` | none on the restore path |
 
 ---
 
 ## 1. Pencil stroke
 
-The pointer press opens a `VoxelEditTransaction`. Each drag sample becomes a stroke segment. `StrokeTool` turns the segment into brush centers and starts a `BrushJob`. The job builds a `VoxelChangeSet` and hands it to `VoxelFrame.set_change_set`. The frame applies every chunk through `apply_change_set` in C++. Changed chunk locations go back to `StrokeTool._finish_edit`. The job publishes the edited chunks into the document frame and emits `State.chunks_changed`. `VoxelRenderer` then schedules one surface job per dirty chunk.
+The pointer press opens a `VoxelEditTransaction`. Each drag sample becomes a stroke segment. `StrokeTool` turns the segment into brush centers and starts a `BrushJob`. The job builds a `VoxelChangeSet` and hands it to `VoxelFrame.set_change_set`. The frame applies every chunk through `apply_change_set` in C++. Changed chunk locations go back to `StrokeTool._finish_edit`. That method publishes the edited chunks into the document frame and emits `State.chunks_changed`. `VoxelRenderer` then schedules one surface job per dirty chunk.
 
 The stroke write path and the draw path are separate. Read them in that order.
 
@@ -45,26 +45,33 @@ flowchart TD
   AP --> QC
   QC --> RS["StrokeTool._run_stroke"]:::perSample
   RS --> JOB["StrokeTool.BrushJob.run"]:::perSample
-  JOB --> PAT["StampPattern.build_pattern / _settings.pattern()"]
+  JOB --> PAT["StampPattern.build_pattern / _settings.pattern"]
   PAT --> BULK{"bulk_build"}
   BULK -- "true" --> AO["VoxelChangeSet.add_offsets / add_offset_ids"]
   BULK -- "false" --> AC["VoxelChangeSet.add per cell"]:::perSample
   AO --> EX["LVENativeKernels.expand_offsets"]:::native
   EX --> CS["VoxelChangeSet"]
   AC --> CS
-  CS --> SCS["VoxelFrame.set_change_set"]
+  CS --> DONE{"centers_are_final"}
+  DONE -- "true" --> SCS["VoxelFrame.set_change_set"]
+  DONE -- "false" --> EAC["VoxelFrame.EditJob.apply_change_set"]:::perSample
+  EAC --> SCS
   SCS --> FLT["VoxelChangeSet.filtered"]
   SCS --> NAT["LVENativeKernels.apply_change_set"]:::native
-  NAT --> FACE["VoxelFrame._face_bits to _touched_neighbors"]
-  FACE --> PUB["VoxelFrame.apply_published"]
+  NAT --> FACE["VoxelFrame._touched_neighbors"]
+  FACE --> SFIN["StrokeTool._finish_edit"]
+  SFIN --> PUB["VoxelFrame.apply_published"]
   PUB --> EMIT["State.chunks_changed.emit"]:::perSample
+  EMIT --> CELLS["State.cells_changed.emit"]:::perSample
 ```
 
-The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the brush is uniform and the edit context is the identity. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, surface-only paint, and mirror contexts.
+The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the edit context is the identity and the brush has no dither. The brush must also not paint only the surface. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, surface-only paint, and mirror contexts.
+
+The bulk branch writes at once and does not test `centers_are_final`. The per-cell branch reaches `EditJob.apply_change_set` while the centers are still open. That method adds the mirror cells and then calls `set_change_set`.
 
 The write itself runs per chunk. `VoxelFrame.set_change_set` loops over `changes.chunk_count()` and calls `_apply_changes_native` once for each chunk. A stroke that spans four chunks crosses into C++ four times per sample batch.
 
-`VoxelFrame.set_change_set` has no GDScript fallback. When `_apply_changes_native` returns no result, `set_change_set` reports the missing kernel and returns an empty list, at `Globals/State/Document/VoxelFrame.gd` lines 924 to 926. The write stops instead of writing the cells in GDScript.
+`VoxelFrame.set_change_set` has no GDScript fallback. When `_apply_changes_native` returns no result, `set_change_set` reports the missing kernel and returns an empty list. That code sits at `Globals/State/Document/VoxelFrame.gd` lines 924 to 926. The write stops instead of writing the cells in GDScript. A cancel checkpoint also returns an empty list. It runs before the first write for a change set of 4096 cells or more, and between chunks.
 
 ### 1.2 Changed chunks to installed surface
 
@@ -76,34 +83,45 @@ flowchart TD
   EMIT["State.chunks_changed"] --> UC["VoxelRenderer._update_chunks"]
   UC --> SCH["VoxelRenderer._schedule_update"]
   SCH --> FL["VoxelRenderer._flush_updates"]:::perSample
+  FL --> CX["VoxelFrame.crosstalk_chunks"]:::perSample
   FL --> RQ["VoxelRenderer._request"]:::perSample
+  CX --> RQ
   RQ --> SIG["VoxelRenderer._signature with Chunk.content_key"]:::perSample
   SIG --> PEND["_pending_surface_keys"]
   PEND --> US["VoxelRenderer._update_surfaces"]
   US --> LS["VoxelRenderer._launch_surface"]:::perSample
-  LS --> GB["VoxelMeshBuilder.run"]
-  LS --> MB["VoxelMarchingMeshBuilder.run"]
-  GB --> TM{"texture_materials"}
-  TM -- "true" --> NS["VoxelSurface.run_native"]
-  TM -- "false" --> NG["LVENativeKernels.build_greedy"]:::native
+  LS --> TASK["WorkerThreadPool.add_task"]
+  TASK --> GB["VoxelMeshBuilder.run"]
+  TASK --> MB["VoxelMarchingMeshBuilder.run"]
+  GB --> SNAP["LVENativeKernels.build_snapshot"]:::native
+  MB --> SMP["VoxelMarchingMeshBuilder._sample"]
+  SMP --> NM["LVENativeKernels.build_marching"]:::native
+  SNAP --> SHAPE{"snapshot has five arrays"}
+  SHAPE -- "no" --> EMPTY["VoxelMeshBuilder._clear_surface"]
+  SHAPE -- "yes" --> TM{"texture_materials and a frame"}
+  TM -- "yes" --> NS["VoxelSurface.run_native"]
+  TM -- "no" --> NG["LVENativeKernels.build_greedy"]:::native
   NS --> KS["LVENativeKernels.build_surface"]:::native
-  MB --> NM["LVENativeKernels.build_marching"]:::native
-  NG --> WTP["WorkerThreadPool surface job"]
-  KS --> WTP
-  NM --> WTP
-  WTP --> CACHE["VoxelRenderer._cache_surface"]
+  KS --> UVS["VoxelSurfaceUv._finish_uvs"]
+  NG --> CACHE["VoxelRenderer._cache_surface"]
+  NM --> CACHE
+  UVS --> CACHE
   CACHE --> GATE["_consume_inflight and _group_ready"]
   GATE --> INST["VoxelRenderer._install"]
   INST --> MI["MeshInstance3D"]
 ```
 
-`_flush_updates` calls `VoxelFrame.crosstalk_chunks` for every changed cell. With marching on, the reach is `VoxelMarchingMeshBuilder.MESH_PADDING`. A cell within that reach of a chunk face asks for up to 27 neighbor chunks. A coalesced stroke could ask once per union of the affected chunks.
+The surface job runs on a worker thread. `_update_surfaces` reaps a finished task and caches its surface. A chunk that is not ready stays in `_pending_surface_keys` until a later pass.
 
-The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the same flag for its own mask mesh only.
+`_flush_updates` calls `VoxelFrame.crosstalk_chunks` for every changed cell. With marching on, the reach is `VoxelMarchingMeshBuilder.MESH_PADDING`. A cell within that reach of a chunk face asks for its own chunk and up to seven neighbors. A coalesced stroke could ask once per union of the affected chunks.
 
-`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid and the material table. The hash is cached against `voxel_revision`, so the first request after an edit pays for the chunk and its neighbors.
+The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the flag for its solid preview from `use_material_atlas` only.
 
-`_group_ready` is the install gate. It runs only for the marching style. It holds a chunk surface back while a neighbor that shares one of its seam faces has a pending surface that is neither displayed nor cached. This keeps the seam consistent while chunks land out of order.
+`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
+
+`VoxelMeshBuilder.run` also stops early when the chunk is enclosed. The same path serves a failed `VoxelSurface.run_native` and a greedy result of the wrong shape. Each path calls `_clear_surface` and returns, so the last cached surface stays in place.
+
+`_group_ready` is the install gate. It runs only for the marching style. It holds a chunk surface back while a neighbor that shares a seam face has a pending surface. The neighbor surface is neither displayed nor cached. This keeps the seam consistent while chunks land out of order.
 
 ---
 
@@ -121,7 +139,7 @@ flowchart TD
   classDef perSample fill:#7a4a00,stroke:#452a00,color:#ffffff
 
   IN["FillTool.handle_input"] --> QS["FillTool._queue_seed"]:::perSample
-  QS --> CP["FillTool._fill_current / VoxelFrame.copy_frame"]
+  QS --> CP["FillTool._process_seeds / VoxelFrame.copy_frame"]
   CP --> FJ["FillJob.run"]:::perSample
   FJ --> FIND["VoxelRegionSearch.find"]
   FIND --> NF["VoxelRegionSearch._native_find"]
@@ -136,12 +154,15 @@ flowchart TD
   ACS --> SET
   SET --> AC["LVENativeKernels.apply_change_set"]:::native
   AC --> MARK["FillTool._mark_changed"]
-  MARK --> EMIT["FillTool._emit_chunk_notifications"]
+  MARK --> FLUSHC["FillTool._flush_chunk_notifications"]
+  FLUSHC --> EMIT["FillTool._emit_chunk_notifications"]
 ```
 
-`_queue_seed` runs once for each press and once for each `driver_fill` call. A drag adds one seed per cell through `_enqueue_seed`. Each seed starts its own `FillJob`. The coalescing plan is not identical to the stroke case here, because a fill must finish its search before the next seed can use the new state.
+`_queue_seed` runs once for each press and once for each `driver_fill` call. A drag adds one seed per cell through `_enqueue_seed`. Each seed starts its own `FillJob`. The coalescing plan is not identical to the stroke case. A fill must finish its search before the next seed can use the new state.
 
-`search_region` gathers all chunk grids into four parallel `Array`s. It builds that view on the GDScript side for every seed. That view is a per-seed cost that a stroke-level batch would not remove. The search has no GDScript fallback. A missing library fails the fill and reports an error.
+`_fill_current` stops the seed loop when the document, the frame or the revision moved. `_flush_chunk_notifications` holds a notification back until the minimum frame gap passes, unless the caller forces it.
+
+`search_region` gathers all chunk grids into four parallel `Array`s through `VoxelFrame.pack_chunks`. It builds that view on the GDScript side for every seed. That view is a per-seed cost that a stroke-level batch would not remove. The search has no GDScript fallback. A missing library fails the fill and reports an error. A cancelled search does not flush its last batch.
 
 ### 2.2 Wand to outline
 
@@ -157,10 +178,11 @@ flowchart TD
   FIND --> QUEUE["VoxelRegionSearch.BatchQueue"]:::perSample
   QUEUE --> DRAIN["WandSelectTool._drain_selection_batches"]
   DRAIN --> APPLY["VoxelSelection.add_range / erase_range"]
-  APPLY --> SIG["State.selection_changed.emit"]
+  APPLY --> PUB["WandSelectTool._publish_selection"]
+  PUB --> SIG["State.selection_changed.emit"]
   SIG --> PLUG["SelectionPlugin._on_selection_changed"]
   PLUG --> SHOW["VoxelPreview.show_selection"]
-  SHOW --> MASKS["VoxelSelection.mask_chunks"]
+  SHOW --> MASKS["VoxelSelection.mask_snapshot"]
   MASKS --> OUT["LVENativeKernels.build_outline"]:::native
   OUT --> MESH["VoxelPreview._install_surface"]
 ```
@@ -173,7 +195,11 @@ flowchart TD
 
 `TerrainTool` builds a `TerrainFrame` from the surface under the pointer. Each dab prepares a footprint of samples, groups them into steps, and writes cells. `TerrainPreview.compute_sample_map` decides the surface under every sample. The build tool then walks the steps in C++ through `terrain_build_steps`, when the library is present. The smooth tool uses a different path: `TerrainPreview.compute_smooth_fields` and `terrain_smooth_fields`.
 
-Five terrain paths keep a GDScript body next to the kernel. They are the sample map, the smooth fields, the step grouping, the step walk, and the single surface walk. `TerrainPreview._native_sample_map`, `TerrainPreview._native_smooth_fields`, `TerrainGeometry._native_surface_along` and `TerrainTool._apply_build_samples_native` return `null` or `0` when the kernel cannot serve the call, and the body then runs. `TerrainPrep.collect_steps` runs its own loop when `_native_collect_steps` returns `null`.
+Five terrain paths keep a GDScript body next to the kernel. They are the sample map, the smooth fields, the step grouping, the step walk, and the single surface walk. `TerrainPreview._native_sample_map`, `TerrainPreview._native_smooth_fields`, `TerrainGeometry._native_surface_along` and `TerrainTickJob._apply_build_samples_native` return `null` or `0` when the kernel cannot serve the call. The body then runs: `TerrainPreview._sample_map_body`, `TerrainPreview._smooth_fields_body`, `TerrainGeometry._surface_along_body` or `TerrainTickJob._apply_samples_body`. `TerrainPrep.collect_steps` runs its own loop when `_native_collect_steps` returns `null`. The surface walk also reaches `TerrainGeometry.surface_batch` and `TerrainGeometry.surface_along_view`, which call `terrain_surface_batch` and `terrain_surface_along`.
+
+`TerrainPreview.SurfaceCache` holds the known surface of an anchor and of a column. `compute_sample_map` packs both caches for the kernel. `_native_sample_map` writes a new base entry into the cache it is given. A dab reuses the cache of the stroke, so it does not repack stroke-long state. The native sample call serves only a call without a query context. Both production callers pass none.
+
+A sample record also carries a seed. The build-step bounds include the seed only when the surface is `VoxelPicking.NONE`, because the kernel reads it only there.
 
 ### 3.1 Build dab
 
@@ -185,25 +211,31 @@ flowchart TD
   IN["TerrainTool.handle_input"] --> AP["TerrainTool._apply_pick"]:::perSample
   AP --> RUN["TerrainTool._run_dab"]:::perSample
   RUN --> JOB["TerrainTool.TerrainTickJob.run"]:::perSample
-  JOB --> PREP["TerrainTool._prepare"]
+  JOB --> PREP["TerrainTickJob._prepare"]
   PREP --> CSM["TerrainPreview.compute_sample_map"]:::perSample
   CSM --> NSM["LVENativeKernels.terrain_sample_map"]:::native
   NSM --> SAMPLES["samples Dictionary keyed by anchor"]
   SAMPLES --> COL["TerrainPrep.collect_steps"]:::perSample
   COL --> NCS["LVENativeKernels.terrain_collect_steps"]:::native
   NCS --> STEPS["Array of step records"]
-  STEPS --> BUILD["TerrainTool._apply_build_samples_native"]:::perSample
+  STEPS --> BUILD["TerrainTickJob._apply_build_samples_native"]:::perSample
   BUILD --> NBS["LVENativeKernels.terrain_build_steps"]:::native
   NBS --> WRITES["writes and results PackedInt32Array"]
   WRITES --> CELLS["VoxelFrame.EditJob.apply_cells"]
   CELLS --> SET["VoxelFrame.set_change_set"]
   SET --> AC["LVENativeKernels.apply_change_set"]:::native
-  SET --> PREV["TerrainPreview.invalidate"]
+  AC --> FIN["TerrainTool._finish_tick"]
+  FIN --> APR["VoxelFrame.apply_published"]
+  APR --> EMIT["State.chunks_changed.emit"]
+  FIN --> HOVER["TerrainTool._mark_hover_dirty"]
+  HOVER --> INTENT["TerrainPreview.mark_intent"]
 ```
 
 `_apply_build_samples_native` returns a status code. `1` means the native path wrote the cells. `2` means the job stopped on a cancel checkpoint. `0` means the native path was unavailable or rejected its inputs, and `_apply_samples_body` walks the steps in GDScript instead.
 
-`TerrainPreview.invalidate` marks the hover preview stale. A `TerrainPreview.HoverJob` then rebuilds the preview through `compute_hover_frame` and `TerrainFrame.from_surface`.
+`_finish_tick` publishes the edited chunks only when the job wrote to a copy of the frame. A dab that fits under `INLINE_EDIT_LIMIT` writes the live frame and skips the publish.
+
+`TerrainPreview.invalidate` marks the hover preview stale and cancels the running hover job. A `TerrainPreview.HoverJob` then rebuilds the preview through `compute_hover_frame` and `TerrainFrame.from_surface`.
 
 ### 3.2 Smooth dab
 
@@ -220,12 +252,12 @@ flowchart TD
   SF --> CSF["TerrainPreview.compute_smooth_fields"]:::perSample
   CSF --> NSF["LVENativeKernels.terrain_smooth_fields"]:::native
   NSF --> FIELDS["starts, counts, cells, weights"]
-  FIELDS --> ADV["SmoothOperation.advance"]
+  FIELDS --> OCC["SmoothJob._occupancy"]
+  OCC --> ADV["SmoothOperation.advance"]
   ADV --> CHG["additions and removals"]
   CHG --> APPLY["VoxelFrame.EditJob.apply_cells"]
   APPLY --> SET["VoxelFrame.set_change_set"]
   SET --> AC["LVENativeKernels.apply_change_set"]:::native
-  PREP --> OCC["SmoothJob._occupancy"]
 ```
 
 `TerrainPrep.smooth_fields` copies the edit context when the selection differs. Read `TerrainPrep.smooth_fields` before you change the field path, because the copy decides which cells the kernel filters.
@@ -249,10 +281,11 @@ flowchart TD
   SHOW --> LIMIT{"progressive"}
   LIMIT -- "false" --> REQ["VoxelPreview._request"]:::perSample
   LIMIT -- "true" --> STREAM["VoxelPreview._queue_stream"]:::perSample
-  REQ --> MASKS["VoxelSelection.mask_chunks"]
+  REQ --> MASKS["VoxelSelection.mask_snapshot"]
   STREAM --> MASKS
-  MASKS --> JOB["VoxelPreview preview job"]
-  JOB --> NAT["LVENativeKernels.build_outline"]:::native
+  MASKS --> JOB["VoxelPreview.PreviewJob.run"]
+  JOB --> OEM["VoxelPreview._outline_from_masks"]
+  OEM --> NAT["LVENativeKernels.build_outline"]:::native
   NAT --> VERTS["completed flag and PackedVector3Array"]
   VERTS --> INSTALL["VoxelPreview._install_surface"]
 ```
@@ -263,12 +296,12 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  classDef native fill:#123f63,color:#ffffff
+  classDef native fill:#123f63,stroke:#08283f,color:#ffffff
   classDef perSample fill:#7a4a00,stroke:#452a00,color:#ffffff
 
-  EV["VoxelTool.handle_input"] --> PS["VoxelPicking.start_pick"]:::perSample
+  EV["VoxelTool.handle_input"] --> PS["VoxelTool.pick_start"]:::perSample
   PS --> SLICE{"State.slice_enabled"}
-  SLICE -- "true" --> RV["VoxelPicking.ray_voxel"]:::perSample
+  SLICE -- "true" --> RV["VoxelPicking.start_pick"]:::perSample
   SLICE -- "false" --> RV
   RV --> NORD["VoxelFrame.get_bounds"]
   NORD --> NRV["LVENativeKernels.ray_voxel"]:::native
@@ -285,7 +318,9 @@ flowchart TD
 
 ## 5. Export
 
-Two exporters share the kernels. The GLTF path meshes each frame in C++ and then simplifies it. It has two mesh styles, and `State.document.mesh_style` selects one. The GIF path renders each frame through a `SubViewport` and encodes the images.
+Three exporters share the kernels. The GLTF path meshes each frame in C++ and then simplifies it. It has two mesh styles, and `State.document.mesh_style` selects one. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
+
+The turntable count comes from the sheet settings. With the turntable off, `ExportPlugin._view_count` returns 1. With it on, `_view_count` clamps the count to `MIN_VIEWS` 2 through `MAX_VIEWS` 64. The sprite sheet and the GIF read `views` from the settings dictionary and reject only a count below 1.
 
 ### 5.1 GLTF
 
@@ -297,9 +332,11 @@ flowchart TD
   JOB --> STYLE{"mesh_style == 1"}
   STYLE -- "yes" --> CHUNK["GLTFExport.ExportJob._build_marching_chunks"]
   STYLE -- "no" --> BLOCK["GLTFExport.ExportJob._build_blocky_mesh"]
-  CHUNK --> BODY["GLTFExport.ExportJob._build_chunk_shape"]
+  CHUNK --> BCHUNK["GLTFExport.ExportJob._build_marching_chunk"]
+  BCHUNK --> BODY["GLTFExport.ExportJob._build_chunk_shape"]
   BODY --> MB["VoxelMarchingMeshBuilder.run"]
   MB --> NM["LVENativeKernels.build_marching"]:::native
+  MB --> SNAP["LVENativeKernels.build_snapshot"]:::native
   CHUNK --> PREPM["GLTFExport.ExportJob._prepare_marching_frame"]
   PREPM --> SIMP["GLTFExport.ExportJob._simplify_pending_frames"]
   SIMP --> SIMPF["GLTFExport.ExportJob._simplify_marching"]
@@ -313,26 +350,33 @@ flowchart TD
   DP --> KDP["LVENativeKernels.dissolve_coplanar"]:::native
   SIMP --> MERGE["GLTFExport.ExportJob._merge_marching_frame"]
   MERGE --> PREP["GLTFExport.ExportJob._prepare_chart_frame"]
-  PREP --> BAKE["GLTFExport.ExportJob._bake_chart_frames"]
+  PREP --> CHJP["VoxelChartUVBake.prepare_job"]
+  CHJP --> BAKE["GLTFExport.ExportJob._bake_chart_frames"]
+  BAKE --> CHJB["VoxelChartUVBake.bake_chart_at"]
   BAKE --> COMMIT["GLTFExport.ExportJob._commit_chart_frame"]
-  COMMIT --> CHART["VoxelChartUVBake"]
-  BLOCK --> BC["GLTFExport.ExportJob._build_blocky_chunk"]
+  COMMIT --> CHJC["VoxelChartUVBake.commit_job"]
+  BLOCK --> BCT["GLTFExport.ExportJob._build_blocky_chunk_task"]
+  BCT --> BC["GLTFExport.ExportJob._build_blocky_chunk"]
   BC --> VMB["VoxelMeshBuilder.run"]
   VMB --> NG["LVENativeKernels.build_greedy"]:::native
+  VMB --> SNAP2["LVENativeKernels.build_snapshot"]:::native
   BLOCK --> WELD["GLTFExport.ExportJob._weld_frame"]
   WELD --> BCHARTS["GLTFExport.ExportJob._blocky_charts"]
   BCHARTS --> PROJ["VoxelSurface.build_projected"]
-  PROJ --> FIN["VoxelSurface._finish"]
-  FIN -->|"flat groups or a corner table"| NF["LVENativeKernels.finish_surface"]:::native
+  BCHARTS --> CHART["VoxelChartUVBake.build"]
+  PROJ --> FIN["VoxelSurface._finish / _native_finish_mode"]
+  FIN -- "no corner occupancy" --> LOOP["VoxelSurface GDScript vertex loop"]
   JOB --> ATLAS["VoxelAtlas.bake"]
   ATLAS --> UV["VoxelSurface.finish_shared_uvs"]
   UV --> KUV["LVENativeKernels.assign_uvs"]:::native
   UV --> DOC["GLTFExport.export_gltf writes GLTFDocument"]
 ```
 
-Only the blocky style passes through `_finish`. Its groups come from the pressed arrays of its mesh. `_finish` calls `_native_finish` when the surface is not projected, and either the corner table is in use or no group carries its own normals. Otherwise it runs the GDScript vertex loop. The UV pass at the end of `run` prefers `assign_uvs`, and it falls back to the per-patch loop in `_finish_uvs` when the kernel is absent. Both styles reach that pass.
+Only the blocky style passes through `_finish`. Its groups come from the pressed arrays of its mesh. The blocky export projects those groups, so `_native_finish_mode` returns 0 and `_finish` runs the GDScript vertex loop. The gate returns a native mode only when the corner table is in use. The table needs a corner occupancy, and `_build` passes none. The app therefore always walks the loop, and `finish_surface` runs only from a test.
 
-`_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 737 hold the calls. The method returns early unless the export uses smooth normals, so a flat export pays no simplify pass.
+The UV pass at the end of `run` prefers `assign_uvs`. It falls back to the per-patch loop in `VoxelSurfaceUv._finish_uvs` when the kernel is absent. The same loop serves a mesh that already carries local UVs. Both styles reach that pass.
+
+`_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass.
 
 ### 5.2 GIF
 
@@ -340,7 +384,8 @@ Only the blocky style passes through `_finish`. Its groups come from the pressed
 flowchart TD
   classDef native fill:#123f63,stroke:#08283f,color:#ffffff
 
-  IN["ExportPlugin.export_gif_settings"] --> RF["ExportPlugin._render_gif_frames"]
+  IN["ExportPlugin.export_gif_settings"] --> RS["ExportPlugin._sheet_render_settings"]
+  RS --> RF["ExportPlugin._render_gif_frames"]
   RF --> VR["VoxelRenderer over a SubViewport"]
   VR --> NM["LVENativeKernels.build_marching"]:::native
   VR --> IMG["viewport texture get_image"]
@@ -353,7 +398,8 @@ flowchart TD
   FRAME --> WRITE["GifEncoder._write_frame"]
   WRITE --> LZW["GifEncoder.lzw_encode"]
   LZW --> KLZW["LVENativeKernels.gif_lzw_encode"]:::native
-  ENC --> FIN["GifEncoder.finish"]
+  RF -- "no error" --> FIN["GifEncoder.finish"]
+  FIN --> FILE["ExportPlugin.export_gif_settings writes the file"]
 ```
 
 Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript reference remains. `tests/golden/gif.json` holds the index bytes, the LZW stream and the whole file.
@@ -383,15 +429,16 @@ flowchart TD
   UR --> COMMIT["State._commit_history"]
   UNDO["State.undo"] --> POP["UndoRedo.undo"]
   POP --> REST["EditSession.restore_history_chunks"]
-  REST --> SETDOWN["VoxelFrame.restore"]
-  SETDOWN --> EMIT["EditSession.cells_changed"]
+  REST --> RC["EditSession._restore_chunks"]
+  RC --> SETDOWN["VoxelFrame.restore"]
+  RC --> EMIT["EditSession.cells_changed"]
   EMIT --> RB["VoxelRenderer._update"]
 ```
 
-`_chunks_equal` compares each captured chunk with `VoxelFrame.Chunk.equals`. The compare falls back to a cell loop when the grids differ, so a large stroke pays for the diff after the write.
+`_chunks_equal` hands the pair to `_compare_chunks`, which compares each captured chunk with `VoxelFrame.Chunk.equals`. The compare skips the cell loop for two chunks that are the same object. A large stroke pays for the diff after the write.
 
 `State.undo` and `State.redo` refuse to run while an edit transaction is open. `VoxelTool._end` closes the transaction before the next undo can start.
 
-The MCP server is a second door to the same path. Each write tool uses the current tool, options and material, and it commits one undo action, so an agent write lands on the path above. A user edit blocks an agent write. Read [MCP.md](MCP.md) for the tool list and the workspace rules.
+The MCP server is a second door to the same path. Each write tool uses the current tool, options and material. It commits one undo action through `State.commit_changes`, so an agent write lands on the path above. A user edit blocks an agent write. Read [MCP.md](MCP.md) for the tool list and the workspace rules.
 
 The renderer path after `restore` is the same path as diagram 1.2, with an empty cell list. `VoxelRenderer._update` treats an empty list as a full rebuild.
