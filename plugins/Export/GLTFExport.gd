@@ -696,51 +696,57 @@ class ExportJob extends VoxelFrame.EditJob:
 		var simplify_started := Time.get_ticks_usec()
 		var dissolved := simplifier.dissolve_surface(positions, normals, colors if colors.size() == positions.size() else fill, vertex_materials, indices)
 		_profile_add("simplify_dissolve", simplify_started)
-		positions = dissolved[0]
-		normals = dissolved[1]
-		colors = dissolved[2]
-		indices = dissolved[3]
-		vertex_materials = dissolved[4]
+		if dissolved.size() == 5:
+			positions = dissolved[0]
+			normals = dissolved[1]
+			colors = dissolved[2]
+			indices = dissolved[3]
+			vertex_materials = dissolved[4]
 		simplify_started = Time.get_ticks_usec()
 		var planar := simplifier.merge_planar_regions(positions, normals, colors, vertex_materials, indices, 5.0, 0.2)
 		_profile_add("simplify_planar", simplify_started)
-		positions = planar[0]
-		normals = planar[1]
-		colors = planar[2]
-		indices = planar[3]
-		vertex_materials = planar[4]
+		if planar.size() == 5:
+			positions = planar[0]
+			normals = planar[1]
+			colors = planar[2]
+			indices = planar[3]
+			vertex_materials = planar[4]
 		simplify_started = Time.get_ticks_usec()
 		var cleaned := simplifier.dissolve_surface(positions, normals, colors, vertex_materials, indices)
 		_profile_add("simplify_clean", simplify_started)
-		positions = cleaned[0]
-		normals = cleaned[1]
-		colors = cleaned[2]
-		indices = cleaned[3]
-		vertex_materials = cleaned[4]
+		if cleaned.size() == 5:
+			positions = cleaned[0]
+			normals = cleaned[1]
+			colors = cleaned[2]
+			indices = cleaned[3]
+			vertex_materials = cleaned[4]
 		simplify_started = Time.get_ticks_usec()
 		var straight := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
 		_profile_add("simplify_straight", simplify_started)
-		positions = straight[0]
-		normals = straight[1]
-		colors = straight[2]
-		indices = straight[3]
-		vertex_materials = straight[4]
+		if straight.size() == 5:
+			positions = straight[0]
+			normals = straight[1]
+			colors = straight[2]
+			indices = straight[3]
+			vertex_materials = straight[4]
 		simplify_started = Time.get_ticks_usec()
 		var coplanar := simplifier.dissolve_coplanar(positions, normals, colors, vertex_materials, indices, 1.0, 8)
 		_profile_add("simplify_coplanar", simplify_started)
-		positions = coplanar[0]
-		normals = coplanar[1]
-		colors = coplanar[2]
-		indices = coplanar[3]
-		vertex_materials = coplanar[4]
+		if coplanar.size() == 5:
+			positions = coplanar[0]
+			normals = coplanar[1]
+			colors = coplanar[2]
+			indices = coplanar[3]
+			vertex_materials = coplanar[4]
 		simplify_started = Time.get_ticks_usec()
 		var straight_again := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
 		_profile_add("simplify_straight2", simplify_started)
-		positions = straight_again[0]
-		normals = straight_again[1]
-		colors = straight_again[2]
-		indices = straight_again[3]
-		vertex_materials = straight_again[4]
+		if straight_again.size() == 5:
+			positions = straight_again[0]
+			normals = straight_again[1]
+			colors = straight_again[2]
+			indices = straight_again[3]
+			vertex_materials = straight_again[4]
 		return [positions, normals, colors, vertex_materials, indices]
 
 

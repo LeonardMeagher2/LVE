@@ -162,7 +162,7 @@ static func _native_find(result: Dictionary, frame: VoxelFrame, seed_cell: Vecto
 				batch = []
 				if job != null and not job.checkpoint(index / 3):
 					return false
-	if streaming and not batch.is_empty():
+	if streaming and not batch.is_empty() and int(native_result[0]) != 0:
 		stream.call(batch)
 	return int(native_result[0]) != 0
 

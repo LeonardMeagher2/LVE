@@ -3,9 +3,6 @@ extends RefCounted
 
 
 const CHUNK_SIZE := VoxelFrame.CHUNK_SIZE
-const PADDED_CHUNK_SIZE := CHUNK_SIZE + 2
-const PADDED_AXIS_STRIDE := [1, PADDED_CHUNK_SIZE, PADDED_CHUNK_SIZE * PADDED_CHUNK_SIZE]
-const PADDED_ORIGIN := 1 + PADDED_CHUNK_SIZE * (1 + PADDED_CHUNK_SIZE)
 const SURFACE := preload("./VoxelSurface.gd")
 
 var source_frame: VoxelFrame
@@ -41,10 +38,13 @@ func run() -> void:
 	if enclosed_shortcut and slice_axis < 0 and frame != null and _enclosed(frame, chunk_location):
 		enclosed_culled = true
 		source_frame = null
-		_finish_enclosed(frame)
+		_clear_surface()
 		return
 	var snapshot_started_us := Time.get_ticks_usec() if profile else 0
 	var snapshot := _snapshot(source_frame, chunk_location, smooth_normals, profile, slice_axis, slice_index, slice_count)
+	if snapshot.size() < 5:
+		_clear_surface()
+		return
 	var padded_cell_colors: PackedColorArray = snapshot[0]
 	var padded_cell_materials: PackedInt32Array = snapshot[1]
 	var materials: PackedFloat32Array = snapshot[2]
@@ -80,6 +80,9 @@ func run() -> void:
 		greedy = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 	if profile:
 		scan_us += Time.get_ticks_usec() - greedy_started_us
+	if greedy.size() != 4:
+		_clear_surface()
+		return
 	var vertex_positions: PackedVector3Array = greedy[0]
 	var vertex_normals: PackedVector3Array = greedy[1]
 	var vertex_colors: PackedColorArray = greedy[2]
@@ -133,43 +136,20 @@ func _greedy_sparse(padded_cell_colors: PackedColorArray, padded_cell_materials:
 	return native
 
 
-func _finish_enclosed(frame: VoxelFrame) -> void:
-	if texture_materials and frame != null:
-		surface_arrays.resize(Mesh.ARRAY_MAX)
-		surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
-		surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
-		surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
+func _clear_surface() -> void:
+	surface_arrays.resize(Mesh.ARRAY_MAX)
+	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+	surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+	surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	if texture_materials:
 		surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
 		atlas = null
 		atlas_size = Vector2i.ZERO
 		atlas_albedo = PackedByteArray()
 		atlas_orm = PackedByteArray()
 		atlas_emission = PackedByteArray()
-		geometry_bytes = 0
-		return
-	surface_arrays.resize(Mesh.ARRAY_MAX)
-	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
-	surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
-	surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
-	surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
-	geometry_bytes = 0
-	if texture_materials:
-		var surface := SURFACE.new()
-		surface.run(surface_arrays, frame, Vector3(chunk_location * CHUNK_SIZE), Callable(), smooth_normals)
-		_take_atlas(surface)
-
-
-func _clear_surface() -> void:
-	surface_arrays.resize(Mesh.ARRAY_MAX)
-	surface_arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array()
-	surface_arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array()
-	surface_arrays[Mesh.ARRAY_INDEX] = PackedInt32Array()
-	surface_arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
-	atlas = null
-	atlas_size = Vector2i.ZERO
-	atlas_albedo = PackedByteArray()
-	atlas_orm = PackedByteArray()
-	atlas_emission = PackedByteArray()
+	else:
+		surface_arrays[Mesh.ARRAY_COLOR] = PackedColorArray()
 	geometry_bytes = 0
 
 
@@ -231,17 +211,6 @@ static func neighbor_offsets(use_smooth_normals: bool) -> Array[Vector3i]:
 				if offset != Vector3i.ZERO:
 					offsets.append(offset)
 	return offsets
-
-
-static func _corner_normal(corner: Vector3i, padded_cell_colors: PackedColorArray) -> Vector3:
-	var normal := Vector3.ZERO
-	for z in 2:
-		for y in 2:
-			for x in 2:
-				var sample := corner + Vector3i.ONE + Vector3i(x, y, z)
-				if padded_cell_colors[sample.x + PADDED_CHUNK_SIZE * (sample.y + PADDED_CHUNK_SIZE * sample.z)] != Color.TRANSPARENT:
-					normal += Vector3(0.5 - x, 0.5 - y, 0.5 - z)
-	return normal.normalized()
 
 
 static func _snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:

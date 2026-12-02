@@ -380,12 +380,17 @@ static func _native_finish(groups: Dictionary, bake: RefCounted, corner_occupanc
 	var polygon_data := PackedInt32Array()
 	var points := PackedVector2Array()
 	var indices := PackedInt32Array()
+	var materials: Array[PackedFloat32Array] = []
+	var placeholders := {}
 	var group_index := 0
 	for group: Dictionary in groups.values():
 		var plane: Vector3i = group.plane
-		var patch: int = bake.add_patch(group.material, Vector2i.ONE)
+		var material: PackedFloat32Array = group.material
+		var patch: int = placeholders.get(material, -1)
 		if patch < 0:
-			return []
+			patch = materials.size()
+			placeholders[material] = patch
+			materials.append(material)
 		group_data.append(plane.x)
 		group_data.append(plane.y)
 		group_data.append(plane.z)
@@ -405,14 +410,23 @@ static func _native_finish(groups: Dictionary, bake: RefCounted, corner_occupanc
 	if corner_mode and corner_occupancy is PackedInt32Array:
 		corner_ids = corner_occupancy
 	var arrays: Array = LVENativeKernels.finish_surface(group_data, polygon_data, points, indices, corner_ids, corner_mode)
-	if arrays.size() != 4:
+	if arrays.size() != 4 or not (arrays[3] is PackedInt32Array):
 		return []
+	var patch_map := PackedInt32Array()
+	patch_map.resize(materials.size())
+	for index in materials.size():
+		patch_map[index] = bake.add_patch(materials[index], Vector2i.ONE)
+		if patch_map[index] < 0:
+			return []
+	var patch_ids: PackedInt32Array = arrays[3]
+	for vertex in patch_ids.size():
+		patch_ids[vertex] = patch_map[patch_ids[vertex]]
 	var result := []
 	result.resize(Mesh.ARRAY_MAX)
 	result[Mesh.ARRAY_VERTEX] = arrays[0]
 	result[Mesh.ARRAY_NORMAL] = arrays[1]
 	result[Mesh.ARRAY_INDEX] = arrays[2]
-	result[Mesh.ARRAY_TEX_UV] = arrays[3]
+	result[Mesh.ARRAY_TEX_UV] = patch_ids
 	return result
 
 
