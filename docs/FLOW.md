@@ -197,7 +197,7 @@ flowchart TD
 
 The terrain kernels have no GDScript twin. `TerrainPreview.compute_sample_map` returns `{}` and `compute_smooth_fields` returns `[]` when the call fails. `TerrainGeometry.surface_along` returns `VoxelPicking.NONE` and `TerrainPrep.collect_steps` returns `[]`. The build apply returns 0, and the job stops. The surface walk also reaches `TerrainGeometry.surface_batch` and `TerrainGeometry.surface_along_view`, which call `terrain_surface_batch` and `terrain_surface_along`.
 
-`TerrainPreview.SurfaceCache` holds the known surface of an anchor and of a column. `compute_sample_map` packs both caches for the kernel. `_native_sample_map` writes a new base entry into the cache it is given. A dab reuses the cache of the stroke, so it does not repack stroke-long state. The native sample call is the only path. The query context is used by the hover and ring walks, not by the sample map.
+`TerrainPreview.SurfaceCache` holds the known surface of an anchor and of a column. `compute_sample_map` packs both caches for the kernel. `_native_sample_map` writes a new base entry into the cache it is given. A dab reuses the cache of the stroke, so it does not repack stroke-long state. The native sample call is the only path. The ring walk uses the query context. The sample map and the hover surface do not.
 
 A sample record also carries a seed. The build-step bounds include the seed only when the surface is `VoxelPicking.NONE`, because the kernel reads it only there.
 

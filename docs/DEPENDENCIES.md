@@ -375,7 +375,7 @@ flowchart TD
 
 A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`. `append_unit_square_order` serves three sites: `append_unit_square` in `surface.cpp`, and `triangles` and `unit_square_faces` in `planar.cpp`. `unit_faces` in `planar.cpp` keeps `0,1,2,0,2,3`, which is the other diagonal. The two orders describe the same quad, and the second one cannot move to the helper without changing the mesh.
 
-`finish_surface` has one implementation, at `finish.cpp` line 112, and one caller. `build_surface` finishes its plan internally through it. The projected blocky export takes the other route: `VoxelSurface._finish` builds the vertices in GDScript, because the projected call passes no corner occupancy.
+`finish_surface` has one implementation, at `finish.cpp` line 112, and one caller. `build_surface` finishes its plan internally through it. The projected blocky export takes the other route: `VoxelSurface._finish` builds the vertices in GDScript, because the projected path uses the group index as the patch and appends no patch ids, which the native result cannot express without an atlas patch.
 
 `chunk_coords.h` line 18 holds `chunk_coordinate`, and `outline.cpp`, `pick.cpp`, `region.cpp` and `spray.cpp` include it. `terrain.cpp` line 34 keeps a private copy of the same rule with a literal shift of 4. The shared header derives that shift from `CHUNK_SIZE`.
 
@@ -416,7 +416,7 @@ Section 3 lists the deleted goldens and references. A row whose proof named one 
 
 - The surface key is already content based and cached. `Chunk.content_key` returns its stored value while `voxel_revision` holds, so `_signature` pays one cache hit per neighbor, not a 4096-cell hash. A revision stamp would not remove that call.
 - The mask and sample sizes are two values, and `probe()` reads the library version on every call. A shared header would not prevent a stale library, which is the real failure.
-- The projected blocky export keeps its own GDScript vertex loop in `VoxelSurface._finish`. That loop is not a copy of `finish_surface`, because the projected call passes no corner occupancy.
+- The projected blocky export keeps its own GDScript vertex loop in `VoxelSurface._finish`. That loop is not a copy of `finish_surface`, because the projected path uses the group index as the patch and appends no patch ids, which the native result cannot express without an atlas patch.
 - The six unused GDScript dissolve constants need a delete, not a unification. Six of the seven in `VoxelMarchingMeshBuilder.gd` are never read.
 - The cached `available()` check costs one branch after the first call. No measurement shows it matters.
 - Id 6 is dropped. The test-only availability switch is gone from `Kernels.gd`, and `tests/native_fallbacks` is deleted with the GDScript bodies. The library is mandatory, so no body runs without it.

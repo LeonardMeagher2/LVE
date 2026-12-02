@@ -343,7 +343,7 @@ static func center_surface(samples: Dictionary, center_point: Vector3) -> Vector
 	return best
 
 
-static func compute_hover_frame(frame: VoxelFrame, hit: Vector3i, entry: Vector3i, target: Vector3i, radius: int, floor_axis: int, floor_index: int, forward: Vector3, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null) -> Dictionary:
+static func compute_hover_frame(frame: VoxelFrame, hit: Vector3i, entry: Vector3i, target: Vector3i, radius: int, floor_axis: int, floor_index: int, forward: Vector3, job: VoxelFrame.EditJob = null) -> Dictionary:
 	if frame == null:
 		return {}
 	if hit == VoxelPicking.NONE:
@@ -358,7 +358,7 @@ static func compute_hover_frame(frame: VoxelFrame, hit: Vector3i, entry: Vector3
 		use_entry = Vector3i.ZERO
 		use_entry[VoxelPicking.view_axis(forward)] = 1
 	var fallback := TerrainFrame.from_face(hit, use_entry)
-	var hover_frame := TerrainFrame.from_surface(frame, hit, use_entry, radius, fallback, job, query)
+	var hover_frame := TerrainFrame.from_surface(frame, hit, use_entry, radius, fallback, job)
 	return {"frame": hover_frame, "point": hover_frame.origin, "seed_empty": false}
 
 
@@ -461,9 +461,8 @@ class HoverJob extends VoxelFrame.EditJob:
 		stage("Reading hover surface", 1)
 		if not checkpoint(0):
 			return
-		var query := TerrainQueryContext.new(req.frame)
 		var started := Time.get_ticks_usec()
-		var hover := TerrainPreview.compute_hover_frame(req.frame, req.hit, req.entry, req.target, req.radius, req.floor_axis, req.floor_index, req.forward, self, query)
+		var hover := TerrainPreview.compute_hover_frame(req.frame, req.hit, req.entry, req.target, req.radius, req.floor_axis, req.floor_index, req.forward, self)
 		surface_us = Time.get_ticks_usec() - started
 		surface_ran = true
 		if not checkpoint(0):

@@ -468,7 +468,7 @@ func _time_substages() -> Array:
 	var grouping_us := Time.get_ticks_usec() - started_us
 	var alone: Dictionary = surface._groups_from_arrays(greedy.surface_arrays, frame, Vector3.ZERO, always, false)
 	started_us = Time.get_ticks_usec()
-	var protected: Dictionary = surface._protect_groups(alone, always, always)
+	var protected: Dictionary = surface._protect_groups(alone, always)
 	var protect_us := Time.get_ticks_usec() - started_us
 	started_us = Time.get_ticks_usec()
 	surface._triangulate_groups(alone, protected, always, always)
