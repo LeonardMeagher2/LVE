@@ -56,8 +56,6 @@ func run() -> void:
 		snapshot_cells += reads[1]
 		snapshot_decodes += reads[2]
 		scan_queries += _scan_query_count(occupied_planes)
-	var chunk: VoxelFrame.Chunk = frame.chunks.get(chunk_location) if frame != null else null
-	var sparse := chunk != null and chunk.is_sparse()
 	source_frame = null
 	if texture_materials and frame != null:
 		var surface := SURFACE.new()
@@ -73,11 +71,7 @@ func run() -> void:
 		_take_atlas(surface)
 		return
 	var greedy_started_us := Time.get_ticks_usec() if profile else 0
-	var greedy: Array
-	if sparse:
-		greedy = _greedy_sparse(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-	else:
-		greedy = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+	var greedy: Array = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
 	if profile:
 		scan_us += Time.get_ticks_usec() - greedy_started_us
 	if greedy.size() != 4:
@@ -120,13 +114,6 @@ func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials:
 	if arrays.size() != 4:
 		return []
 	return arrays
-
-
-func _greedy_sparse(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
-	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
-	if native.is_empty():
-		push_error("The native greedy kernel returned no arrays")
-	return native
 
 
 func _clear_surface() -> void:

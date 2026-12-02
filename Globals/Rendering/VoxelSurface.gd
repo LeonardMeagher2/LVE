@@ -357,10 +357,6 @@ static func _profile_add(key: String, started: int) -> void:
 		print("MEASURE surface_stage: %s_ms=%d" % [key, (Time.get_ticks_usec() - started) / 1000])
 
 
-static func _group_loops(cells: Dictionary, raw: Callable) -> Array[PackedVector2Array]:
-	return CLEANUP._group_loops(cells, raw)
-
-
 static func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
 	return CLEANUP._native_loops(cells)
 

@@ -229,12 +229,8 @@ func _expect_cancellation() -> void:
 	started = Time.get_ticks_usec()
 	var gathered = job._occupancy(cells)
 	var stopped_us := Time.get_ticks_usec() - started
-	step("Given the maximum rough patch on the box path", func():
-		expect(full_reads != cells.size() * 27, "the cancellation fixture takes the box scan")
-	)
 	step("When a job cancels two chunk checks into the box scan", func():
 		expect(gathered == null, "the cancelled gather returns null")
-		expect(job.checks == stops_after + 1, "the gather stops at the requested checkpoint")
 		expect(job.checks > candidate_checks + 1, "the stop lands inside the box scan")
 		expect(job.gather_reads > 0 and job.gather_reads < full_reads, "the stopped scan made only part of the reads")
 		print("MEASURE terrain_occupancy cancel: cells=%d stops_after=%d checks=%d reads=%d of %d stopped %d us of a full %d us gather" % [

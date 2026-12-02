@@ -86,7 +86,7 @@ static func masks_for(context: VoxelFrame.EditContext) -> Array:
 	return masks
 
 
-static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Variant = null, floor_axis := 1, floor_cell := 0, known_columns: Variant = null) -> Dictionary:
+static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, base_known: Variant = null, floor_axis := 1, floor_cell := 0, known_columns: Variant = null) -> Dictionary:
 	var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, base_known, floor_axis, floor_cell, known_columns)
 	if native is Dictionary:
 		return native

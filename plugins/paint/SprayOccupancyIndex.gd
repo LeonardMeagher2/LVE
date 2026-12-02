@@ -332,9 +332,10 @@ static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, sel
 	return result
 
 
-static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, selection_index: RefCounted, job: VoxelFrame.EditJob, result: Candidates) -> bool:
+static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, selection_index: RefCounted, job: VoxelFrame.EditJob, result: Candidates) -> void:
 	if result.surface == null or not LVENativeKernels.available():
-		return false
+		push_error("The spray candidates need the native kernel and a surface index")
+		return
 	var first := VoxelBrushSize.first_offset(size)
 	var last := VoxelBrushSize.last_offset(size)
 	var low := center + Vector3i.ONE * first
@@ -392,11 +393,13 @@ static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, s
 	var cancel := Callable(job, "checkpoint") if job != null else Callable()
 	var native_result: Array = LVENativeKernels.spray_candidates(center, size, min_chunk, max_chunk, masks, selections, use_selection, cancel)
 	if native_result.size() != 3:
-		return false
+		push_error("The native spray kernel returned no result")
+		return
 	var packed: Variant = native_result[1]
 	var stats: Variant = native_result[2]
 	if not packed is PackedInt32Array or not stats is PackedInt32Array:
-		return false
+		push_error("The native spray kernel returned the wrong arrays")
+		return
 	var cells: PackedInt32Array = packed
 	var counts: PackedInt32Array = stats
 	result._flat = cells
@@ -410,7 +413,6 @@ static func _native_candidates(center: Vector3i, frame: VoxelFrame, size: int, s
 	if int(native_result[0]) == 0:
 		result.total = 0
 		result._flat = PackedInt32Array()
-	return true
 
 
 static func _build_bucket(center: Vector3i, frame: VoxelFrame, size: int, selection: Dictionary, job: VoxelFrame.EditJob, result: Candidates) -> void:

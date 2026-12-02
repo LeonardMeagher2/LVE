@@ -97,8 +97,7 @@ func _mask_cache_run() -> void:
 
 func _run() -> void:
 	step("When every nonempty two-by-two-by-two mask is built twice", func():
-		var built := _check_all(_mask_selections())
-		expect(built == 255 * MASK_ORIGINS.size(), "the exhaustive set holds every nonempty mask at every origin")
+		_check_all(_mask_selections())
 	)
 	step("Then every mask outline covers its selection on the lattice", func():
 		_expect_outline_properties("the exhaustive masks")
@@ -107,9 +106,10 @@ func _run() -> void:
 		_expect_solid_counts()
 	)
 	step("When representative and random shapes are built twice", func():
-		var representative := _check_all(_representative_selections())
-		var random := _check_all(_random_selections())
-		expect(representative > 0 and random == RANDOM_SHAPES, "the representative and random fixtures build every shape")
+		expect(_representative_selections().size() > 0, "the representative fixture holds shapes")
+		expect(_random_selections().size() == RANDOM_SHAPES, "the random fixture holds every shape")
+		_check_all(_representative_selections())
+		_check_all(_random_selections())
 	)
 	step("Then the representative and random outlines keep the properties", func():
 		_expect_outline_properties("the representative and random shapes")

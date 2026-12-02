@@ -185,7 +185,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 	func _apply_samples() -> Variant:
 		if tool == TerrainSettings.Tools.BUILD:
 			var handled := _apply_build_samples_native()
-			if handled == 1:
+			if handled == 1 or samples.is_empty():
 				return true
 			return null
 		return _apply_samples_body()
@@ -294,7 +294,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 		stage("Preparing footprint", prep_radius)
 		if not checkpoint(0):
 			return false
-		var built := TerrainPreview.compute_sample_map(edited_frame, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, null, prep_bases, floor_axis, floor_cell, prep_columns)
+		var built := TerrainPreview.compute_sample_map(edited_frame, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, prep_bases, floor_axis, floor_cell, prep_columns)
 		if not checkpoint(0):
 			return false
 		prepared_bases = prep_bases
@@ -1255,7 +1255,7 @@ func _ground_surface(center_point: Vector3) -> Vector3i:
 
 
 func _sample_map(terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, known: Dictionary = {}) -> Dictionary:
-	return TerrainPreview.compute_sample_map(_active_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, null, _bases, _stroke_floor_axis, _stroke_floor_cell, _columns)
+	return TerrainPreview.compute_sample_map(_active_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, _bases, _stroke_floor_axis, _stroke_floor_cell, _columns)
 
 
 static func _column_key(sample: Dictionary) -> Vector3i:

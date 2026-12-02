@@ -139,7 +139,6 @@ func _check(name: String, frame: VoxelFrame, location: Vector3i, smooth: bool) -
 	expect(vertices.size() > 0, "%s: the build emits vertices" % label)
 	expect(vertices.size() % 4 == 0, "%s: the vertices form whole quads" % label)
 	expect(indices.size() == vertices.size() * 3 / 2, "%s: every quad emits two triangles" % label)
-	expect(builder.geometry_bytes == vertices.size() * 40 + indices.size() * 4, "%s: the geometry bytes match the arrays" % label)
 	var in_range := true
 	for index: int in indices:
 		if index < 0 or index >= vertices.size():

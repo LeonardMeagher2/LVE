@@ -444,8 +444,8 @@ func _hover_subset() -> void:
 				var lite := _subset_full.copy_chunks(TerrainPreviewScript.watch_chunks(_subset_full, hit, reach))
 				var lite_result = TerrainPreviewScript.compute_hover_frame(lite, hit, entry, hit,  radius, 1, 0, Vector3.DOWN)
 				var point: Vector3 = full_result["point"]
-				var full_map: Dictionary = TerrainPreviewScript.compute_sample_map(_subset_full, full_result["frame"], point, radius, 0.5, null, 64, {}, null, TerrainQueryContext.new(_subset_full))
-				var lite_map: Dictionary = TerrainPreviewScript.compute_sample_map(lite, lite_result["frame"], point, radius, 0.5, null, 64, {}, null, TerrainQueryContext.new(lite))
+				var full_map: Dictionary = TerrainPreviewScript.compute_sample_map(_subset_full, full_result["frame"], point, radius, 0.5, null, 64, {}, null)
+				var lite_map: Dictionary = TerrainPreviewScript.compute_sample_map(lite, lite_result["frame"], point, radius, 0.5, null, 64, {}, null)
 				_subset_cases.append({
 					"radius": radius,
 					"hit": hit,

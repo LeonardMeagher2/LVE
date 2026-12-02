@@ -89,6 +89,8 @@ func _live_sample(center: Vector3i, context: VoxelFrame.EditContext, seed_value:
 func _valid_sample(cells: Array[Vector3i], center: Vector3i, context: VoxelFrame.EditContext) -> bool:
 	var reach := VoxelBrushSize.reach(_settings.spray_size) + VoxelBrushSize.reach(_settings.spot_diameter)
 	var limit := reach * reach
+	if cells.is_empty():
+		return not _has_pool(center, context, reach, limit)
 	var seen := {}
 	for cell: Vector3i in cells:
 		if seen.has(cell):
@@ -109,6 +111,21 @@ func _exposed(cell: Vector3i) -> bool:
 	for direction in VoxelFrame.DIRECTIONS:
 		if not frame.has(cell + direction):
 			return true
+	return false
+
+
+func _has_pool(center: Vector3i, context: VoxelFrame.EditContext, reach: int, limit: int) -> bool:
+	for x in range(-reach, reach + 1):
+		for y in range(-reach, reach + 1):
+			for z in range(-reach, reach + 1):
+				if x * x + y * y + z * z > limit:
+					continue
+				var cell := center + Vector3i(x, y, z)
+				if not frame.has(cell) or not _exposed(cell):
+					continue
+				if context != null and not context.selection.is_empty() and not context.selection.has(cell):
+					continue
+				return true
 	return false
 
 

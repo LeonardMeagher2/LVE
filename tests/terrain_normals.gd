@@ -333,7 +333,7 @@ func _sample_map_behaviour() -> void:
 		for falloff in [0.0, 0.5]:
 			for context: VoxelFrame.EditContext in contexts:
 				var bases := TerrainPreview.SurfaceCache.new()
-				var samples := TerrainPreview.compute_sample_map(_frame, base, center, radius, falloff, context, 16, {}, null, null, bases, 1, 0, {})
+				var samples := TerrainPreview.compute_sample_map(_frame, base, center, radius, falloff, context, 16, {}, null, bases, 1, 0, {})
 				base_total += bases.surfaces.size()
 				if samples.is_empty():
 					empty += 1
@@ -354,11 +354,11 @@ func _sample_map_behaviour() -> void:
 	expect(checked > 0, "the sample maps hold many anchors")
 	expect(invalid == 0, "every sample carries its anchor, a live surface and a positive weight")
 	expect(base_total > 0, "the sample maps record their base columns")
-	var first := TerrainPreview.compute_sample_map(_frame, base, center, 4, 0.0, null, 16, {}, null, null, TerrainPreview.SurfaceCache.new(), 1, 0, {})
+	var first := TerrainPreview.compute_sample_map(_frame, base, center, 4, 0.0, null, 16, {}, null, TerrainPreview.SurfaceCache.new(), 1, 0, {})
 	var known := {}
 	for anchor: Vector3i in first:
 		known[anchor] = first[anchor]["surface"]
-	var repeated := TerrainPreview.compute_sample_map(_frame, base, center, 4, 0.0, null, 16, known.duplicate(), null, null, TerrainPreview.SurfaceCache.new(), 1, 0, {})
+	var repeated := TerrainPreview.compute_sample_map(_frame, base, center, 4, 0.0, null, 16, known.duplicate(), null, TerrainPreview.SurfaceCache.new(), 1, 0, {})
 	var kept := 0
 	var changed := 0
 	for anchor: Vector3i in known:
@@ -401,7 +401,7 @@ func _burial_behaviour() -> void:
 	step("When the kernel builds the sample map", func():
 		var native_known := {}
 		var native_bases := {}
-		_burial["native"] = TerrainPreview.compute_sample_map(_frame, frame, point, 1, 0.0, null, 16, native_known, null, null, native_bases, 1, 0, {})
+		_burial["native"] = TerrainPreview.compute_sample_map(_frame, frame, point, 1, 0.0, null, 16, native_known, null, native_bases, 1, 0, {})
 		_burial["bases"] = native_bases
 	)
 	step("Then the map discards the surface that the cell centre buries", func():

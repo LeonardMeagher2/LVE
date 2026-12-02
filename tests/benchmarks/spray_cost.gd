@@ -88,6 +88,12 @@ func _live_sample(center: Vector3i, width: int, cache, report := {}) -> Array[Ve
 func _valid_sample(cells: Array[Vector3i], center: Vector3i, width: int) -> bool:
 	if cells.size() > 8:
 		return false
+	if cells.is_empty():
+		for offset: Vector3i in VoxelBrushSize.sphere_offsets(width):
+			var cell := center + offset
+			if frame.has(cell) and _exposed(cell):
+				return false
+		return true
 	var seen := {}
 	for cell: Vector3i in cells:
 		if seen.has(cell):
