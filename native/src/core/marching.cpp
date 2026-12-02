@@ -1962,14 +1962,48 @@ private:
 		return owners;
 	}
 
-	Surfaces build_surfaces() {
+	static bool cell_owned(const Vec3i &p_cell, const std::array<uint8_t, 27> &p_owners) {
+		const int state_x = p_cell.x <= 0 ? 0 : (p_cell.x >= CHUNK - 2 ? 2 : 1);
+		const int state_y = p_cell.y <= 0 ? 0 : (p_cell.y >= CHUNK - 2 ? 2 : 1);
+		const int state_z = p_cell.z <= 0 ? 0 : (p_cell.z >= CHUNK - 2 ? 2 : 1);
+		return p_owners[(size_t)((state_x * 3 + state_y) * 3 + state_z)] == 1;
+	}
+
+	static bool cell_emitted(const Vec3i &p_cell, const std::array<uint8_t, 27> &p_owners) {
+		if (p_cell.x > CHUNK || p_cell.y > CHUNK || p_cell.z > CHUNK) {
+			return false;
+		}
+		return cell_owned(p_cell, p_owners);
+	}
+
+	static bool cell_touches_emitted(const Vec3i &p_cell, const std::array<uint8_t, 27> &p_owners) {
+		for (int dz = -1; dz <= 1; dz++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					if (dx == 0 && dy == 0 && dz == 0) {
+						continue;
+					}
+					if (cell_emitted(vec3i(p_cell.x + dx, p_cell.y + dy, p_cell.z + dz), p_owners)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	Surfaces build_surfaces(Surfaces &r_ring) {
 		Surfaces surfaces;
+		const bool collect_ring = smooth_normals && !skip_normals;
 		std::vector<float> field = uniform_field(occupancy, MARCH_SAMPLE_CELLS);
 		const std::array<uint8_t, 27> owners = build_owners(present);
 		const CaseTable &table = case_table();
-		for (int z = -MESH_PADDING; z <= CHUNK; z++) {
-			for (int y = -MESH_PADDING; y <= CHUNK; y++) {
-				for (int x = -MESH_PADDING; x <= CHUNK; x++) {
+		for (int z = -MESH_PADDING; z <= CHUNK + 1; z++) {
+			for (int y = -MESH_PADDING; y <= CHUNK + 1; y++) {
+				for (int x = -MESH_PADDING; x <= CHUNK + 1; x++) {
+					if (!collect_ring && (x > CHUNK || y > CHUNK || z > CHUNK)) {
+						continue;
+					}
 					const int origin = (x + SAMPLE_PADDING) + SAMPLE_SIZE * ((y + SAMPLE_PADDING) + SAMPLE_SIZE * (z + SAMPLE_PADDING));
 					int bits = 0;
 					int32_t cell_material = -1;
@@ -1995,11 +2029,14 @@ private:
 					const int state_y = y <= 0 ? 0 : (y >= CHUNK - 2 ? 2 : 1);
 					const int state_z = z <= 0 ? 0 : (z >= CHUNK - 2 ? 2 : 1);
 					const int owner_index = (state_x * 3 + state_y) * 3 + state_z;
-					if (owners[(size_t)owner_index] == 2) {
+					const bool emitted = owners[(size_t)owner_index] == 1 && x <= CHUNK && y <= CHUNK && z <= CHUNK;
+					const bool ring = !emitted && collect_ring && cell_touches_emitted(cell, owners);
+					if (!emitted && !ring) {
 						continue;
 					}
+					Surfaces &target = emitted ? surfaces : r_ring;
 					const CaseData &data = table.cases[bits];
-					if (table.opposite[bits] && append_antiprism(cell, bits, data.triangles, field, surfaces)) {
+					if (table.opposite[bits] && append_antiprism(cell, bits, data.triangles, field, target)) {
 						continue;
 					}
 					for (size_t loop_index = 0; loop_index < data.loops.size(); loop_index++) {
@@ -2010,14 +2047,14 @@ private:
 						if (loop.size() == 4) {
 							loop_data(cell, loop, field, data_loop);
 							loop_points.assign(data_loop.points, data_loop.points + 4);
-							if (cell_mixed && append_two_two_face_partition(cell, bits, loop, data_loop, surfaces)) {
+							if (cell_mixed && append_two_two_face_partition(cell, bits, loop, data_loop, target)) {
 								continue;
 							}
-							if (cell_mixed && append_material_corner(cell, bits, loop, triangle_edges, data_loop, surfaces)) {
+							if (cell_mixed && append_material_corner(cell, bits, loop, triangle_edges, data_loop, target)) {
 								continue;
 							}
 							if (data_loop.uniform && quad_fan_ambiguous(data_loop)) {
-								append_quad_fan(cell, bits, loop, data_loop, false, surfaces);
+								append_quad_fan(cell, bits, loop, data_loop, false, target);
 								continue;
 							}
 							std::vector<int32_t> flat_diagonal = canonical_flat_quad(loop, data_loop);
@@ -2036,7 +2073,7 @@ private:
 								loop_points.push_back(point);
 							}
 						}
-						const int range_start = (int)surfaces.positions.size();
+						const int range_start = (int)target.positions.size();
 						for (size_t index = 0; index + 2 < triangle_edges.size(); index += 3) {
 							const int first_edge = triangle_edges[index];
 							const int second_edge = triangle_edges[index + 1];
@@ -2060,13 +2097,13 @@ private:
 								const Vec3 points[3] = { first_point, second_point, third_point };
 								const int32_t labels[3] = { first_label, second_label, third_label };
 								const Vec3 sites[3] = { first_site, second_site, third_site };
-								append_material_triangle(cell, bits, points, labels, sites, vec3(0.0f, 0.0f, 0.0f), surfaces);
+								append_material_triangle(cell, bits, points, labels, sites, vec3(0.0f, 0.0f, 0.0f), target);
 								continue;
 							}
-							append_oriented_triangle(cell, bits, first_point, second_point, third_point, cell_material, cell_material, cell_material, vec3(0.0f, 0.0f, 0.0f), surfaces);
+							append_oriented_triangle(cell, bits, first_point, second_point, third_point, cell_material, cell_material, cell_material, vec3(0.0f, 0.0f, 0.0f), target);
 						}
 						if (cell_mixed && loop.size() == 4) {
-							recolour_same_material_bridge(cell, loop, range_start, surfaces);
+							recolour_same_material_bridge(cell, loop, range_start, target);
 						}
 					}
 				}
@@ -2210,7 +2247,7 @@ private:
 		return welded;
 	}
 
-	Surfaces rebuild_flat_normals(const Surfaces &p_surfaces) {
+	Surfaces rebuild_flat_normals(const Surfaces &p_surfaces, const Surfaces &p_ring) {
 		Surfaces result;
 		if (p_surfaces.indices.empty()) {
 			return p_surfaces;
@@ -2220,42 +2257,48 @@ private:
 		const bool use_smooth = smooth_normals && !p_surfaces.indices.empty() && !skip_normals;
 		if (use_smooth) {
 			face_normals.resize(p_surfaces.indices.size() / 3);
-			for (size_t triangle = 0; triangle + 2 < p_surfaces.indices.size(); triangle += 3) {
-				const Vec3 first = p_surfaces.positions[(size_t)p_surfaces.indices[triangle]];
-				const Vec3 second = p_surfaces.positions[(size_t)p_surfaces.indices[triangle + 1]];
-				const Vec3 third = p_surfaces.positions[(size_t)p_surfaces.indices[triangle + 2]];
-				Vec3 normal = p_surfaces.normals[(size_t)p_surfaces.indices[triangle]];
-				const Vec3 winding = cross(second - first, third - first);
-				if (length_squared(winding) >= 0.0000000001f) {
-					const Vec3 face = normalized(winding);
-					const Vec3 centre = (first + second + third) / 3.0f;
-					const int32_t plus_values[3] = { round_half_away((double)centre.x + (double)face.x * 0.3), round_half_away((double)centre.y + (double)face.y * 0.3), round_half_away((double)centre.z + (double)face.z * 0.3) };
-					const int32_t minus_values[3] = { round_half_away((double)centre.x - (double)face.x * 0.3), round_half_away((double)centre.y - (double)face.y * 0.3), round_half_away((double)centre.z - (double)face.z * 0.3) };
-					const Vec3i plus = vec3i(plus_values[0] + SAMPLE_PADDING, plus_values[1] + SAMPLE_PADDING, plus_values[2] + SAMPLE_PADDING);
-					const Vec3i minus = vec3i(minus_values[0] + SAMPLE_PADDING, minus_values[1] + SAMPLE_PADDING, minus_values[2] + SAMPLE_PADDING);
-					if (plus.x >= 0 && plus.y >= 0 && plus.z >= 0 && plus.x < SAMPLE_SIZE && plus.y < SAMPLE_SIZE && plus.z < SAMPLE_SIZE &&
-							minus.x >= 0 && minus.y >= 0 && minus.z >= 0 && minus.x < SAMPLE_SIZE && minus.y < SAMPLE_SIZE && minus.z < SAMPLE_SIZE) {
-						const bool plus_solid = occupancy[plus.x + SAMPLE_SIZE * (plus.y + SAMPLE_SIZE * plus.z)] != 0;
-						const bool minus_solid = occupancy[minus.x + SAMPLE_SIZE * (minus.y + SAMPLE_SIZE * minus.z)] != 0;
-						if (plus_solid != minus_solid) {
-							normal = plus_solid ? -face : face;
+			auto accumulate = [&](const Surfaces &p_source, std::vector<Vec3> *r_face_normals) {
+				for (size_t triangle = 0; triangle + 2 < p_source.indices.size(); triangle += 3) {
+					const Vec3 first = p_source.positions[(size_t)p_source.indices[triangle]];
+					const Vec3 second = p_source.positions[(size_t)p_source.indices[triangle + 1]];
+					const Vec3 third = p_source.positions[(size_t)p_source.indices[triangle + 2]];
+					Vec3 normal = p_source.normals[(size_t)p_source.indices[triangle]];
+					const Vec3 winding = cross(second - first, third - first);
+					if (length_squared(winding) >= 0.0000000001f) {
+						const Vec3 face = normalized(winding);
+						const Vec3 centre = (first + second + third) / 3.0f;
+						const int32_t plus_values[3] = { round_half_away((double)centre.x + (double)face.x * 0.3), round_half_away((double)centre.y + (double)face.y * 0.3), round_half_away((double)centre.z + (double)face.z * 0.3) };
+						const int32_t minus_values[3] = { round_half_away((double)centre.x - (double)face.x * 0.3), round_half_away((double)centre.y - (double)face.y * 0.3), round_half_away((double)centre.z - (double)face.z * 0.3) };
+						const Vec3i plus = vec3i(plus_values[0] + SAMPLE_PADDING, plus_values[1] + SAMPLE_PADDING, plus_values[2] + SAMPLE_PADDING);
+						const Vec3i minus = vec3i(minus_values[0] + SAMPLE_PADDING, minus_values[1] + SAMPLE_PADDING, minus_values[2] + SAMPLE_PADDING);
+						if (plus.x >= 0 && plus.y >= 0 && plus.z >= 0 && plus.x < SAMPLE_SIZE && plus.y < SAMPLE_SIZE && plus.z < SAMPLE_SIZE &&
+								minus.x >= 0 && minus.y >= 0 && minus.z >= 0 && minus.x < SAMPLE_SIZE && minus.y < SAMPLE_SIZE && minus.z < SAMPLE_SIZE) {
+							const bool plus_solid = occupancy[plus.x + SAMPLE_SIZE * (plus.y + SAMPLE_SIZE * plus.z)] != 0;
+							const bool minus_solid = occupancy[minus.x + SAMPLE_SIZE * (minus.y + SAMPLE_SIZE * minus.z)] != 0;
+							if (plus_solid != minus_solid) {
+								normal = plus_solid ? -face : face;
+							}
+						}
+					}
+					if (r_face_normals != nullptr) {
+						(*r_face_normals)[triangle / 3] = normal;
+					}
+					const float area = length(winding);
+					const Vec3 points[3] = { first, second, third };
+					for (int index = 0; index < 3; index++) {
+						const Vec3i key = position_key(points[index]);
+						auto found = smooth_map.find(key);
+						const Vec3 scaled = normal * area;
+						if (found == smooth_map.end()) {
+							smooth_map.emplace(key, scaled);
+						} else {
+							found->second = found->second + scaled;
 						}
 					}
 				}
-				face_normals[triangle / 3] = normal;
-				const float area = length(winding);
-				const Vec3 points[3] = { first, second, third };
-				for (int index = 0; index < 3; index++) {
-					const Vec3i key = position_key(points[index]);
-					auto found = smooth_map.find(key);
-					const Vec3 scaled = normal * area;
-					if (found == smooth_map.end()) {
-						smooth_map.emplace(key, scaled);
-					} else {
-						found->second = found->second + scaled;
-					}
-				}
-			}
+			};
+			accumulate(p_surfaces, &face_normals);
+			accumulate(p_ring, nullptr);
 		}
 		result.positions.reserve(p_surfaces.indices.size());
 		result.normals.reserve(p_surfaces.indices.size());
@@ -2951,11 +2994,17 @@ private:
 	}
 
 	Surfaces build() {
-		Surfaces surfaces = build_surfaces();
+		Surfaces ring;
+		Surfaces surfaces = build_surfaces(ring);
 		std::vector<int32_t> ids = position_ids(surfaces.positions);
 		surfaces.indices = drop_degenerate_triangles(ids, surfaces.indices);
 		surfaces.indices = drop_opposite_duplicate_triangles(surfaces.positions, ids, surfaces.indices);
-		surfaces = rebuild_flat_normals(surfaces);
+		if (!ring.indices.empty()) {
+			std::vector<int32_t> ring_ids = position_ids(ring.positions);
+			ring.indices = drop_degenerate_triangles(ring_ids, ring.indices);
+			ring.indices = drop_opposite_duplicate_triangles(ring.positions, ring_ids, ring.indices);
+		}
+		surfaces = rebuild_flat_normals(surfaces, ring);
 		if (merge_coplanar) {
 			surfaces = merge_coplanar_fans(surfaces);
 		}

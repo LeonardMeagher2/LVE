@@ -2,6 +2,7 @@ extends "res://tests/test.gd"
 
 
 const VIEW := preload("res://tests/helpers/marching_view.gd")
+const MARCHING := preload("res://Globals/Rendering/VoxelMarchingMeshBuilder.gd")
 
 var _view
 var _renderer
@@ -23,6 +24,7 @@ func _ready() -> void:
 	test("two painted adjacent voxels merge", _adjacent_voxels, "march_adjacent_voxels")
 	test("two materials meet on their own edge", _material_boundary, "march_material_boundary")
 	test("a material seam across two chunks stays closed", _material_seam_chunk, "march_material_seam_chunk")
+	test("smooth normals agree on the vertices two chunks share", _smooth_seam, "march_smooth_seam")
 	test("a diagonal pair of one material joins without a lid", _diagonal_join, "march_diagonal_join")
 	test("a diagonal pair of two materials stays apart", _diagonal_separate, "march_diagonal_separate")
 	test("a painted random model stays closed across seams", _random_model, "march_watertight")
@@ -152,6 +154,54 @@ func _material_seam_chunk() -> void:
 		expect(_view.closed(), "the seam has no boundary across the border")
 		expect(_view.duplicates() == 0, "no triangle is emitted twice")
 		expect(not _view.indices.is_empty(), "the seam draws triangles")
+	)
+
+
+func _smooth_seam() -> void:
+	var frame := VoxelFrame.new()
+	var material := VoxelFrame.material(Color.WHITE)
+	for z in range(3, 14):
+		for y in range(3, 14):
+			for x in range(11, 22):
+				if Vector3(x - 16, y - 8, z - 8).length() <= 5.0:
+					frame.set_cell(Vector3i(x, y, z), material)
+	step("Given one smooth blob that crosses a chunk border", func():
+		expect(frame.chunks.size() == 2, "the blob fills two chunks")
+	)
+	step("Then both chunks give every shared vertex one normal", func():
+		var vertices := {}
+		var shared := 0
+		var mismatched := 0
+		for location: Vector3i in [Vector3i.ZERO, Vector3i(1, 0, 0)]:
+			var builder := MARCHING.new()
+			builder.source_frame = frame
+			builder.chunk_location = location
+			builder.smooth_normals = true
+			builder.run()
+			var positions: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_NORMAL]
+			var origin := Vector3(location * VoxelFrame.CHUNK_SIZE)
+			for index in positions.size():
+				var world := positions[index] + origin
+				var key := Vector3i(roundi(world.x * 1000.0), roundi(world.y * 1000.0), roundi(world.z * 1000.0))
+				if not vertices.has(key):
+					vertices[key] = []
+				vertices[key].append({"chunk": location, "normal": normals[index]})
+		for key: Vector3i in vertices:
+			var entries: Array = vertices[key]
+			var first: Vector3 = entries[0]["normal"]
+			var shared_here := false
+			var same := true
+			for entry: Dictionary in entries:
+				if entry["chunk"] != entries[0]["chunk"]:
+					shared_here = true
+					same = same and (entry["normal"] as Vector3).distance_to(first) <= 0.0005
+			if shared_here:
+				shared += 1
+				if not same:
+					mismatched += 1
+		expect(shared > 0, "the chunks share vertices at the seam")
+		expect(mismatched == 0, "every shared vertex has one normal")
 	)
 
 
