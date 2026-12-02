@@ -396,7 +396,7 @@ The table ranks the targets by value over risk. Value is what the change removes
 | 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `golden_native`, `spray_perf`, `region_search_parity` |
 | 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for `append_unit_square`, `triangles` and `unit_square_faces`. `unit_faces` keeps the other diagonal | `57ff509` | `golden_native`, `planar_geometry` |
 | 12 | `dissolve_rule.h` holds the seven limits, the term gates and the fan triangulator. `marching.cpp` 3319 to 3054 lines, `simplify.cpp` 1927 to 1663. The queue walk stays per mesh type | `b88978b` | `marching.json` (189), `simplify.json` (20), `marching_dissolve`, `export_simplification` |
-| 5 | `terrain_sample_map` takes 21 arguments, down from 29. The six field channels and the three known maps travel as four interleaved records, read through `TerrainSampleArgs`. `TerrainPreview` rebuilds four arrays per dab, not thirteen | `bae2b31` | `terrain_normals` (48 maps), `native_fallbacks`, `golden_native`, the terrain scene set. The Build tap at radius 32 stays within 1.5 percent |
+| 5 | `terrain_sample_map` takes 21 arguments, down from 29. The six field channels and the three known maps travel as four interleaved records, read through `TerrainSampleArgs`. `TerrainPreview` builds the field array and one per-dab known record, not thirteen arrays | `bae2b31` | `terrain_normals` (48 maps), `native_fallbacks`, `golden_native`, the terrain scene set. The Build tap at radius 32 stays within 1.5 percent |
 | 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
 
 ### 5.2 Open targets
@@ -412,3 +412,15 @@ The table ranks the targets by value over risk. Value is what the change removes
 - The two doors to `finish_surface` are not equal. The second door serves a projected surface, which the blocky export builds, and a missing library. It is not a copy of the first.
 - The six unused GDScript dissolve constants need a delete, not a unification. Six of the seven in `VoxelMarchingMeshBuilder.gd` are never read.
 - The per-kernel `available()` type check costs one branch. No measurement shows it matters.
+
+
+### 5.4 Review fixes
+
+| Id | Change | Commit | Proof |
+| --- | --- | --- | --- |
+| R1 | A one-row material table is valid. Marching input is checked and the link limit is capped at 1024. Three bindings reject a slice axis outside -1 to 2. The burial step uses the cell centre | `1a3daea` | `native_probe`, `golden_native`, `marching_mesh`, `terrain_normals` |
+| R2 | One seam walk, one compaction, one chunk coordinate and one unit-square order. `chunk_coords.h` and `seam.h` hold them. `Vec2` lives once | `1a3daea` | `marching.json` (189), `simplify.json` (20), `marching_dissolve` |
+| R3 | The builder, the export and the region search check a native result before they index it. The finish adds atlas patches after the kernel accepts | `e22df44` | `mesher.json`, `export_simplification`, the full suite |
+| R4 | The stroke surface maps travel in a `SurfaceCache`. A dab does not repack them. The build view covers the seed only where the kernel reads it | `d1679fc` | `terrain_normals`, the terrain scenes, `terrain_latency` |
+| R5 | The parity scenes call the kernel entry points, so a silent kernel failure cannot pass. The textured path gains invariants | `f46f516` | `native_fallbacks`, `mesher_read_parity`, `region_search_parity` |
+| R6 | The golden capture compares and never overwrites a fixture | `6338ac9` | a capture run, `golden_native` |
