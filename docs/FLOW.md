@@ -7,10 +7,10 @@ This document follows six user actions from the pointer event to the pixels in t
 - Every node names a real class, method, or file. Read the code before you trust a diagram.
 - A blue node is the C++ boundary. `LVENativeKernels.<name>` is the GDScript call in `Globals/Native/Kernels.gd`. The binding is the same method in `native/src/lve_native.cpp`. The kernel is the matching function in `native/src/core/`. The next GDScript node is the return crossing.
 - An amber node repeats for each pointer sample, seed, or dab today. The planned coalescing runs it once for the whole stroke. The stroke flows carry the most amber.
-- The graphs mark no fallback node. Nine paths still keep a GDScript body. The prose names all nine: the five terrain bodies, `SprayOccupancyIndex._build_indexed`, `VoxelSurface._finish`, `VoxelSurfaceUv._finish_uvs` and `VoxelSurfaceCleanup._group_loops`. The other kernels report an error and stop.
+- The graphs mark no fallback node. Four paths still keep a GDScript body: `TerrainTool._apply_samples_body` for Flatten, `TerrainPrep.smooth_fields`, `VoxelSurface._finish` for the projected blocky export, and the local-UV branch of `VoxelSurfaceUv._finish_uvs`. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
-`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 4 today. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
+`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 5 today. The library is mandatory. `State._ready` calls `available()` before anything else, pushes one error and quits with code 1 when the check fails. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
 
 Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads and writes the `State` autoload, and it reaches the viewport through `State.chunks_changed` and `State.cells_changed`. A tool never holds the renderer. `VoxelRenderer` listens to those signals and owns the mesh jobs.
 
@@ -193,9 +193,9 @@ flowchart TD
 
 ## 3. Terrain drag
 
-`TerrainTool` builds a `TerrainFrame` from the surface under the pointer. Each dab prepares a footprint of samples, groups them into steps, and writes cells. `TerrainPreview.compute_sample_map` decides the surface under every sample. The build tool then walks the steps in C++ through `terrain_build_steps`, when the library is present. The smooth tool uses a different path: `TerrainPreview.compute_smooth_fields` and `terrain_smooth_fields`.
+`TerrainTool` builds a `TerrainFrame` from the surface under the pointer. Each dab prepares a footprint of samples, groups them into steps, and writes cells. `TerrainPreview.compute_sample_map` decides the surface under every sample. The build tool then walks the steps in C++ through `terrain_build_steps`. The smooth tool uses a different path: `TerrainPreview.compute_smooth_fields` and `terrain_smooth_fields`.
 
-Five terrain paths keep a GDScript body next to the kernel. They are the sample map, the smooth fields, the step grouping, the step walk, and the single surface walk. `TerrainPreview._native_sample_map`, `TerrainPreview._native_smooth_fields`, `TerrainGeometry._native_surface_along` and `TerrainTickJob._apply_build_samples_native` return `null` or `0` when the kernel cannot serve the call. The body then runs: `TerrainPreview._sample_map_body`, `TerrainPreview._smooth_fields_body`, `TerrainGeometry._surface_along_body` or `TerrainTickJob._apply_samples_body`. `TerrainPrep.collect_steps` runs its own loop when `_native_collect_steps` returns `null`. The surface walk also reaches `TerrainGeometry.surface_batch` and `TerrainGeometry.surface_along_view`, which call `terrain_surface_batch` and `terrain_surface_along`.
+The terrain kernels have no GDScript twin. `TerrainPreview.compute_sample_map` returns `{}` and `compute_smooth_fields` returns `[]` when the call fails. `TerrainGeometry.surface_along` returns `VoxelPicking.NONE` and `TerrainPrep.collect_steps` returns `[]`. The build apply returns 0, and the job stops. The surface walk also reaches `TerrainGeometry.surface_batch` and `TerrainGeometry.surface_along_view`, which call `terrain_surface_batch` and `terrain_surface_along`.
 
 `TerrainPreview.SurfaceCache` holds the known surface of an anchor and of a column. `compute_sample_map` packs both caches for the kernel. `_native_sample_map` writes a new base entry into the cache it is given. A dab reuses the cache of the stroke, so it does not repack stroke-long state. The native sample call serves only a call without a query context. Both production callers pass none.
 
@@ -231,7 +231,7 @@ flowchart TD
   HOVER --> INTENT["TerrainPreview.mark_intent"]
 ```
 
-`_apply_build_samples_native` returns a status code. `1` means the native path wrote the cells. `2` means the job stopped on a cancel checkpoint. `0` means the native path was unavailable or rejected its inputs, and `_apply_samples_body` walks the steps in GDScript instead.
+`_apply_build_samples_native` returns a status code. `1` means the native path wrote the cells. `2` means the job stopped on a cancel checkpoint. `0` means the call was unavailable or rejected its inputs. `_apply_samples` then returns null, so the job stops and writes nothing.
 
 `_finish_tick` publishes the edited chunks only when the job wrote to a copy of the frame. A dab that fits under `INLINE_EDIT_LIMIT` writes the live frame and skips the publish.
 
@@ -266,7 +266,7 @@ flowchart TD
 
 ## 4. Selection outline and picking
 
-The outline is a set of line vertices around selected cells. The pick is the first occupied cell under a mouse ray. Both run in C++. `build_outline` has a frozen GDScript oracle in `tests/outline_reference.gd`. `ray_voxel` has none.
+The outline is a set of line vertices around selected cells. The pick is the first occupied cell under a mouse ray. Both run in C++. `outline_parity` holds `build_outline` and the pick scenes hold `ray_voxel`.
 
 ### 4.1 Selection to outline
 
@@ -290,7 +290,7 @@ flowchart TD
   VERTS --> INSTALL["VoxelPreview._install_surface"]
 ```
 
-`_native_outline` flattens the three 16 by 16 masks of each chunk into one `Array`. The kernel needs `locations` in triples and `grids` in groups of three. A mask that is not a `PackedInt32Array` stops the call and the preview reports the error. No production GDScript fallback remains. `tests/outline_reference.gd` is a frozen oracle that `outline_parity` compares against, and `tests/golden/outline.json` holds the expected vertices.
+`_native_outline` flattens the three 16 by 16 masks of each chunk into one `Array`. The kernel needs `locations` in triples and `grids` in groups of three. A mask that is not a `PackedInt32Array` stops the call and the preview reports the error. No GDScript twin remains. `outline_parity` checks the result: every vertex on the half-integer lattice, every segment axis aligned, twelve segments for a solid cell, and a repeated build that gives the same vertices.
 
 ### 4.2 Mouse ray to cell
 
@@ -312,7 +312,7 @@ flowchart TD
   HIT -- "yes" --> RES["PickResult target and add_target"]
 ```
 
-`start_pick` calls `ray_voxel` once for each press. A drag continues on the stroke plane through `VoxelPicking.drag_pick`, which intersects the plane and pays no kernel. Diagram 1.2 shows the per-sample pattern on the draw side. No GDScript reference remains. `tests/golden/picking.json` holds the expected hit and entry face for every fixture ray.
+`start_pick` calls `ray_voxel` once for each press. A drag continues on the stroke plane through `VoxelPicking.drag_pick`, which intersects the plane and pays no kernel. Diagram 1.2 shows the per-sample pattern on the draw side. No GDScript body remains. `screen_select`, `selection_interaction` and `sparse` check the hit cell and the entry face.
 
 ---
 
@@ -364,17 +364,16 @@ flowchart TD
   WELD --> BCHARTS["GLTFExport.ExportJob._blocky_charts"]
   BCHARTS --> PROJ["VoxelSurface.build_projected"]
   BCHARTS --> CHART["VoxelChartUVBake.build"]
-  PROJ --> FIN["VoxelSurface._finish / _native_finish_mode"]
-  FIN -- "no corner occupancy" --> LOOP["VoxelSurface GDScript vertex loop"]
+  PROJ --> FIN["VoxelSurface._finish"]
   JOB --> ATLAS["VoxelAtlas.bake"]
   ATLAS --> UV["VoxelSurface.finish_shared_uvs"]
   UV --> KUV["LVENativeKernels.assign_uvs"]:::native
   UV --> DOC["GLTFExport.export_gltf writes GLTFDocument"]
 ```
 
-Only the blocky style passes through `_finish`. Its groups come from the pressed arrays of its mesh. The blocky export projects those groups, so `_native_finish_mode` returns 0 and `_finish` runs the GDScript vertex loop. The gate returns a native mode only when the corner table is in use. The table needs a corner occupancy, and `_build` passes none. The app therefore always walks the loop, and `finish_surface` runs only from a test.
+Only the blocky style passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
 
-The UV pass at the end of `run` prefers `assign_uvs`. It falls back to the per-patch loop in `VoxelSurfaceUv._finish_uvs` when the kernel is absent. The same loop serves a mesh that already carries local UVs. Both styles reach that pass.
+The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. Both styles reach that pass.
 
 `_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass.
 
@@ -402,7 +401,7 @@ flowchart TD
   FIN --> FILE["ExportPlugin.export_gif_settings writes the file"]
 ```
 
-Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript reference remains. `tests/golden/gif.json` holds the index bytes, the LZW stream and the whole file.
+Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file.
 
 ---
 

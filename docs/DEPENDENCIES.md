@@ -87,7 +87,7 @@ flowchart TD
   VR -->|"mesh arrays, no kernel call"| VMMB
 
   K -->|"Array of Packed arrays, Callable"| B
-  K -.->|"requires native_version 4"| B
+  K -.->|"requires native_version 5"| B
   B -->|"Ptr into packed arrays, std vector"| CORE
   B -->|"PackedXArray, Variant, Callable"| GC
   GC -->|"class registration, engine calls"| ENG
@@ -99,7 +99,7 @@ The core kernels hold no Godot type. `native/src/core/*.cpp` includes only `vect
 
 The renderer depends on the mesh builders, not on `Kernels.gd`. `VoxelRenderer._launch_surface` builds a `VoxelMeshBuilder` or a `VoxelMarchingMeshBuilder` and starts it on `WorkerThreadPool`. The builder is the last GDScript object before the kernel.
 
-`VoxelSurface` depends on `VoxelAtlas` for the patch layout and on the `Kernels.gd` UV and finish calls. It keeps three entry points and delegates two of them. `_finish` holds the GDScript vertex loop. `_finish_uvs` calls `VoxelSurfaceUv._finish_uvs`. `_group_loops` calls `VoxelSurfaceCleanup._group_loops`. The region path, `VoxelSurfaceCleanup._native_polygons`, has no GDScript body, so a missing kernel gives no polygon. `VoxelSurfaceCleanup._group_polygons` sends a unit-loop group to `VoxelPlanarRegion.triangulate`. `tests/planar_cleanup_reference.gd` and `tests/planar_cleanup_surface_reference.gd` are the oracles in `planar_geometry`.
+`VoxelSurface` depends on `VoxelAtlas` for the patch layout. `run_native` sends the padded cell arrays to `build_surface` and then finishes the UVs. `build_projected` builds the blocky export surface through `_finish`, which walks the groups in GDScript. The region path, `VoxelSurfaceCleanup._native_polygons`, has no GDScript body, so a missing kernel gives no polygon. `_group_loops` returns the `planar_loops` result only. `_group_polygons` sends a unit-loop group to `VoxelPlanarRegion.triangulate` and every other group to `region_polygons`. `planar_geometry` holds both region kernels.
 
 Every plugin is one folder under `plugins/` and one `VoxelPlugin` script. `PluginHost.add_plugin` sets the plugin context and adds the plugin under `/root`. A tool reaches the document through the `State` autoload. It marks changed chunks with `State.chunks_changed` and `State.cells_changed`, and `VoxelRenderer` listens to both. A tool reads its camera from its own viewport in `VoxelTool._ray` and `VoxelTool._forward`. The export plugin is the exception. `ExportPlugin` owns a `GLTFExport.ExportJob` and a `GifEncoder`. It drives `VoxelRenderer` inside a `SubViewport` for the sprite and GIF sheets.
 
@@ -111,7 +111,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 4. The binding reports `LVE_NATIVE_VERSION`, which is 4 at `native/src/lve_native.cpp` line 29. A lower version reports the build step and turns every kernel off.
+`Globals/Native/Kernels.gd` line 6 requires native version 5. The binding reports `LVE_NATIVE_VERSION`, which is 5 at `native/src/lve_native.cpp` line 29. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 
@@ -170,7 +170,6 @@ flowchart LR
     VMB["VoxelMeshBuilder._native_snapshot"]
     NG["VoxelMeshBuilder._native_greedy"]
     NS["VoxelSurface.run_native"]
-    NF["VoxelSurface._native_finish"]
     NU["VoxelSurfaceUv._native_uvs"]
     NP["VoxelSurfaceCleanup._native_polygons"]
     NL["VoxelSurfaceCleanup planar loops"]
@@ -187,7 +186,6 @@ flowchart LR
   VMB -->|"10 args"| BSN["build_snapshot: 10 -> 5 colors, ids, materials, planes, reads"]
   NG -->|"5 args"| BGR["build_greedy: 5 -> 4 positions, normals, colors, indices"]
   NS -->|"5 args"| BSU["build_surface: 5 -> 6 positions, normals, indices, patch ids, patch materials, 3 stats"]
-  NF -->|"6 args"| FSU["finish_surface: 6 -> 4 positions, normals, indices, patch ids"]
   NU -->|"4 args"| AUV["assign_uvs: 4 -> PackedVector2Array"]
   NP -->|"5 args"| RPO["region_polygons: 5 -> 6 points, indices, 4 offset tables"]
   NL -->|"1 arg"| PLO["planar_loops: 1 -> 2 points, counts"]
@@ -205,6 +203,8 @@ The simplifier kernels share one result shape. All four return positions, normal
 
 `build_surface` returns 6 slots. `VoxelSurface.run_native` stores slot 3 in `Mesh.ARRAY_TEX_UV` as patch ids, and `_finish_uvs` replaces them with the `assign_uvs` output.
 
+`finish_surface` has no binding. `build_surface` is its only caller, at `native/src/lve_native.cpp` line 1807.
+
 `build_marching` returns 7 slots. The constant first slot is gone, so `VoxelMarchingMeshBuilder._native_surface` starts at `result[0]`. It reads slots 0 to 5, and slot 6, the dissolve edge list, only when `trace_native_edges` is set.
 
 ---
@@ -213,49 +213,46 @@ The simplifier kernels share one result shape. All four return positions, normal
 
 ```mermaid
 flowchart TD
-  subgraph PARITY["parity scenes in tests/"]
+  subgraph WRITE["write and query scenes"]
+    ERP["erase_parity"]
+    PRP["paint_strokes"]
     RSP["region_search_parity"]
     OLP["outline_parity"]
-    ERP["erase_parity"]
+    SPC["spray_perf, spray_search_scaling"]
+    PKP["screen_select, selection_interaction, sparse"]
+  end
+  subgraph MESH["mesh and export scenes"]
     MRP["mesher_read_parity"]
     PGE["planar_geometry"]
+    MSC["marching_snapshot, marching_mesh, marching_chunks, marching_material, marching_dissolve, marching_bridge"]
+    EXP["export_atlas, export_low_poly, export_simplification, export_smooth_meshing, export_vertex_welding, gltf_export"]
+    GEX["gif_export"]
+  end
+  subgraph FIELD["terrain and probe scenes"]
     TER["terrain_normals"]
-    TEN["terrain_occupancy"]
-    SPC["spray_perf"]
-    SKP["surface_key"]
-    NAF["native_fallbacks"]
+    TTS["terrain_tools"]
+    NPS["native_probe"]
   end
-  subgraph REFERENCE["frozen GDScript oracles in tests/"]
-    R1["region_search_reference.gd"]
-    R2["outline_reference.gd"]
-    R3["erase_reference.gd"]
-    R4["mesher_read_reference.gd"]
-    R5["planar_cleanup_reference.gd"]
-    R6["terrain_occupancy_reference.gd"]
-    R7["spray_reference.gd"]
-    R8["surface_key_reference.gd"]
-    R9["planar_cleanup_surface_reference.gd"]
-  end
-  subgraph FALLBACK["live GDScript bodies"]
-    FB1["TerrainPreview._sample_map_body"]
-    FB2["TerrainPreview._smooth_fields_body"]
-    FB3["TerrainGeometry._surface_along_body"]
-    FB4["TerrainTool._apply_samples_body"]
-    FB5["TerrainPrep.collect_steps"]
-    FB6["SprayOccupancyIndex._build_indexed"]
-    FB7["VoxelSurface._finish and its two delegates"]
-  end
-  subgraph GOLDEN["tests/golden"]
-    CAP["capture_native.gd"]
-    GA["outline.json"]
-    GB["picking.json"]
-    GC["marching.json"]
-    GD["simplify.json"]
-    GE["gif.json"]
-    GF["change_set.json"]
-    GG["mesher.json"]
-    GN["golden_native"]
-    CC["*.captured.json"]
+  subgraph KERNEL["native kernels"]
+    K1["apply_change_set"]
+    K2["expand_offsets"]
+    K3["search_region"]
+    K4["build_outline"]
+    K5["ray_voxel"]
+    K6["build_snapshot, build_greedy"]
+    K7["build_surface"]
+    K8["build_marching"]
+    K9["planar_loops"]
+    K10["region_polygons"]
+    K11["dissolve_surface, merge_planar_regions, dissolve_collinear, dissolve_coplanar"]
+    K12["assign_uvs"]
+    K13["gif_index_image, gif_lzw_encode"]
+    K14["spray_candidates"]
+    K15["terrain_sample_map"]
+    K16["terrain_smooth_fields"]
+    K17["terrain_surface_along, terrain_surface_batch"]
+    K18["terrain_collect_steps, terrain_build_steps"]
+    K19["count_values"]
   end
   subgraph BENCH["tests/benchmarks"]
     SW["stroke_write"]
@@ -263,75 +260,64 @@ flowchart TD
     MSU["marching_surface"]
     MPI["mesh_parallel"]
     TLC["terrain_latency"]
-    SLC["spray_latency"]
+    SLC["spray_cost"]
     RCL["renderer_cycle"]
-    ECL["export_cost"]
   end
 
-  RSP --> R1
-  OLP --> R2
-  ERP --> R3
-  MRP --> R4
-  PGE --> R5
-  PGE --> R9
-  TEN --> R6
-  SPC --> R7
-  SKP --> R8
+  ERP -->|"surviving cells, chunk set, round trip"| K1
+  PRP -->|"bulk stamp build"| K2
+  RSP -->|"connected, disconnected, barrier, slice band"| K3
+  OLP -->|"lattice, axis alignment, counts, determinism"| K4
+  PKP -->|"hit cell and entry face"| K5
+  MRP -->|"quads, lattice, normals, enclosure, translucency"| K6
+  MRP -->|"textured patches and UV invariants"| K7
+  PGE -->|"exact cell coverage on every mask"| K9
+  PGE -->|"exact cell coverage on every fixture"| K10
+  MSC -->|"watertight mesh, dissolve, atlas, chunks"| K8
+  EXP -->|"export geometry and atlas look"| K8
+  EXP -->|"simplified export mesh"| K11
+  EXP -->|"one UV per vertex"| K12
+  GEX -->|"index stream and whole file"| K13
+  SPC -->|"distinct exposed cells at every width"| K14
+  TER -->|"anchored surfaces on a rough fixture"| K15
+  TER -->|"field weights inside the context"| K16
+  TER -->|"open surface per normal and depth"| K17
+  TTS -->|"Build steps and an empty-floor stroke"| K18
+  TTS -->|"Build footprint"| K15
+  NPS -->|"the library loads and reads packed arrays"| K19
 
-  TER --> FB1
-  TER --> FB2
-  TER --> FB3
-  PGE --> FB7
-  NAF --> FB4
-  NAF --> FB5
-  NAF --> FB6
-  NAF --> FB7
-
-  CAP -->|"writes"| CC
-  CAP -->|"writes, then compares the text"| GA
-  CAP -->|"writes, then compares the text"| GB
-  CAP -->|"writes, then compares the text"| GC
-  CAP -->|"writes, then compares the text"| GD
-  CAP -->|"writes, then compares the text"| GE
-  CAP -->|"writes, then compares the text"| GF
-  CAP -->|"writes, then compares the text"| GG
-  GN -->|"compares"| GA
-  GN -->|"compares"| GB
-  GN -->|"compares"| GC
-  GN -->|"compares"| GD
-  GN -->|"compares"| GE
-  GN -->|"compares"| GF
-  GN -->|"compares"| GG
-
-  MSP --> R4
-  TLC --> R6
+  SW --> K1
+  SW --> K2
+  MSP --> K6
+  MSP --> K7
+  MSU --> K8
+  MPI --> K6
+  MPI --> K7
+  TLC --> K16
+  TLC --> K17
+  SLC --> K14
+  RCL --> K7
 ```
 
-The parity scenes compare a native result with a frozen GDScript oracle. The oracle is a copy that must not name the production class. Five scenes read the oracle source: `tests/erase_parity.gd` line 107, `tests/outline_parity.gd` line 266, `tests/region_search_parity.gd` line 113, `tests/terrain_occupancy.gd` line 46 and `tests/spray_perf.gd` line 143. Each check proves that the oracle never calls the production class. It also proves that the oracle still declares the helpers it reuses. They do not hash the file. The comparison itself runs both paths on the same input.
+The scenes keep their names and now assert behaviour. Each scene checks a property of the result, not equality with a second implementation. The library is mandatory, so no scene can run with a kernel absent.
 
-Seven golden files pin the native output. `tests/golden/capture_native.gd` writes each result to `tests/golden/<name>.captured.json` and compares the text with the fixture. It never edits a fixture. It deletes the capture when the text matches, and it exits non-zero when a fixture differs or is missing. A person moves the reviewed capture into place. `tests/golden_native.gd` reads the fixtures and compares a 64-bit FNV-1a hash of each production entry point with the stored hash:
+`erase_parity` erases eleven fixtures through a selection mask. It checks the surviving cells, the erased cells, the chunk set, a mixed batch, a cancellation, a document round trip and undo. `paint_strokes` builds a bulk brush stamp. `region_search_parity` checks connected and disconnected membership, the seed contract, a barrier split, the slice band, the batch cursor and both tool workflows. `outline_parity` checks the lattice, the axis alignment, the segment counts, determinism and the preview cache. The pick scenes check the hit cell and the entry face.
 
-| File | Pins | Cases |
-| --- | --- | --- |
-| `outline.json` | `build_outline` vertices for nine selections | 9 |
-| `picking.json` | `ray_voxel` hit, cell and entry face for four frames | 4 |
-| `marching.json` | `build_marching` arrays, materials and atlas per flag set | 189 |
-| `simplify.json` | the four simplifier passes | 20 |
-| `gif.json` | `gif_index_image`, `gif_lzw_encode` and the whole file | 1 |
-| `change_set.json` | `apply_change_set` chunk grids and materials | 45 |
-| `mesher.json` | `build_snapshot`, `build_greedy`, `build_surface`, `finish_surface` and `assign_uvs` through `VoxelMeshBuilder` | 64 |
+`mesher_read_parity` checks whole quads, the half-integer lattice, unit smooth normals, axis-aligned flat normals, the index range, enclosure and a translucent cell. Its second case checks the textured patch ids, UVs, normals and atlas. `planar_geometry` checks exact cell coverage through the native loops and through the native polygons on every mask and edge fixture. The marching scenes check the bridge, the chunk ownership, the dissolve, the atlas patch and the snapshot hash. The export scenes check the simplified mesh, the atlas look and one UV per vertex. `gif_export` checks the index stream and the whole file.
 
-`planar_geometry` covers the two region kernels. `_planar_native` compares `planar_loops` with `VoxelPlanarRegion.raw_loops`, and `_planar_native_polygons` compares `region_polygons` with `VoxelPlanarRegion.triangulate`.
+`terrain_normals` checks that each returned cell is occupied and open toward its normal, that the smooth weights stay inside their context, and that the sample map anchors a live surface and rejects a buried one. `terrain_tools` runs the Build steps and the first stroke on an empty floor. `native_probe` checks that the library loads and reads packed arrays.
 
-`count_values` has no golden. `tests/native_probe.gd` covers it.
+`terrain_occupancy`, `surface_key` and `primitive_field` held an oracle that copied GDScript code, not a kernel. They now check the occupancy halo, the packed surface key and the primitive raster.
 
-Nine paths carry a GDScript body next to the kernel. Five are in `plugins/Terrain/`. The sample map and the smooth fields are in `TerrainPreview`. The surface walk is in `TerrainGeometry`. The step walk is in `TerrainTool`. The step grouping is in `TerrainPrep.collect_steps`. `SprayOccupancyIndex._build_indexed` serves the spray candidates. `VoxelSurface` keeps three entry points. `_finish` holds the vertex loop. `_finish_uvs` and `_group_loops` are one-line delegates to `VoxelSurfaceUv` and `VoxelSurfaceCleanup`, and `_group_loops` calls `VoxelPlanarRegion.raw_loops` when `planar_loops` returns nothing.
+The nine GDScript oracles are deleted, with `tests/primitive_field_parity.gd`, `tests/spray_reference.gd` and `tests/spray_reference_size.gd`. The golden set is deleted: `tests/golden_native.gd`, `tests/helpers/native_golden_fixtures.gd`, `tests/golden/capture_native.gd` and the seven JSON files. The coverage that is gone: exact equality of loops, polygons, meshes, keys and occupancy with a second implementation, the A/B timings against an oracle, the 189 marching entries, the 64 mesher entries, the 45 change-set grids, the 28-ray pick sweep and the 9-link 25-degree dissolve preset. No test cancels inside the loop build.
 
-`terrain_normals` compares three of the terrain bodies directly: the sample map, the smooth fields and the surface walk. `tests/native_fallbacks` compares six bodies with their kernels. Five run with the cached availability forced off: the step grouping, the loop builder, the finish loop, the UV pass and the spray walk. The sixth compares `TerrainTool._apply_samples_body` with the kernel path while the kernel stays loaded.
+`count_values` has no dedicated scene of its own. `tests/native_probe.gd` covers it.
 
-Of the nine bodies, two cannot do their job without the kernel. The step walk is the first: it computes cells, and `VoxelFrame.set_change_set` then reports and drops the write, because the write path has no GDScript body. The finish loop is the second. It is reachable, but the native flat mode of `finish_surface` is not. `_groups_from_arrays` fills the per-corner normals, which selects the GDScript loop or the corner-table mode.
+Four paths carry a GDScript body next to a kernel. `TerrainTool._apply_samples_body` serves Flatten. `TerrainPrep.smooth_fields` filters the native fields. `VoxelSurface._finish` walks the projected blocky export. `VoxelSurfaceUv._finish_uvs` serves a mesh that already carries local UVs. Every other kernel reports an error and stops.
 
-`VoxelMeshBuilder._native_snapshot` returns an empty array when the library is missing, and `_snapshot` pushes an error. `run` then reads `snapshot[0]` at `Globals/Rendering/VoxelMeshBuilder.gd` line 48. `VoxelMeshBuilder._greedy_dense` pushes the same error and returns the empty result, so a blocky mesh also needs the library. `build_greedy` and `build_snapshot` have no fallback.
+The Build apply does not fall back. `TerrainTool._apply_build_samples_native` returns 1 when it wrote the cells, 2 on a cancel checkpoint and 0 when it rejected its inputs. A 0 stops the job and writes nothing.
+
+`VoxelMeshBuilder.run` checks each result before it reads a slot. A failed snapshot, a failed greedy scan or a failed textured surface clears the surface and stops.
 
 ### 3.1 The test kit
 
@@ -359,14 +345,12 @@ flowchart TD
     HC["chunk_coords.h:18 chunk_coordinate"]
     T1["terrain.cpp:34 chunk_coordinate"]
     F1["finish.cpp:112 finish_surface"]
-    L1["lve_native.cpp:1900 build_surface calls finish_surface"]
-    L2["lve_native.cpp:36 finish_surface binding"]
+    L1["lve_native.cpp:1807 build_surface calls finish_surface"]
   end
 
   subgraph GD["GDScript copies"]
     G1["VoxelMarchingMeshBuilder.gd:52-58 dissolve constants"]
     G7["VoxelMeshSimplifier.gd:4-6 three constants"]
-    G5["VoxelSurface.gd:378 _native_finish rebuilds records"]
     G6["VoxelSurfaceCleanup.gd:16 unit-loop groups use REGION"]
   end
 
@@ -376,8 +360,6 @@ flowchart TD
   S3 -.->|"scalar gates"| D2
   S4 -.->|"scalar gates"| D2
   F1 --> L1
-  F1 --> L2
-  L1 -.->|"records rebuilt in GDScript"| G5
   U1 -.->|"same quad, other winding"| U2
   U1 -.->|"same quad, other winding"| U3
   T1 -.->|"a second copy with a literal shift of 4"| HC
@@ -393,7 +375,7 @@ flowchart TD
 
 A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`. `append_unit_square_order` serves three sites: `append_unit_square` in `surface.cpp`, and `triangles` and `unit_square_faces` in `planar.cpp`. `unit_faces` in `planar.cpp` keeps `0,1,2,0,2,3`, which is the other diagonal. The two orders describe the same quad, and the second one cannot move to the helper without changing the mesh.
 
-`finish_surface` has one implementation, at `finish.cpp` line 112. The duplication sits above it. `build_surface` finishes a plan internally. `VoxelSurface._native_finish` rebuilds the group and polygon records in GDScript and then calls the `finish_surface` binding. Both doors end in the same C++ loop, and the second one pays for a second pass over the same face hits.
+`finish_surface` has one implementation, at `finish.cpp` line 112, and one caller. `build_surface` finishes its plan internally through it. The projected blocky export takes the other route: `VoxelSurface._finish` builds the vertices in GDScript, because the projected call passes no corner occupancy.
 
 `chunk_coords.h` line 18 holds `chunk_coordinate`, and `outline.cpp`, `pick.cpp`, `region.cpp` and `spray.cpp` include it. `terrain.cpp` line 34 keeps a private copy of the same rule with a literal shift of 4. The shared header derives that shift from `CHUNK_SIZE`.
 
@@ -403,48 +385,49 @@ A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`
 
 The table ranks the targets by value over risk. Value is what the change removes. Risk is the chance that it alters output. Every row names the check that proves the output did not change. A row with no proof is not ready to start.
 
+Section 3 lists the deleted goldens and references. A row whose proof named one names the behavioural scene that holds the same kernel now.
+
 ### 5.1 Applied
 
 | Id | Change | Commit | Proof |
 | --- | --- | --- | --- |
-| 1 | The dead write fallback that called `Chunk.apply_changes` is gone. The write reports the missing kernel and stops | `c45476c` | `erase_parity`, `fill_wand`, `paint_strokes`, `golden_native` |
+| 1 | The dead write fallback that called `Chunk.apply_changes` is gone. The write reports the missing kernel and stops | `c45476c` | `erase_parity`, `fill_wand`, `paint_strokes` |
 | 2 | The two scenes that measured `_collect_groups` and `run_groups` now build groups through `_groups_from_arrays`. `normal_geometry` runs 21 checks instead of 1 | `e124bfa` | both scenes, no `SCRIPT ERROR` |
-| 4 | The runner runs every scene. `MAX_FAILURES` of 0 means no cap | `f6fa096` | a full run reaches 188 scenes |
-| 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 314 lines, and 324 with the version check | `b65f47b` | `golden_native`, `native_probe` |
-| 11 | `vec_math.h` holds the one copy of `Vec2`, `Vec3`, `Vec3i`, `Col`, the operators and the helpers. `marching.cpp` drops from 3466 to 3319 lines, `simplify.cpp` from 2062 to 1927 | `73b0a87` | `marching.json` (189), `simplify.json` (20) |
-| 13 | `rounding.h` holds `round_half_away`. `surface.cpp` and `finish.cpp` use it instead of two other names | `73b0a87` | `mesher.json` (64) |
-| 6 | `Kernels.gd` gains a test-only switch for the cached availability. `tests/native_fallbacks` compares six bodies with their kernels, 62 checks | `8622aa6` | `native_fallbacks`, `terrain_normals`, `golden_native`, `surface_rendering` |
-| 7 | `VoxelFrame.pack_chunks(locations, chunks)` replaces the four hand-written packing loops. The helper never reads `chunk.location` | `eac1904` | `golden_native`, `fill_wand`, `paint_strokes`, `region_search_parity`, `terrain_normals`, `terrain_occupancy` |
-| 9 | The planar cleanup moves to `VoxelSurfaceCleanup.gd` and the UV pass to `VoxelSurfaceUv.gd`. `VoxelSurface.gd` drops from 805 to 534 lines and keeps one-line delegates. The review checks bring it to 548 | `a96f497` | `mesher.json` (64), `planar_geometry`, `surface_rendering`, the three export scenes |
-| 3 | `expand_offsets` returns five slots on both paths, with the cancel flag in slot 0 | `0a2148a` | `fill_wand`, `golden_native`, `erase_parity` |
-| 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `golden_native`, `spray_perf`, `region_search_parity` |
-| 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for `append_unit_square`, `triangles` and `unit_square_faces`. `unit_faces` keeps the other diagonal | `57ff509` | `golden_native`, `planar_geometry` |
-| 12 | `dissolve_rule.h` holds the thirteen constants, the term gates and the fan triangulator. `marching.cpp` 3319 to 3054 lines, `simplify.cpp` 1927 to 1663. The queue walk stays per mesh type | `b88978b` | `marching.json` (189), `simplify.json` (20), `marching_dissolve`, `export_simplification` |
-| 5 | `terrain_sample_map` takes 21 arguments, down from 29. The six field channels and the three known maps travel as four interleaved records, read through `TerrainSampleArgs`. `TerrainPreview` builds the field array and one per-dab known record, not thirteen arrays | `bae2b31` | `terrain_normals` (48 maps), `native_fallbacks`, `golden_native`, the terrain scene set. The Build tap at radius 32 stays within 1.5 percent |
-| 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher.json`, `surface_rendering` |
+| 4 | The runner runs every scene. `MAX_FAILURES` of 0 means no cap | `f6fa096` | a full run reaches every scene |
+| 8 | One `_native()` helper replaces 27 copies of the guard, the report and the singleton lookup. `Kernels.gd` drops from 334 to 314 lines, and 324 with the version check | `b65f47b` | `native_probe` |
+| 11 | `vec_math.h` holds the one copy of `Vec2`, `Vec3`, `Vec3i`, `Col`, the operators and the helpers. `marching.cpp` drops from 3466 to 3319 lines, `simplify.cpp` from 2062 to 1927 | `73b0a87` | `marching_snapshot`, `marching_dissolve`, `export_simplification` |
+| 13 | `rounding.h` holds `round_half_away`. `surface.cpp` and `finish.cpp` use it instead of two other names | `73b0a87` | `mesher_read_parity`, `surface_rendering` |
+| 7 | `VoxelFrame.pack_chunks(locations, chunks)` replaces the four hand-written packing loops. The helper never reads `chunk.location` | `eac1904` | `fill_wand`, `paint_strokes`, `region_search_parity`, `terrain_normals`, `terrain_occupancy` |
+| 9 | The planar cleanup moves to `VoxelSurfaceCleanup.gd` and the UV pass to `VoxelSurfaceUv.gd`. `VoxelSurface.gd` drops from 805 to 534 lines and keeps one-line delegates. The review checks bring it to 548 | `a96f497` | `planar_geometry`, `surface_rendering`, the three export scenes |
+| 3 | `expand_offsets` returns five slots on both paths, with the cancel flag in slot 0 | `0a2148a` | `fill_wand`, `erase_parity` |
+| 10 | `change_set.h`, `region.h`, `expand.h`, `terrain.h` and `spray.h` alias `mesh_data.h` instead of restating 16 and 9 | `d6ce86e` | `spray_perf`, `region_search_parity` |
+| 14 | `unit_square.h` holds the `3,0,1,1,2,3` order for `append_unit_square`, `triangles` and `unit_square_faces`. `unit_faces` keeps the other diagonal | `57ff509` | `planar_geometry` |
+| 12 | `dissolve_rule.h` holds the thirteen constants, the term gates and the fan triangulator. `marching.cpp` 3319 to 3054 lines, `simplify.cpp` 1927 to 1663. The queue walk stays per mesh type | `b88978b` | `marching_dissolve`, `marching_snapshot`, `export_simplification` |
+| 5 | `terrain_sample_map` takes 21 arguments, down from 29. The six field channels and the three known maps travel as four interleaved records, read through `TerrainSampleArgs`. `TerrainPreview` builds the field array and one per-dab known record, not thirteen arrays | `bae2b31` | `terrain_normals`, the terrain scene set. The Build tap at radius 32 stays within 1.5 percent |
+| 15 | `_take_atlas` replaces the two copies of the atlas block in `VoxelMeshBuilder.run` | `48be308` | `mesher_read_parity`, `surface_rendering` |
 
 ### 5.2 Open targets
 
 | Id | Target | Evidence | Change | Proof | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 16 | The vertex queue walk is duplicated. The rule and the fan triangulator are shared, the loop is not | `marching.cpp:2834` `dissolve_smooth_vertices` walks a `Surfaces`, `simplify.cpp:49` `Dissolver.run` walks a `Mesh` with its own compaction | One walk behind a mesh adapter | `marching_dissolve`, `golden_native`, `export_simplification` | High. Moving the state machine is the visual quality path |
+| 16 | The vertex queue walk is duplicated. The rule and the fan triangulator are shared, the loop is not | `marching.cpp:2834` `dissolve_smooth_vertices` walks a `Surfaces`, `simplify.cpp:49` `Dissolver.run` walks a `Mesh` with its own compaction | One walk behind a mesh adapter | `marching_dissolve`, `export_simplification` | High. Moving the state machine is the visual quality path |
 
 ### 5.3 Considered and dropped
 
 - The surface key is already content based and cached. `Chunk.content_key` returns its stored value while `voxel_revision` holds, so `_signature` pays one cache hit per neighbor, not a 4096-cell hash. A revision stamp would not remove that call.
 - The mask and sample sizes are two values, and `probe()` reads the library version on every call. A shared header would not prevent a stale library, which is the real failure.
-- The two doors to `finish_surface` are not equal. The second door serves a projected surface, which the blocky export builds, and a missing library. It is not a copy of the first.
+- The projected blocky export keeps its own GDScript vertex loop in `VoxelSurface._finish`. That loop is not a copy of `finish_surface`, because the projected call passes no corner occupancy.
 - The six unused GDScript dissolve constants need a delete, not a unification. Six of the seven in `VoxelMarchingMeshBuilder.gd` are never read.
 - The cached `available()` check costs one branch after the first call. No measurement shows it matters.
-
+- Id 6 is dropped. The test-only availability switch is gone from `Kernels.gd`, and `tests/native_fallbacks` is deleted with the GDScript bodies. The library is mandatory, so no body runs without it.
+- R6 is dropped. The golden capture and the seven fixtures are deleted with the set.
 
 ### 5.4 Review fixes
 
 | Id | Change | Commit | Proof |
 | --- | --- | --- | --- |
-| R1 | A one-row material table is valid. Marching input is checked and the link limit is capped at 1024. Three bindings reject a slice axis outside -1 to 2. The burial step uses the cell centre | `1a3daea` | `native_probe`, `golden_native`, `marching_mesh`, `terrain_normals` |
-| R2 | One seam walk and one unit-square order. `seam.h` holds `seam_vertices` for `marching.cpp` and `simplify.cpp`. `chunk_coords.h` holds `chunk_coordinate` for `outline.cpp`, `pick.cpp`, `region.cpp` and `spray.cpp`. `Vec2` lives once in `vec_math.h`. `marching.cpp` 3054 to 3001 lines, `simplify.cpp` 1663 to 1576 | `1a3daea` | `marching.json` (189), `simplify.json` (20), `marching_dissolve` |
-| R3 | The builder, the export and the region search check a native result before they index it. The finish adds atlas patches after the kernel accepts | `e22df44` | `mesher.json`, `export_simplification`, the full suite |
+| R1 | A one-row material table is valid. Marching input is checked and the link limit is capped at 1024. Three bindings reject a slice axis outside -1 to 2. The burial step uses the cell centre | `1a3daea` | `native_probe`, `marching_mesh`, `terrain_normals` |
+| R2 | One seam walk and one unit-square order. `seam.h` holds `seam_vertices` for `marching.cpp` and `simplify.cpp`. `chunk_coords.h` holds `chunk_coordinate` for `outline.cpp`, `pick.cpp`, `region.cpp` and `spray.cpp`. `Vec2` lives once in `vec_math.h`. `marching.cpp` 3054 to 3001 lines, `simplify.cpp` 1663 to 1576 | `1a3daea` | `marching_snapshot`, `marching_dissolve` |
+| R3 | The builder, the export and the region search check a native result before they index it. The finish adds atlas patches after the kernel accepts | `e22df44` | `mesher_read_parity`, `export_simplification`, the full suite |
 | R4 | The stroke surface maps travel in a `SurfaceCache`. A dab does not repack them. The build view covers the seed only where the kernel reads it | `d1679fc` | `terrain_normals`, the terrain scenes, `terrain_latency` |
-| R5 | The parity scenes call the kernel entry points, so a silent kernel failure cannot pass. The textured path gains invariants | `f46f516` | `native_fallbacks`, `mesher_read_parity`, `region_search_parity` |
-| R6 | The golden capture writes a capture, compares it and deletes it on a match. It never overwrites a fixture | `6338ac9` | a capture run, `golden_native` |
+| R5 | The parity scenes call the kernel entry points, so a silent kernel failure cannot pass. The textured path gains invariants | `f46f516` | `mesher_read_parity`, `region_search_parity` |

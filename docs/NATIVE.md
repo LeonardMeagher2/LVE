@@ -9,7 +9,7 @@ The hot kernels run in a C++ GDExtension. The bindings come from godot-cpp. GDSc
 - `native/src/lve_native.cpp` binds the methods of `LVENative`.
 - `native/src/core/` holds the kernels. The kernels must not include Godot headers.
 - `bin/lve_native.gdextension` names the library for each platform and target.
-- `Globals/Native/Kernels.gd` is the GDScript door. It checks the library version at the first call.
+- `Globals/Native/Kernels.gd` is the GDScript door. It checks the library version at the first call. The project quits at startup when the check fails.
 
 The built libraries are not tracked. Build them before you open the project or run tests.
 
@@ -41,10 +41,12 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 3. Read an input array with `ptr()`. Write an output array with `resize()` and `ptrw()`.
 4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`. It runs inside `WorkerThreadPool` tasks, through `build_surface` and `region_polygons`. The call is safe because `triangulate_polygon` keeps no state between calls.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
-6. Keep the GDScript path until a parity test covers the native kernel.
-7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. A stale library then fails the version check instead of reading a wrong result.
+6. Keep no GDScript twin of a kernel. A kernel is held by the behavioural scenes in [DEPENDENCIES.md](DEPENDENCIES.md). Give each new kernel a scene that checks the result a user sees.
+7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 5 now. A stale library then fails the version check instead of reading a wrong result.
 
 ## Load check
+
+The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 5. The editor needs version 5 or newer.
 
 Run the probe test after you build:
 
@@ -54,27 +56,20 @@ godot --path . res://tests/native_probe.test.tscn
 
 The test fails when the library is missing. A warning names the build command.
 
-## Golden fixtures
+## Verifying a kernel
 
-The tests compare the native output with frozen files under `tests/golden/`.
-Freeze an output only after the GDScript reference agrees with it.
-Run this command to capture the current native output:
+There is no golden set and no capture step. Verify a kernel with the behavioural scene that holds it. Section 3 of [DEPENDENCIES.md](DEPENDENCIES.md) maps each kernel to its scene.
+
+Run one scene:
 
 ```text
-godot --headless --path . res://tests/golden/capture_native.tscn
+godot --path . res://tests/outline_parity.test.tscn
 ```
 
-The capture never writes a fixture.
-It writes each result to `<name>.captured.json`, for example `tests/golden/marching.captured.json`. Git ignores those files.
-Then it compares the captured text with the committed fixture, byte for byte.
-It deletes the captured file when the text matches, so a clean run leaves no file behind.
-It prints one line for each file: `match`, `differs`, or `missing`.
-A difference, a missing fixture, or a failed capture makes the command exit non-zero.
-Review the captured file, then move it over the fixture by hand. Commit both in one change.
-The tool cannot re-bless a fixture on its own.
+Run the full suite:
 
-The mesher fixture under `tests/golden/mesher.json` was frozen from native output. The capture compared it with no GDScript reference, so the fixture records the native result alone.
-Store a small output as values.
-Store a large output as a count and a hash.
-The hash is FNV-1a over the float32 bytes. It assumes a little-endian machine.
-Keep the golden file with the code that produces it.
+```text
+godot --path . -s res://addons/test_kit/run.gd
+```
+
+A scene checks a property of the result, such as the surviving cells or the exact cell coverage. It does not compare bytes with a stored file. A case that records no check fails.
