@@ -83,7 +83,6 @@ jobs:
             'Linux'           = @{ runner = 'ubuntu-latest';  package = 'linux';   arch = 'x86_64'; extension = 'tar.gz'; slug = 'linux' }
             'Linux/X11'       = @{ runner = 'ubuntu-latest';  package = 'linux';   arch = 'x86_64'; extension = 'tar.gz'; slug = 'linux' }
             'macOS'           = @{ runner = 'macos-latest';   package = 'macos';   arch = 'universal'; extension = 'zip'; slug = 'macos' }
-            'Web'             = @{ runner = 'ubuntu-latest';  package = 'web';     arch = ''; extension = 'zip'; slug = 'web' }
             'Android'         = @{ runner = 'ubuntu-latest';  package = 'android'; arch = 'arm64-v8a'; extension = 'apk'; slug = 'android' }
           }
 
@@ -143,6 +142,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Cache the native build
+        uses: actions/cache@v4
+        with:
+          path: native/.scons_cache
+          key: scons-${{ runner.os }}-${{ matrix.package }}-${{ hashFiles('native/SConstruct', 'godot-cpp/SConstruct') }}
+          restore-keys: |
+            scons-${{ runner.os }}-${{ matrix.package }}-
 
       - name: Build the native extension
         shell: pwsh
@@ -355,9 +362,7 @@ jobs:
                 }
               }
               'web' {
-                $parent = Split-Path -Parent $exportPath
-                if (-not $parent) { $parent = '.' }
-                Compress-Archive -Path (Join-Path $parent '*') -DestinationPath $out -Force
+                throw 'A web export has no native library. Add web libraries to bin/lve_native.gdextension before you add a web preset.'
               }
               default {
                 throw "Unknown package type '$($env:PACKAGE)'."

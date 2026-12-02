@@ -7,7 +7,7 @@ This document follows six user actions from the pointer event to the pixels in t
 - Every node names a real class, method, or file. Read the code before you trust a diagram.
 - A blue node is the C++ boundary. `LVENativeKernels.<name>` is the GDScript call in `Globals/Native/Kernels.gd`. The binding is the same method in `native/src/lve_native.cpp`. The kernel is the matching function in `native/src/core/`. The next GDScript node is the return crossing.
 - An amber node repeats for each pointer sample, seed, or dab today. The planned coalescing runs it once for the whole stroke. The stroke flows carry the most amber.
-- The graphs mark no fallback node. Nine paths still keep a GDScript body, and the prose names each one. The other kernels report an error and stop.
+- The graphs mark no fallback node. Nine paths still keep a GDScript body. The prose names all nine: the five terrain bodies, `SprayOccupancyIndex._build_indexed`, and `VoxelSurface._finish`, `_finish_uvs`, `_group_loops`. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
 `Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
@@ -64,7 +64,7 @@ The bulk branch builds the change set in C++ before the write. `BrushJob.run` ta
 
 The write itself runs per chunk. `VoxelFrame.set_change_set` loops over `changes.chunk_count()` and calls `_apply_changes_native` once for each chunk. A stroke that spans four chunks crosses into C++ four times per sample batch.
 
-`VoxelFrame.set_change_set` also calls `Chunk.apply_changes` when `_apply_changes_native` returns no result, at `Globals/State/Document/VoxelFrame.gd` line 908. No `Chunk` defines `apply_changes` today. The write path therefore has no working GDScript fallback. Question: must line 908 report a missing library instead?
+`VoxelFrame.set_change_set` has no GDScript fallback. When `_apply_changes_native` returns no result, `set_change_set` reports the missing kernel and returns an empty list, at `Globals/State/Document/VoxelFrame.gd` lines 924 to 926. The write stops instead of writing the cells in GDScript.
 
 ### 1.2 Changed chunks to installed surface
 

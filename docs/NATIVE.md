@@ -39,7 +39,7 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 1. Register one class, `LVENative`. Give it no state that outlives a call.
 2. Pass packed arrays, integers, booleans, and `Vector3i`. Do not pass a `Dictionary` of per-cell data.
 3. Read an input array with `ptr()`. Write an output array with `resize()` and `ptrw()`.
-4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread.
+4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`. It runs inside `WorkerThreadPool` tasks, through `build_surface` and `region_polygons`. The call is safe because `triangulate_polygon` keeps no state between calls.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
 6. Keep the GDScript path until a parity test covers the native kernel.
 7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. A stale library then fails the version check instead of reading a wrong result.
@@ -58,13 +58,22 @@ The test fails when the library is missing. A warning names the build command.
 
 The tests compare the native output with frozen files under `tests/golden/`.
 Freeze an output only after the GDScript reference agrees with it.
-Run this command to write the files:
+Run this command to capture the current native output:
 
 ```text
 godot --headless --path . res://tests/golden/capture_native.tscn
 ```
 
-The capture stops when the native output differs from the GDScript reference.
+The capture never writes a fixture.
+It writes each result to `<name>.captured.json`, for example `tests/golden/marching.captured.json`. Git ignores those files.
+Then it compares the captured text with the committed fixture, byte for byte.
+It deletes the captured file when the text matches, so a clean run leaves no file behind.
+It prints one line for each file: `match`, `differs`, or `missing`.
+A difference, a missing fixture, or a failed capture makes the command exit non-zero.
+Review the captured file, then move it over the fixture by hand. Commit both in one change.
+The tool cannot re-bless a fixture on its own.
+
+The mesher fixture under `tests/golden/mesher.json` was frozen from native output. The capture compared it with no GDScript reference, so the fixture records the native result alone.
 Store a small output as values.
 Store a large output as a count and a hash.
 The hash is FNV-1a over the float32 bytes. It assumes a little-endian machine.

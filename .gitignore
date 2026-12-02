@@ -5,6 +5,9 @@
 # Test failure artifacts
 /.tests/
 
+# Native capture output
+/tests/golden/*.captured.json
+
 # Export output
 /dist/
 
