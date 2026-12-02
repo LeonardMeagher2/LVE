@@ -46,8 +46,8 @@ var _stroke_floor_axis := 1
 var _stroke_floor_cell := 0
 var _stroke_center_point := Vector3.ZERO
 var _samples := {}
-var _base_surfaces := {}
-var _stroke_columns := {}
+var _bases := TerrainPreview.SurfaceCache.new()
+var _columns := TerrainPreview.SurfaceCache.new()
 var _segments: Array = []
 var _segment_head := 0
 var _dab_path: StrokeLine.Cursor
@@ -139,12 +139,12 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 	var prep_depth := 8
 	var prep_context: VoxelFrame.EditContext
 	var prep_known := {}
-	var prep_known_columns := {}
-	var prep_base_known := {}
+	var prep_columns := TerrainPreview.SurfaceCache.new()
+	var prep_bases := TerrainPreview.SurfaceCache.new()
 	var prep_strength := 1
 	var prepared_samples = null
 	var prepared_frame: TerrainFrame
-	var prepared_base_known = null
+	var prepared_bases = null
 	var prep_centers: Array = []
 	var prep_cells: Array = []
 	var work_us := 0
@@ -179,7 +179,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 				prepared_samples[anchor]["surface"] = surfaces[anchor]
 		prep_known = Prep.known_surfaces(prepared_samples)
 		for column in applied_columns:
-			prep_known_columns[column] = applied_columns[column]
+			prep_columns.set_surface(column, applied_columns[column])
 		return true
 
 	func _apply_samples() -> Variant:
@@ -209,7 +209,10 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 			var normal: Vector3 = sample["normal"]
 			var steps: int = sample["steps"]
 			max_steps = maxi(max_steps, steps)
-			for cell: Vector3i in [anchor, surface]:
+			var bounds: Array = [anchor, surface]
+			if surface == VoxelPicking.NONE:
+				bounds.append(seed)
+			for cell: Vector3i in bounds:
 				if cell == VoxelPicking.NONE:
 					continue
 				low = Vector3i(mini(low.x, cell.x), mini(low.y, cell.y), mini(low.z, cell.z))
@@ -292,10 +295,10 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 		stage("Preparing footprint", prep_radius)
 		if not checkpoint(0):
 			return false
-		var built := TerrainPreview.compute_sample_map(edited_frame, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, null, prep_base_known, floor_axis, floor_cell, prep_known_columns)
+		var built := TerrainPreview.compute_sample_map(edited_frame, prep_terrain_frame, prep_center, prep_radius, prep_falloff, prep_context, prep_depth, prep_known, self, null, prep_bases, floor_axis, floor_cell, prep_columns)
 		if not checkpoint(0):
 			return false
-		prepared_base_known = prep_base_known
+		prepared_bases = prep_bases
 		if tool == TerrainSettings.Tools.BUILD and prep_terrain_frame != null:
 			var center := _ground_surface(built, prep_center)
 			prep_terrain_frame = prep_terrain_frame.recenter_to(center, float(prep_radius))
@@ -315,9 +318,7 @@ class TerrainTickJob extends VoxelFrame.EditJob:
 		if hit == VoxelPicking.NONE:
 			return TerrainPreview.center_surface(samples, center_point)
 		var key := TerrainGeometry.column_key(hit, prep_terrain_frame.normal)
-		if not prep_base_known.has(key):
-			prep_base_known[key] = hit
-		return prep_base_known[key]
+		return prep_bases.first_surface(key, hit)
 
 	func _step(sample: Dictionary, surface: Vector3i, changes: Dictionary) -> Variant:
 		if tool == TerrainSettings.Tools.FLATTEN:
@@ -778,8 +779,8 @@ func open_stroke() -> VoxelEditTransaction:
 	_source_frame = State.get_current_voxel_frame()
 	_end_requested = false
 	_samples = {}
-	_base_surfaces = {}
-	_stroke_columns = {}
+	_bases.clear()
+	_columns.clear()
 	_stroke_chunks = {}
 	_stroke_flush_queued = false
 	_clear_pending()
@@ -919,8 +920,8 @@ func _finish_stroke() -> void:
 	_stroke_frame = null
 	_cursor_frame = null
 	_samples = {}
-	_base_surfaces = {}
-	_stroke_columns = {}
+	_bases.clear()
+	_columns.clear()
 	_clear_smooth()
 	_stroke_tx = null
 	_source_document = null
@@ -951,8 +952,8 @@ func _cancel_edit() -> void:
 	_stroke_chunks = {}
 	_stroke_flush_queued = false
 	_samples = {}
-	_base_surfaces = {}
-	_stroke_columns = {}
+	_bases.clear()
+	_columns.clear()
 	_stroke_frame = null
 	_cursor_frame = null
 	_clear_smooth()
@@ -1153,8 +1154,8 @@ func _start_prep_batch(cells: Array) -> void:
 	job.prep_depth = _height_depth()
 	job.prep_context = _stroke_context
 	job.prep_known = Prep.known_surfaces(_samples)
-	job.prep_known_columns = _stroke_columns.duplicate()
-	job.prep_base_known = _base_surfaces.duplicate()
+	job.prep_columns = _columns.duplicated()
+	job.prep_bases = _bases.duplicated()
 	job.prep_strength = _stroke_strength
 	_tick_job = job
 	_operation_id = State.begin_operation("Terraining voxels", _dab_candidates() * cells.size(), true, self, _cancel_edit)
@@ -1251,13 +1252,11 @@ func _ground_surface(center_point: Vector3) -> Vector3i:
 	if hit == VoxelPicking.NONE:
 		return TerrainPreview.center_surface(_samples, center_point)
 	var key := TerrainGeometry.column_key(hit, _stroke_frame.normal)
-	if not _base_surfaces.has(key):
-		_base_surfaces[key] = hit
-	return _base_surfaces[key]
+	return _bases.first_surface(key, hit)
 
 
 func _sample_map(terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, known: Dictionary = {}) -> Dictionary:
-	return TerrainPreview.compute_sample_map(_active_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, null, _base_surfaces, _stroke_floor_axis, _stroke_floor_cell, _stroke_columns)
+	return TerrainPreview.compute_sample_map(_active_frame(), terrain_frame, center_point, radius, falloff, _context(), _height_depth(), known, null, null, _bases, _stroke_floor_axis, _stroke_floor_cell, _columns)
 
 
 static func _column_key(sample: Dictionary) -> Vector3i:
@@ -1265,8 +1264,8 @@ static func _column_key(sample: Dictionary) -> Vector3i:
 
 
 func _prune_state() -> void:
-	if _stroke_columns.size() > STATE_LIMIT:
-		_stroke_columns = {}
+	if _columns.surfaces.size() > STATE_LIMIT:
+		_columns.clear()
 
 
 func _collect_steps() -> Array:
@@ -1330,8 +1329,8 @@ func _finish_tick(job: TerrainTickJob) -> void:
 		return
 	if job.prepared_samples != null:
 		_samples = job.prepared_samples
-	if job.prepared_base_known != null:
-		_base_surfaces = job.prepared_base_known
+	if job.prepared_bases != null:
+		_bases = job.prepared_bases
 	if job.prepared_frame != null and _stroke_tool == TerrainSettings.Tools.BUILD:
 		_stroke_frame = job.prepared_frame
 		_cursor_frame = _stroke_cursor_frame()
@@ -1339,7 +1338,7 @@ func _finish_tick(job: TerrainTickJob) -> void:
 		if _samples.has(anchor):
 			_samples[anchor]["surface"] = job.surfaces[anchor]
 	for column in job.applied_columns:
-		_stroke_columns[column] = job.applied_columns[column]
+		_columns.set_surface(column, job.applied_columns[column])
 	if job.prepared_samples != null:
 		_prune_state()
 	if job.edited_frame != _source_frame:

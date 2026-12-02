@@ -5,6 +5,69 @@ extends RefCounted
 const CANCEL_CHECKPOINT := 16
 const VoxelFalloff := preload("res://Globals/State/Tools/VoxelFalloff.gd")
 
+
+class SurfaceCache extends RefCounted:
+	var surfaces := {}
+	var records := PackedInt32Array()
+	var offsets := {}
+
+	func set_surface(key: Vector3i, surface: Vector3i) -> void:
+		surfaces[key] = surface
+		var offset: int = offsets.get(key, -1)
+		if offset >= 0:
+			records[offset + 3] = surface.x
+			records[offset + 4] = surface.y
+			records[offset + 5] = surface.z
+			return
+		offsets[key] = records.size()
+		_append(key, surface)
+
+	func first_surface(key: Vector3i, surface: Vector3i) -> Vector3i:
+		if surfaces.has(key):
+			return surfaces[key]
+		set_surface(key, surface)
+		return surface
+
+	func clear() -> void:
+		surfaces = {}
+		records = PackedInt32Array()
+		offsets = {}
+
+	func duplicated() -> SurfaceCache:
+		var copy := SurfaceCache.new()
+		copy.surfaces = surfaces.duplicate()
+		copy.records = records.duplicate()
+		copy.offsets = offsets.duplicate()
+		return copy
+
+	func packed() -> PackedInt32Array:
+		if records.size() == surfaces.size() * 6:
+			return records
+		records = PackedInt32Array()
+		offsets = {}
+		for key: Vector3i in surfaces:
+			var surface: Vector3i = surfaces[key]
+			offsets[key] = records.size()
+			_append(key, surface)
+		return records
+
+	func _append(key: Vector3i, surface: Vector3i) -> void:
+		records.append(key.x)
+		records.append(key.y)
+		records.append(key.z)
+		records.append(surface.x)
+		records.append(surface.y)
+		records.append(surface.z)
+
+	static func of(source: Variant) -> SurfaceCache:
+		if source is SurfaceCache:
+			return source
+		var cache := SurfaceCache.new()
+		if source is Dictionary:
+			cache.surfaces = source
+		return cache
+
+
 static func depth_for(radius: int) -> int:
 	return footprint_depth(radius)
 
@@ -24,11 +87,14 @@ static func masks_for(context: VoxelFrame.EditContext) -> Array:
 	return masks
 
 
-static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Dictionary = {}, floor_axis := 1, floor_cell := 0, known_columns: Dictionary = {}) -> Dictionary:
-	var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, base_known, floor_axis, floor_cell, known_columns)
-	if native is Dictionary:
-		return native
-	return _sample_map_body(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, query, base_known, floor_axis, floor_cell, known_columns)
+static func compute_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary = {}, job: VoxelFrame.EditJob = null, query: TerrainQueryContext = null, base_known: Variant = null, floor_axis := 1, floor_cell := 0, known_columns: Variant = null) -> Dictionary:
+	var bases := SurfaceCache.of(base_known)
+	var columns := SurfaceCache.of(known_columns)
+	if query == null:
+		var native: Variant = _native_sample_map(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, bases, floor_axis, floor_cell, columns)
+		if native is Dictionary:
+			return native
+	return _sample_map_body(frame, terrain_frame, center_point, radius, falloff, context, depth, known, job, query, bases.surfaces, floor_axis, floor_cell, columns.surfaces)
 
 
 static func _sample_map_body(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, query: TerrainQueryContext, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Dictionary:
@@ -134,9 +200,12 @@ static func _append_cell(array: PackedInt32Array, cell: Vector3i) -> void:
 	array.append(cell.z)
 
 
-static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, base_known: Dictionary, floor_axis: int, floor_cell: int, known_columns: Dictionary) -> Variant:
+static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, center_point: Vector3, radius: int, falloff: float, context: VoxelFrame.EditContext, depth: int, known: Dictionary, job: VoxelFrame.EditJob, base_known: Variant, floor_axis: int, floor_cell: int, known_columns: Variant) -> Variant:
 	if terrain_frame == null or not LVENativeKernels.available():
 		return null
+	var bases := SurfaceCache.of(base_known)
+	var columns := SurfaceCache.of(known_columns)
+	var origin_twice := context.origin_twice if context != null else Vector3i.ZERO
 	var fields := PackedFloat32Array()
 	var field_masks := PackedInt32Array()
 	var low := center_point
@@ -153,7 +222,7 @@ static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 		field_masks.append(mask)
 		low = Vector3(minf(low.x, center.x), minf(low.y, center.y), minf(low.z, center.z))
 		high = Vector3(maxf(high.x, center.x), maxf(high.y, center.y), maxf(high.z, center.z))
-	var span := 2 * maxi(radius, 1) + 2 * maxi(depth, 0) + 5
+	var span := TerrainGeometry.read_margin(maxi(radius, 1), depth)
 	var view := TerrainGeometry.surface_view(
 		frame,
 		Vector3i(floori(low.x) - span, floori(low.y) - span, floori(low.z) - span),
@@ -167,17 +236,8 @@ static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 		var surface: Vector3i = known[anchor]
 		_append_cell(known_records, anchor)
 		_append_cell(known_records, surface)
-	var known_key_records := PackedInt32Array()
-	for key: Vector3i in known_columns:
-		var surface: Vector3i = known_columns[key]
-		_append_cell(known_key_records, key)
-		_append_cell(known_key_records, surface)
-	var base_records := PackedInt32Array()
-	for key: Vector3i in base_known:
-		var value: Vector3i = base_known[key]
-		_append_cell(base_records, key)
-		_append_cell(base_records, value)
-	var origin_twice := context.origin_twice if context != null else Vector3i.ZERO
+	var known_key_records := columns.packed()
+	var base_records := bases.packed()
 	var cancel := Callable(job, "checkpoint") if job != null else Callable()
 	var native_result: Array = LVENativeKernels.terrain_sample_map(
 		view[0], view[1], view[2], view[3], center_point,
@@ -222,7 +282,9 @@ static func _native_sample_map(frame: VoxelFrame, terrain_frame: TerrainFrame, c
 		}
 	for index in new_bases.size() / 6:
 		var cursor := index * 6
-		base_known[Vector3i(new_bases[cursor], new_bases[cursor + 1], new_bases[cursor + 2])] = Vector3i(new_bases[cursor + 3], new_bases[cursor + 4], new_bases[cursor + 5])
+		var key := Vector3i(new_bases[cursor], new_bases[cursor + 1], new_bases[cursor + 2])
+		var value := Vector3i(new_bases[cursor + 3], new_bases[cursor + 4], new_bases[cursor + 5])
+		bases.set_surface(key, value)
 	return samples
 
 

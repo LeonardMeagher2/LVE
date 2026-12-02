@@ -20,6 +20,10 @@ static func read_depth(radius: int) -> int:
 	return mini(64, maxi(16, maxi(radius, 1)))
 
 
+static func read_margin(spread: int, depth: int) -> int:
+	return 2 * maxi(spread, 0) + 2 * maxi(depth, 0) + 5
+
+
 static func cardinal_axis(direction: Vector3) -> int:
 	for axis in 3:
 		if direction[axis] == 0.0:
@@ -259,7 +263,7 @@ static func surface_view(frame: VoxelFrame, low_cell: Vector3i, high_cell: Vecto
 
 static func surface_view_for(frame: VoxelFrame, point: Vector3, depth: int) -> Array:
 	var g := point + Vector3(0.5, 0.5, 0.5)
-	var span := 2 * maxi(depth, 0) + 4
+	var span := read_margin(0, depth)
 	var cell := Vector3i(floori(g.x), floori(g.y), floori(g.z))
 	return surface_view(frame, cell - Vector3i.ONE * span, cell + Vector3i.ONE * span)
 
@@ -270,7 +274,7 @@ static func surface_view_for_points(frame: VoxelFrame, points: PackedVector3Arra
 	for point in points:
 		low = Vector3(minf(low.x, point.x), minf(low.y, point.y), minf(low.z, point.z))
 		high = Vector3(maxf(high.x, point.x), maxf(high.y, point.y), maxf(high.z, point.z))
-	var margin := 2 * maxi(depth, 0) + 4
+	var margin := read_margin(0, depth)
 	return surface_view(
 		frame,
 		Vector3i(floori(low.x) - margin, floori(low.y) - margin, floori(low.z) - margin),
