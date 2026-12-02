@@ -306,6 +306,9 @@ class Candidates extends RefCounted:
 
 
 static func build_candidates(center: Vector3i, frame: VoxelFrame, size: int, selection: Dictionary, job: VoxelFrame.EditJob = null, selection_index: RefCounted = null, spans: RefCounted = null, surface: RefCounted = null) -> Candidates:
+	if surface == null:
+		push_error("The spray candidates need a surface index")
+		return Candidates.new()
 	var result := Candidates.new()
 	result._center = center
 	result._size = size

@@ -48,13 +48,13 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 
 The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 5. The editor needs version 5 or newer.
 
-Run the probe test after you build:
+The probe is not a startup test. A missing or old library stops the run in `State._ready` with exit code 1, before any scene runs. `tests/native_probe.gd` checks the version of a built library:
 
 ```text
 godot --path . res://tests/native_probe.test.tscn
 ```
 
-The test fails when the library is missing. A warning names the build command.
+It passes when the library reports version 5 or newer.
 
 ## Verifying a kernel
 

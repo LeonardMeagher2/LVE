@@ -178,7 +178,8 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var protect_started := Time.get_ticks_usec()
-	var protected := _protect_groups(groups, checkpoint, projected)
+	var parallel := projected
+	var protected := _protect_groups(groups, checkpoint, parallel)
 	_profile_add("protect", protect_started)
 	if protected.is_empty():
 		return []

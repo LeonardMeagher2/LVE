@@ -84,8 +84,11 @@ static func _native_polygons(group: Dictionary, protected: Dictionary, raw: Call
 	return polygons
 
 
-static func _group_loops(cells: Dictionary) -> Array[PackedVector2Array]:
-	return _native_loops(cells)
+static func _group_loops(cells: Dictionary) -> Variant:
+	var loops: Array[PackedVector2Array] = _native_loops(cells)
+	if loops.is_empty() and not cells.is_empty():
+		return null
+	return loops
 
 
 static func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
@@ -122,7 +125,13 @@ static func _protect_task(index: int, context: Dictionary) -> void:
 	var group: Dictionary = context["work"][index]
 	var plane: Vector3i = group.plane
 	var axis0: int = plane.x
-	var loops: Array = _group_loops(group.cells)
+	var found: Variant = _group_loops(group.cells)
+	if not found is Array:
+		context["lock"].lock()
+		context["results"][index] = null
+		context["lock"].unlock()
+		return
+	var loops: Array = found
 	var turns := 0
 	var positions := {}
 	for loop: PackedVector2Array in loops:
@@ -176,7 +185,9 @@ static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel :
 		if not checkpoint.call(0):
 			return {}
 		var group: Dictionary = work[index]
-		var result: Array = context["results"][index]
+		var result: Variant = context["results"][index]
+		if not result is Array:
+			return {}
 		group.raw_loops = result[0]
 		group.unit_loops = int(result[1]) == group.cells.size() * 4
 		protected_planes[group.plane] = {}

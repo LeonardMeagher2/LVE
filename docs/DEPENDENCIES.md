@@ -313,7 +313,7 @@ The nine GDScript oracles are deleted, with `tests/primitive_field_parity.gd`, `
 
 `count_values` has no dedicated scene of its own. `tests/native_probe.gd` covers it.
 
-Four paths carry a GDScript body next to a kernel. `TerrainTool._apply_samples_body` serves Flatten. `TerrainPrep.smooth_fields` filters the native fields. `VoxelSurface._finish` walks the projected blocky export. `VoxelSurfaceUv._finish_uvs` serves a mesh that already carries local UVs. Every other kernel reports an error and stops.
+Four paths carry a GDScript body next to a kernel. `TerrainTool._apply_samples_body` serves Flatten. `VoxelPlanarRegion.triangulate` serves unit-loop groups. `VoxelSurface._finish` walks the projected blocky export. `VoxelSurfaceUv._finish_uvs` serves a mesh that already carries local UVs. Every other kernel reports an error and stops.
 
 The Build apply does not fall back. `TerrainTool._apply_build_samples_native` returns 1 when it wrote the cells, 2 on a cancel checkpoint and 0 when it rejected its inputs. A 0 stops the job and writes nothing.
 
