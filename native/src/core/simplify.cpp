@@ -1458,33 +1458,12 @@ bool dissolve_surface(
 	if (p_vertex_count < 0 || p_index_count < 0 || p_index_count % 3 != 0) {
 		return false;
 	}
-	if (p_vertex_count > 0 && (p_positions == nullptr || p_normals == nullptr || p_colors == nullptr || p_materials == nullptr)) {
-		return false;
-	}
-	if (p_index_count > 0 && p_indices == nullptr) {
-		return false;
-	}
 	if (p_link_limit < 0 || p_link_limit > 1024) {
 		return false;
 	}
-	for (int64_t index = 0; index < p_index_count; index++) {
-		if (p_indices[index] < 0 || p_indices[index] >= p_vertex_count) {
-			return false;
-		}
-	}
 	Mesh mesh;
-	mesh.positions.resize((size_t)p_vertex_count);
-	mesh.normals.resize((size_t)p_vertex_count);
-	mesh.colors.resize((size_t)p_vertex_count);
-	mesh.materials.resize((size_t)p_vertex_count);
-	for (int64_t vertex = 0; vertex < p_vertex_count; vertex++) {
-		mesh.positions[(size_t)vertex] = vec3(p_positions[vertex * 3], p_positions[vertex * 3 + 1], p_positions[vertex * 3 + 2]);
-		mesh.normals[(size_t)vertex] = vec3(p_normals[vertex * 3], p_normals[vertex * 3 + 1], p_normals[vertex * 3 + 2]);
-		mesh.colors[(size_t)vertex] = col4(p_colors[vertex * 4], p_colors[vertex * 4 + 1], p_colors[vertex * 4 + 2], p_colors[vertex * 4 + 3]);
-		mesh.materials[(size_t)vertex] = p_materials[vertex];
-	}
-	if (p_index_count > 0) {
-		mesh.indices.assign(p_indices, p_indices + p_index_count);
+	if (!read_mesh(p_positions, p_normals, p_colors, p_materials, p_vertex_count, p_indices, p_index_count, mesh)) {
+		return false;
 	}
 
 	Mesh simplified;
@@ -1527,30 +1506,9 @@ bool merge_planar_regions(
 	if (p_vertex_count < 0 || p_index_count < 0 || p_index_count % 3 != 0) {
 		return false;
 	}
-	if (p_vertex_count > 0 && (p_positions == nullptr || p_normals == nullptr || p_colors == nullptr || p_materials == nullptr)) {
-		return false;
-	}
-	if (p_index_count > 0 && p_indices == nullptr) {
-		return false;
-	}
-	for (int64_t index = 0; index < p_index_count; index++) {
-		if (p_indices[index] < 0 || p_indices[index] >= p_vertex_count) {
-			return false;
-		}
-	}
 	Mesh mesh;
-	mesh.positions.resize((size_t)p_vertex_count);
-	mesh.normals.resize((size_t)p_vertex_count);
-	mesh.colors.resize((size_t)p_vertex_count);
-	mesh.materials.resize((size_t)p_vertex_count);
-	for (int64_t vertex = 0; vertex < p_vertex_count; vertex++) {
-		mesh.positions[(size_t)vertex] = vec3(p_positions[vertex * 3], p_positions[vertex * 3 + 1], p_positions[vertex * 3 + 2]);
-		mesh.normals[(size_t)vertex] = vec3(p_normals[vertex * 3], p_normals[vertex * 3 + 1], p_normals[vertex * 3 + 2]);
-		mesh.colors[(size_t)vertex] = col4(p_colors[vertex * 4], p_colors[vertex * 4 + 1], p_colors[vertex * 4 + 2], p_colors[vertex * 4 + 3]);
-		mesh.materials[(size_t)vertex] = p_materials[vertex];
-	}
-	if (p_index_count > 0) {
-		mesh.indices.assign(p_indices, p_indices + p_index_count);
+	if (!read_mesh(p_positions, p_normals, p_colors, p_materials, p_vertex_count, p_indices, p_index_count, mesh)) {
+		return false;
 	}
 
 	Mesh merged = merge_planar(mesh, p_cosine, p_plane_limit);
