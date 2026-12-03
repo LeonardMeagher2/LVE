@@ -20,6 +20,7 @@ func _ready() -> void:
 	test("Export preview shading follows the environment after a model swap", _shading_swap, "shading_swap")
 	test("Export preview playback survives a frame rebuild", _preview_rebuild, "preview_rebuild")
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
+	test("one turntable view stops at two", _views_floor, "views_floor")
 
 
 func _run() -> void:
@@ -518,4 +519,32 @@ func _transparent_fit() -> void:
 					opaque += 1
 		expect(transparent == 15, "the tile keeps fifteen empty pixels")
 		expect(opaque == 1, "the tile keeps one opaque pixel")
+	)
+
+
+func _views_floor() -> void:
+	step("Given the export tab with the turntable on", func():
+		exporter = plugin("ExportPlugin")
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
+		exporter._sync()
+	)
+	step("When the user sets one view", func():
+		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(1)
+		exporter._sync()
+	)
+	step("Then the view count stops at two and stays editable", func():
+		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		expect(int(views.value) == 2, "one view becomes two")
+		expect(views.editable, "the view count stays editable while the turntable is on")
+		expect(exporter._view_count() == 2, "the sheet renders two views")
+	)
+	step("When the user turns the turntable off", func():
+		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sync()
+	)
+	step("Then a plain sheet uses one view", func():
+		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		expect(not views.editable, "the view count disables without the turntable")
+		expect(exporter._view_count() == 1, "a plain sheet uses one view")
 	)

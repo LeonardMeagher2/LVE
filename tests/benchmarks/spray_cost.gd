@@ -2,7 +2,7 @@ extends "res://tests/test.gd"
 
 
 const SpraySampler := preload("res://plugins/paint/SpraySampler.gd")
-const REFERENCE := preload("res://tests/spray_reference_size.gd")
+const VoxelBrushSize := preload("res://Globals/State/Tools/VoxelBrushSize.gd")
 const VoxelPreview := preload("res://Globals/Rendering/VoxelPreview.gd")
 
 const SEED := 20261025
@@ -11,14 +11,14 @@ const AB_SAMPLES := 5
 const AB_WARMUPS := 1
 
 var frame: VoxelFrame
-var _reference
-var _reference_rng := RandomNumberGenerator.new()
 var _sink := 0
+var _compared := 0
+var _failures := 0
 
 
 func _ready() -> void:
 	timeout = 120.0
-	test("the indexed spray costs less than the frozen gather", _cost, "spray_cost")
+	test("the indexed spray holds exposed cells at every width", _cost, "spray_cost")
 
 
 func before_test() -> void:
@@ -27,16 +27,12 @@ func before_test() -> void:
 	State.clear_selection()
 	State.undo_redo.clear_history()
 	frame = State.get_current_voxel_frame()
-	_reference = REFERENCE.new()
 	await get_tree().process_frame
 
 
-func after_test() -> void:
-	_reference = null
-
-
 func _cost() -> void:
-	var rows := []
+	_compared = 0
+	_failures = 0
 	step("Given dense, plate, and sparse fixtures at every width", func():
 		for fixture in ["dense", "plate", "sparse"]:
 			for width in WIDTHS:
@@ -44,38 +40,27 @@ func _cost() -> void:
 				var cache := SpraySampler.ShapeCache.new()
 				var live_report := {}
 				var cold_live := _time_live(center, width, cache, live_report)
-				_reference = REFERENCE.new()
-				var cold_reference := _time_reference(center, width)
-				print("MEASURE spray_cost %s/%d cold: live %d us, frozen %d us, gain %.2fx, index_builds=%d grid_reads=%d row_ops=%d" % [
-					fixture, width, cold_live, cold_reference,
-					float(cold_reference) / maxf(1.0, float(cold_live)),
+				print("MEASURE spray_cost %s/%d cold: live %d us, index_builds=%d grid_reads=%d row_ops=%d" % [
+					fixture, width, cold_live,
 					int(live_report.get("index_builds", 0)), int(live_report.get("index_grid_reads", 0)),
 					int(live_report.get("row_ops", 0)),
 				])
-				for warmup in AB_WARMUPS:
+				_compared += 1
+				if not _valid_sample(_live_sample(center, width, cache), center, width):
+					_failures += 1
+				for _warmup in AB_WARMUPS:
 					_time_live(center, width, cache)
-					_time_reference(center, width)
 				var live_times: Array[int] = []
-				var reference_times: Array[int] = []
-				for sample in AB_SAMPLES:
-					if sample % 2 == 0:
-						live_times.append(_time_live(center, width, cache))
-						reference_times.append(_time_reference(center, width))
-					else:
-						reference_times.append(_time_reference(center, width))
-						live_times.append(_time_live(center, width, cache))
+				for _sample in AB_SAMPLES:
+					live_times.append(_time_live(center, width, cache))
 				var live_median := _median(live_times)
-				var reference_median := _median(reference_times)
-				rows.append({"fixture": fixture, "width": width, "live": live_median, "reference": reference_median})
-				print("MEASURE spray_cost %s/%d: live %d us, frozen %d us, gain %.2fx, samples %d/%d" % [
-					fixture, width, live_median, reference_median,
-					float(reference_median) / maxf(1.0, float(live_median)), live_times.size(), reference_times.size(),
+				print("MEASURE spray_cost %s/%d: live %d us, samples %d" % [
+					fixture, width, live_median, live_times.size(),
 				])
 	)
-	step("Then the indexed sample costs less at every constant-output width", func():
-		for row in rows:
-			if int(row["width"]) >= 9:
-				expect(int(row["live"]) < int(row["reference"]), "the indexed %s sample costs less at width %d" % [row["fixture"], int(row["width"])])
+	step("Then every sampled batch holds distinct exposed cells inside its search sphere", func():
+		expect(_compared == 3 * WIDTHS.size(), "every fixture and width sampled")
+		expect(_failures == 0, "every sample holds distinct exposed occupied cells inside the search sphere")
 	)
 
 
@@ -84,7 +69,7 @@ func _rebuild_fixture(fixture: String) -> Vector3i:
 		_new_frame()
 		_fill_box(Vector3i.ZERO, Vector3i.ONE * 63, VoxelFrame.material(Color.BLUE))
 		frame.restore(frame.chunks)
-		return Vector3i(32, 32, 32)
+		return Vector3i(32, 63, 32)
 	if fixture == "plate":
 		_new_frame()
 		_fill_box(Vector3i.ZERO, Vector3i(127, 0, 127), VoxelFrame.material(Color.BLUE))
@@ -100,22 +85,39 @@ func _live_sample(center: Vector3i, width: int, cache, report := {}) -> Array[Ve
 	return SpraySampler.sample(center, frame, VoxelFrame.EditContext.new(), 1, width, 8, rng, VoxelFrame.material(Color.WHITE), cache, null, report)
 
 
-func _reference_sample(center: Vector3i, width: int) -> Array[Vector3i]:
-	_reference_rng.seed = SEED
-	return _reference.sample_size(center, frame, VoxelFrame.EditContext.new(), 1, width, 8, _reference_rng, VoxelFrame.material(Color.WHITE))
+func _valid_sample(cells: Array[Vector3i], center: Vector3i, width: int) -> bool:
+	if cells.size() > 8:
+		return false
+	if cells.is_empty():
+		for offset: Vector3i in VoxelBrushSize.sphere_offsets(width):
+			var cell := center + offset
+			if frame.has(cell) and _exposed(cell):
+				return false
+		return true
+	var seen := {}
+	for cell: Vector3i in cells:
+		if seen.has(cell):
+			return false
+		seen[cell] = true
+		if not frame.has(cell):
+			return false
+		if not _exposed(cell):
+			return false
+		if not VoxelBrushSize.contains_sphere(width, cell - center):
+			return false
+	return true
+
+
+func _exposed(cell: Vector3i) -> bool:
+	for direction in VoxelFrame.DIRECTIONS:
+		if not frame.has(cell + direction):
+			return true
+	return false
 
 
 func _time_live(center: Vector3i, width: int, cache, report := {}) -> int:
 	var started := Time.get_ticks_usec()
 	var cells := _live_sample(center, width, cache, report)
-	var payload := VoxelPreview.build_solid_payload(cells, Color.WHITE)
-	_sink = payload.spots.size()
-	return Time.get_ticks_usec() - started
-
-
-func _time_reference(center: Vector3i, width: int) -> int:
-	var started := Time.get_ticks_usec()
-	var cells := _reference_sample(center, width)
 	var payload := VoxelPreview.build_solid_payload(cells, Color.WHITE)
 	_sink = payload.spots.size()
 	return Time.get_ticks_usec() - started

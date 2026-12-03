@@ -81,7 +81,8 @@ func reset_edit() -> void:
 
 
 func _format(next: float) -> String:
-	return ("%." + str(decimals) + "f") % next
+	var scale := pow(10.0, decimals)
+	return ("%." + str(decimals) + "f") % (roundi(next * scale) / scale)
 
 
 func _gui_input(event: InputEvent) -> void:

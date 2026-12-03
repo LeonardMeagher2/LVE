@@ -685,7 +685,6 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not smooth_normals or indices.is_empty():
 			return [positions, normals, colors, vertex_materials, indices]
 		var simplifier := SIMPLIFIER.new()
-		simplifier.profile = profile
 		simplifier.dissolve_link_limit = 64
 		simplifier.dissolve_crease_degrees = 5.0
 		simplifier.dissolve_normal_degrees = 5.0
@@ -697,56 +696,57 @@ class ExportJob extends VoxelFrame.EditJob:
 		var simplify_started := Time.get_ticks_usec()
 		var dissolved := simplifier.dissolve_surface(positions, normals, colors if colors.size() == positions.size() else fill, vertex_materials, indices)
 		_profile_add("simplify_dissolve", simplify_started)
-		positions = dissolved[0]
-		normals = dissolved[1]
-		colors = dissolved[2]
-		indices = dissolved[3]
-		vertex_materials = dissolved[4]
+		if dissolved.size() == 5:
+			positions = dissolved[0]
+			normals = dissolved[1]
+			colors = dissolved[2]
+			indices = dissolved[3]
+			vertex_materials = dissolved[4]
 		simplify_started = Time.get_ticks_usec()
 		var planar := simplifier.merge_planar_regions(positions, normals, colors, vertex_materials, indices, 5.0, 0.2)
 		_profile_add("simplify_planar", simplify_started)
-		positions = planar[0]
-		normals = planar[1]
-		colors = planar[2]
-		indices = planar[3]
-		vertex_materials = planar[4]
+		if planar.size() == 5:
+			positions = planar[0]
+			normals = planar[1]
+			colors = planar[2]
+			indices = planar[3]
+			vertex_materials = planar[4]
 		simplify_started = Time.get_ticks_usec()
 		var cleaned := simplifier.dissolve_surface(positions, normals, colors, vertex_materials, indices)
 		_profile_add("simplify_clean", simplify_started)
-		positions = cleaned[0]
-		normals = cleaned[1]
-		colors = cleaned[2]
-		indices = cleaned[3]
-		vertex_materials = cleaned[4]
+		if cleaned.size() == 5:
+			positions = cleaned[0]
+			normals = cleaned[1]
+			colors = cleaned[2]
+			indices = cleaned[3]
+			vertex_materials = cleaned[4]
 		simplify_started = Time.get_ticks_usec()
 		var straight := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
 		_profile_add("simplify_straight", simplify_started)
-		positions = straight[0]
-		normals = straight[1]
-		colors = straight[2]
-		indices = straight[3]
-		vertex_materials = straight[4]
+		if straight.size() == 5:
+			positions = straight[0]
+			normals = straight[1]
+			colors = straight[2]
+			indices = straight[3]
+			vertex_materials = straight[4]
 		simplify_started = Time.get_ticks_usec()
 		var coplanar := simplifier.dissolve_coplanar(positions, normals, colors, vertex_materials, indices, 1.0, 8)
 		_profile_add("simplify_coplanar", simplify_started)
-		positions = coplanar[0]
-		normals = coplanar[1]
-		colors = coplanar[2]
-		indices = coplanar[3]
-		vertex_materials = coplanar[4]
+		if coplanar.size() == 5:
+			positions = coplanar[0]
+			normals = coplanar[1]
+			colors = coplanar[2]
+			indices = coplanar[3]
+			vertex_materials = coplanar[4]
 		simplify_started = Time.get_ticks_usec()
 		var straight_again := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
 		_profile_add("simplify_straight2", simplify_started)
-		positions = straight_again[0]
-		normals = straight_again[1]
-		colors = straight_again[2]
-		indices = straight_again[3]
-		vertex_materials = straight_again[4]
-		if profile:
-			var parts := PackedStringArray()
-			for key in simplifier.profile_us:
-				parts.append("%s=%d" % [key, int(simplifier.profile_us[key]) / 1000])
-			print("MEASURE simplify_split: %s" % ", ".join(parts))
+		if straight_again.size() == 5:
+			positions = straight_again[0]
+			normals = straight_again[1]
+			colors = straight_again[2]
+			indices = straight_again[3]
+			vertex_materials = straight_again[4]
 		return [positions, normals, colors, vertex_materials, indices]
 
 
@@ -894,7 +894,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not checkpoint(0):
 			return []
 		if locations.size() > 1:
-			var task_group := WorkerThreadPool.add_group_task(_build_blocky_chunk_task, locations.size(), -1, false, "export blocky chunks")
+			var task_group := WorkerThreadPool.add_group_task(_build_blocky_chunk_task, locations.size(), -1, true, "export blocky chunks")
 			WorkerThreadPool.wait_for_group_task_completion(task_group)
 		else:
 			for index in locations.size():
@@ -988,11 +988,11 @@ class ExportJob extends VoxelFrame.EditJob:
 		mesh_job.chunk_location = chunk_location
 		mesh_job.smooth_normals = smooth_normals
 		mesh_job.skip_atlas = true
-		mesh_job.dissolve_limited = false
-		mesh_job.ignore_materials = true
+		mesh_job.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
+		mesh_job.uniform_material = true
 		mesh_job.run()
 		if profile:
-			print("MEASURE chunk_shape: sample=%d field=%d cells=%d seen=%d active=%d drop=%d normals=%d merge=%d dissolve=%d" % [mesh_job.sample_us, mesh_job.field_us, mesh_job.cells_us, mesh_job.cells_seen, mesh_job.cells_active, mesh_job.drop_us, mesh_job.normals_us, mesh_job.merge_us, mesh_job.dissolve_us])
+			print("MEASURE chunk_shape: sample=%d cells=%d" % [mesh_job.sample_us, mesh_job.cells_us])
 		var positions: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_NORMAL]
 		var colors: PackedColorArray = mesh_job.surface_arrays[Mesh.ARRAY_COLOR]
@@ -1006,11 +1006,11 @@ class ExportJob extends VoxelFrame.EditJob:
 		reference_job.source_frame = frame
 		reference_job.chunk_location = chunk_location
 		reference_job.skip_atlas = true
-		reference_job.skip_normals = true
-		reference_job.dissolve_limited = false
+		reference_job.raw_normals = true
+		reference_job.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
 		reference_job.run()
 		if profile:
-			print("MEASURE chunk_reference: sample=%d field=%d cells=%d drop=%d normals=%d merge=%d dissolve=%d" % [reference_job.sample_us, reference_job.field_us, reference_job.cells_us, reference_job.drop_us, reference_job.normals_us, reference_job.merge_us, reference_job.dissolve_us])
+			print("MEASURE chunk_reference: sample=%d cells=%d" % [reference_job.sample_us, reference_job.cells_us])
 		var source_positions: PackedVector3Array = reference_job.surface_arrays[Mesh.ARRAY_VERTEX]
 		var material_ids := reference_job.vertex_materials
 		if source_positions.is_empty() or material_ids.size() != source_positions.size():
@@ -1180,6 +1180,12 @@ func cancel() -> void:
 	if _export_job and _export_job.worker_task_id >= 0:
 		_export_job.cancel()
 		_export_job.wait_for_worker()
+	_finish_export()
+
+
+func abandon() -> void:
+	if _export_job:
+		_export_job.cancel()
 	_finish_export()
 
 

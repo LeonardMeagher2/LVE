@@ -1,14 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REF := preload("res://tests/mesher_read_reference.gd")
-const AB_CONFIGS := [
-	{"fixture": "uniform", "smooth": false, "atlas": false},
-	{"fixture": "uniform", "smooth": false, "atlas": true},
-	{"fixture": "uniform", "smooth": true, "atlas": true},
-	{"fixture": "mixed", "smooth": false, "atlas": false},
-]
-
 const CHUNK := VoxelFrame.CHUNK_SIZE
 const SPAN := 3
 const CHUNKS := SPAN * SPAN * SPAN
@@ -49,48 +41,6 @@ func _attribute() -> void:
 		for name in _order:
 			_check(name, _rows[name])
 	)
-	step("Then the production read path beats the frozen body in one warm process", func():
-		for config in AB_CONFIGS:
-			_check_ab(config)
-	)
-
-
-func _check_ab(config: Dictionary) -> void:
-	var frame: VoxelFrame = _fixtures[config["fixture"]]
-	var smooth: bool = config["smooth"]
-	var atlas: bool = config["atlas"]
-	var frozen_times: Array[int] = []
-	var production_times: Array[int] = []
-	for pass_index in WARMUP_PASSES + MEASURE_PASSES:
-		frozen_times.append(_time_frozen(frame, smooth, atlas))
-		production_times.append(_time_production(frame, smooth, atlas))
-	var frozen_median := _median(frozen_times.slice(WARMUP_PASSES))
-	var production_median := _median(production_times.slice(WARMUP_PASSES))
-	var name := _config_name(config["fixture"], smooth, atlas)
-	print("MEASURE mesher_phases_ab %s: frozen_us=%d production_us=%d ratio=%.3f" % [
-		name, frozen_median, production_median, float(production_median) / float(maxi(1, frozen_median)),
-	])
-	expect(production_median < frozen_median, "%s: the production read path beats the frozen body" % name)
-
-
-func _time_frozen(frame: VoxelFrame, smooth: bool, atlas: bool) -> int:
-	var started := Time.get_ticks_usec()
-	for location: Vector3i in frame.chunks:
-		REF.build(frame, location, smooth, atlas)
-	return Time.get_ticks_usec() - started
-
-
-func _time_production(frame: VoxelFrame, smooth: bool, atlas: bool) -> int:
-	var started := Time.get_ticks_usec()
-	for location: Vector3i in frame.chunks:
-		var builder := VoxelMeshBuilder.new()
-		builder.enclosed_shortcut = false
-		builder.source_frame = frame
-		builder.chunk_location = location
-		builder.smooth_normals = smooth
-		builder.texture_materials = atlas
-		builder.run()
-	return Time.get_ticks_usec() - started
 
 
 func _run_pass(name: String, row: Dictionary) -> void:

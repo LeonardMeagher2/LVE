@@ -3,7 +3,7 @@ extends SceneTree
 
 const KIT := preload("res://addons/test_kit/test_case.gd")
 const TEST_SUFFIX := ".test.tscn"
-const MAX_FAILURES := 3
+const MAX_FAILURES := 0
 
 var _failed := 0
 var _timings: Array = []
@@ -24,7 +24,7 @@ func _run_all() -> void:
 		return
 	var started := Time.get_ticks_msec()
 	for entry in entries:
-		if _failed >= MAX_FAILURES:
+		if MAX_FAILURES > 0 and _failed >= MAX_FAILURES:
 			print("STOPPED after %d failed scene(s)" % _failed)
 			break
 		var result := await _run_one(entry)
@@ -76,7 +76,7 @@ func _test_entries() -> Array:
 		var all: Array = []
 		for name in names:
 			all.append({"path": paths[name], "cases": []})
-		return all
+		return _filter_excluded(all)
 	var result: Dictionary = KIT.build_entries(only.keys(), scenes)
 	var unknown: Array = result["unknown"]
 	if not unknown.is_empty():
@@ -90,7 +90,7 @@ func _test_entries() -> Array:
 	for entry in entries:
 		var key := str(entry["path"])
 		out.append({"path": paths[key], "cases": entry["cases"]})
-	return out
+	return _filter_excluded(out)
 
 
 func _test_scene_files() -> Array[String]:
@@ -122,8 +122,40 @@ func _join(dir_path: String, name: String) -> String:
 func _requested() -> Dictionary:
 	var names := {}
 	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--exclude="):
+			continue
 		names[argument] = true
 	return names
+
+
+func _excluded() -> Dictionary:
+	var names := {}
+	for argument in OS.get_cmdline_user_args():
+		if not argument.begins_with("--exclude="):
+			continue
+		for name in argument.trim_prefix("--exclude=").split(",", false):
+			names[name] = true
+	return names
+
+
+func _filter_excluded(entries: Array) -> Array:
+	var excluded := _excluded()
+	if excluded.is_empty():
+		return entries
+	var known := {}
+	for entry in entries:
+		known[KIT.scene_key(str(entry["path"]))] = true
+	var unknown: Array = []
+	for name in excluded:
+		if not known.has(name):
+			unknown.append(name)
+	if not unknown.is_empty():
+		print("UNKNOWN EXCLUSION: %s" % ", ".join(PackedStringArray(unknown)))
+	var out: Array = []
+	for entry in entries:
+		if not excluded.has(KIT.scene_key(str(entry["path"]))):
+			out.append(entry)
+	return out
 
 
 func _run_one(entry: Dictionary) -> Dictionary:

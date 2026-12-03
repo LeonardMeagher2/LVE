@@ -9,6 +9,7 @@ const MAX_MOTIONS := 4
 const LARGE_MODEL := 64
 const STAMP_CENTERS := 4
 const REGION := preload("res://Globals/Rendering/VoxelPlanarRegion.gd")
+const PREVIEW_SCRIPT := preload("res://Globals/Rendering/VoxelPreview.gd")
 const BrushScript := preload("res://plugins/brush/BrushTool.gd")
 
 var frame: VoxelFrame
@@ -125,6 +126,17 @@ func _run() -> void:
 		var copy_us := _time_copy()
 		var bounds_us := _time_bounds()
 		print("MEASURE frame copy: %d us, bounds rescan: %d us" % [copy_us, bounds_us])
+	)
+
+	step("When a 65536-cell selection outline is built", func():
+		var selection := VoxelSelection.new()
+		selection.from_box(Vector3i.ZERO, Vector3i(63, 31, 31))
+		var masks := selection.mask_chunks()
+		var native_us := _time_repeat(func(): PREVIEW_SCRIPT._outline_from_masks(masks), 3)
+		var vertices: PackedVector3Array = PREVIEW_SCRIPT._outline_from_masks(masks)
+		print("MEASURE outline 65536: cells %d native %d us, vertices %d" % [
+			selection.count(), native_us, vertices.size(),
+		])
 	)
 
 	step("Given the pencil with a cube brush of nine", func():
@@ -456,7 +468,7 @@ func _time_substages() -> Array:
 	var grouping_us := Time.get_ticks_usec() - started_us
 	var alone: Dictionary = surface._groups_from_arrays(greedy.surface_arrays, frame, Vector3.ZERO, always, false)
 	started_us = Time.get_ticks_usec()
-	var protected: Dictionary = surface._protect_groups(alone, always, always)
+	var protected: Dictionary = surface._protect_groups(alone, always)
 	var protect_us := Time.get_ticks_usec() - started_us
 	started_us = Time.get_ticks_usec()
 	surface._triangulate_groups(alone, protected, always, always)

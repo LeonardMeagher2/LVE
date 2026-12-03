@@ -199,7 +199,7 @@ func _job_samples(source: VoxelFrame, hit: Vector3i, entry: Vector3i, radius: in
 			"point": point,
 			"normal": surface_frame.normal,
 			"plane_origin": surface_frame.origin,
-			"surface": TerrainGeometry.surface_along(source, point, surface_frame.normal, 16, {}),
+			"surface": TerrainGeometry.surface_along(source, point, surface_frame.normal, 16),
 			"steps": 1,
 		})
 	return samples

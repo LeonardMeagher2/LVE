@@ -186,3 +186,23 @@ func _run() -> void:
 	step("Then the ray reaches the voxel at the face", func():
 		expect(ray_hit.hit == Vector3i(0, 0, 0), "a ray from the face reaches the voxel")
 	)
+
+	step("Given a compressed sparse chunk that holds a box of negative cells", func():
+		ray_frame = VoxelFrame.new()
+		var material := VoxelFrame.material(State.current_color)
+		for z in range(-14, -12):
+			for y in range(-4, -1):
+				for x in range(-11, -8):
+					ray_frame.set_cell(Vector3i(x, y, z), material)
+		ray_frame.chunks[Vector3i(-1, -1, -1)].compress_if_sparse()
+	)
+
+	step("When the camera aims at the box from far positive x", func():
+		ray_hit = VoxelPicking.ray_voxel(Vector3(20, -2, -13), Vector3(-1, 0, 0), ray_frame)
+	)
+
+	step("Then the ray reaches the compressed cell through its entry face", func():
+		expect(ray_frame.chunks[Vector3i(-1, -1, -1)].is_sparse(), "the negative chunk stays compressed")
+		expect(ray_hit.hit == Vector3i(-9, -2, -13), "the compressed cell is picked from outside")
+		expect(ray_hit.entry == Vector3i(1, 0, 0), "the hit records the face the ray entered")
+	)

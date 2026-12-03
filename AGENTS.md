@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Leonard's Voxel Editor is a Godot voxel-animation editor. Godot is the only toolchain.
+Leonard's Voxel Editor is a Godot voxel-animation editor. Godot is the main toolchain. A C++ GDExtension holds the hot kernels.
 
 ## Windows
 
@@ -26,6 +26,22 @@ Write documentation and commit messages in ASD-STE100 (Simplified Technical Engl
 - Use imperative instructions. Put conditions before commands. Use lists for sequences.
 - Use consistent terms. Include articles and necessary uses of "that".
 - Use "must", "can", or "will" instead of "should", "may", or "might". Do not use semicolons.
+
+## Native extension
+
+The hot kernels run in a C++ GDExtension. GDScript keeps orchestration and UI.
+
+- Build the libraries before you open the project or run tests. Run `scons` in `native/`.
+- Keep kernels in `native/src/core`. They must not include Godot headers or keep Godot objects.
+- Bind native methods on `LVENative` in `native/src/lve_native.cpp`. Call them through `Globals/Native/Kernels.gd`.
+- Read [docs/NATIVE.md](docs/NATIVE.md) for the build matrix and the boundary rules.
+
+Build the editor library on Windows:
+
+```text
+cd native
+scons platform=windows arch=x86_64 target=template_debug -j8
+```
 
 ## GDScript design
 

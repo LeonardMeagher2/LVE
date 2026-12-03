@@ -1,0 +1,122 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.7.2
+  EXCLUDE: clipboard_lifecycle,export_frame_anchor,floor_plane,mcp_server,sprite,sprite_normal
+  NATIVE_SCENES: marching_mesh marching_chunks surface_rendering planar_geometry terrain_tools spray export_atlas gif_export
+
+jobs:
+  linux:
+    name: Linux suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build the native extension
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
+          cd native
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=linux arch=x86_64 target=template_debug -j"$(nproc)"
+
+      - name: Install Godot
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Import the project
+        run: '"$GODOT" --headless --path . --import'
+
+      - name: Run the suite
+        run: '"$GODOT" --headless --path . -s res://addons/test_kit/run.gd -- --exclude=$EXCLUDE'
+
+  macos:
+    name: macOS native scenes
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build the native extension
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
+          cd native
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=macos arch=universal target=template_debug -j"$(sysctl -n hw.ncpu)"
+
+      - name: Install Godot
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot"
+          echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+
+      - name: Import the project
+        run: '"$GODOT" --headless --path . --import'
+
+      - name: Run the native scenes
+        run: '"$GODOT" --headless --path . -s res://addons/test_kit/run.gd -- $NATIVE_SCENES'
+
+  # UBSan only. Godot dlopens GDExtensions with RTLD_DEEPBIND, and the ASan
+  # runtime refuses that load. ASan needs a standalone harness around the core.
+  sanitizers:
+    name: Linux UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build the native extension with sanitizers
+        env:
+          LVE_SANITIZE: "undefined"
+        run: |
+          set -e
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
+          cd native
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=linux arch=x86_64 target=template_debug -j"$(nproc)"
+
+      - name: Install Godot
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: Import the project
+        run: '"$GODOT" --headless --path . --import'
+
+      - name: Run the native scenes under UBSan
+        env:
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: '"$GODOT" --headless --path . -s res://addons/test_kit/run.gd -- $NATIVE_SCENES'

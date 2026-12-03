@@ -54,12 +54,13 @@ class ClipboardCopyJob extends StampCopyJob:
 		json_text = JSON.stringify({"voxel_voxels": records, "voxel_selection": selected_records}, "", false, true)
 		if cut_source and checkpoint(0):
 			stage("Cutting voxels", _colors.size())
-			var changes := {}
+			var changes := VoxelChangeSet.new()
+			var erased := VoxelFrame.material(Color.TRANSPARENT)
 			for cell_position in _colors:
-				changes[cell_position] = VoxelFrame.material(Color.TRANSPARENT)
-				if changes.size() % 4096 == 0 and not checkpoint(changes.size()):
+				changes.add(cell_position, erased)
+				if changes.write_count % 4096 == 0 and not checkpoint(changes.write_count):
 					return
-			changed_chunks = source_frame.set_cells(changes, self)
+			changed_chunks = source_frame.set_change_set(changes, self)
 
 class ClipboardImportJob extends VoxelFrame.EditJob:
 	var json_text := ""

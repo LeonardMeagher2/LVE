@@ -53,18 +53,6 @@ static func _latch(checkpoint: Callable, state: Dictionary) -> Callable:
 		return not state.cancelled
 
 
-static func raw_loops(cells: Dictionary, checkpoint := Callable()) -> Array[PackedVector2Array]:
-	var state := {"cancelled": false}
-	var live := checkpoint.is_valid()
-	var check := _latch(checkpoint, state)
-	if live and not check.call(0):
-		return []
-	var box := _compact(cells)
-	if box == null:
-		return _contours(cells, {}, live, check, true)
-	return _box_loops(box, live, check)
-
-
 static func contours(cells: Dictionary, checkpoint := Callable()) -> Array[PackedVector2Array]:
 	var state := {"cancelled": false}
 	var live := checkpoint.is_valid()

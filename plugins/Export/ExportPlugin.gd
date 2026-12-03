@@ -13,6 +13,8 @@ const PREVIEW_DELAY_MS := 200
 const SPRITE_GAP := 1
 const SHEET_FIT_MARGIN := 1.02
 const SUPERSAMPLE := 2
+const MIN_VIEWS := 2
+const MAX_VIEWS := 64
 
 @onready var _menu_item := preload("./MenuBarItem.tscn").instantiate()
 @onready var _workspace := preload("./Workspace.tscn").instantiate()
@@ -270,7 +272,7 @@ func _exit_tree() -> void:
 	_cancel_requested = true
 	_preview_revision += 1
 	if _gltf:
-		_gltf.cancel()
+		_gltf.abandon()
 	_finish_export()
 	if is_instance_valid(_preview_viewport):
 		_preview_viewport.free()
@@ -340,7 +342,9 @@ func _reset_sprite_size() -> void:
 func _view_count() -> int:
 	if not is_instance_valid(_sheet_settings):
 		return 1
-	return int(_sheet_settings.get_node("TurntableRow/Views").value) if _sheet_settings.get_node("TurntableRow/Turntable").button_pressed else 1
+	if not _sheet_settings.get_node("TurntableRow/Turntable").button_pressed:
+		return 1
+	return clampi(int(_sheet_settings.get_node("TurntableRow/Views").value), MIN_VIEWS, MAX_VIEWS)
 
 
 static func _sprite_span(bounds: AABB, settings: Dictionary) -> int:
@@ -579,7 +583,7 @@ func _sync() -> void:
 	_controls.get_node("ExportRow/Metadata").disabled = busy
 	_sheet_settings.get_node("SizeRow/Reset").disabled = busy
 	_sheet_settings.get_node("TurntableRow/Turntable").disabled = busy
-	_sheet_settings.get_node("TurntableRow/Views").editable = not busy and views > 1
+	_sheet_settings.get_node("TurntableRow/Views").editable = not busy and _sheet_settings.get_node("TurntableRow/Turntable").button_pressed
 	_model.get_node("AnimationRow/Center").disabled = busy
 	_model.get_node("AnimationRow/Tags").disabled = busy
 	_model.get_node("AnimationRow/Play").disabled = busy or _model_range().x == _model_range().y

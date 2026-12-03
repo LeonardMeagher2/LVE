@@ -1,15 +1,8 @@
 extends "res://tests/test.gd"
 
-
 const REGION := preload("res://Globals/Rendering/VoxelPlanarRegion.gd")
-const REFERENCE := preload("res://tests/planar_cleanup_reference.gd")
 const SURFACE := preload("res://Globals/Rendering/VoxelSurface.gd")
-const SURFACE_REFERENCE := preload("res://tests/planar_cleanup_surface_reference.gd")
-const ATLAS := preload("res://Globals/Rendering/VoxelAtlas.gd")
 const BUILDER := preload("res://Globals/Rendering/VoxelMeshBuilder.gd")
-
-const REPEATS := 9
-const WARMUP := 2
 
 var cases: Array[Dictionary] = []
 var prepared_cases := 0
@@ -38,15 +31,24 @@ var region_meshes: Array[Array] = []
 var mask_error := ""
 var region_protected := {}
 
+var native_fixtures: Array[Dictionary] = []
+var native_error := ""
+var native_cases := 0
+var native_loops_total := 0
+var empty_loops_ok := true
+
+var polygons_error := ""
+var polygons_cases := 0
 
 func _ready() -> void:
 	timeout = 300.0
-	test("planar cleanup parity and performance", _planar_cleanup, "planar_cleanup")
+	test("planar cleanup preserves exact cell coverage", _planar_cleanup, "planar_cleanup")
 	timeout = 120.0
 	test("compact box paths match the dictionary paths", _planar_paths, "planar_paths")
 	timeout = 30.0
 	test("planar regions preserve occupied cells, holes, and boundary vertices", _planar_regions, "planar_regions")
-
+	test("the native loops triangulate to exact cell coverage on every fixture", _planar_native, "planar_native_loops", {"timeout": 60.0})
+	test("the native polygons cover exactly the occupied cells on every fixture", _planar_native_polygons, "planar_native_polygons", {"timeout": 120.0})
 
 func before_test() -> void:
 	cases = []
@@ -73,17 +75,21 @@ func before_test() -> void:
 	region_meshes = []
 	mask_error = ""
 	region_protected = _protected_collinear()
-
+	native_fixtures = []
+	native_error = ""
+	native_cases = 0
+	native_loops_total = 0
+	empty_loops_ok = true
+	polygons_error = ""
+	polygons_cases = 0
 
 func _planar_cleanup() -> void:
 	step("Given every nonempty three-by-three mask and the edge fixtures", _build_cases)
-	step("When the production and frozen region paths run on each case", _compare_all)
-	step("Then every polygon point, index, and order matches the frozen reference", _report_parity)
+	step("When the production and prepared-loop paths run on each case", _compare_all)
+	step("Then every mesh covers exactly the occupied cells with positive triangles", _report_parity)
 	step("Then a perturbed polygon fails the differential check", _negative_control)
 	step("Then cancellation at entry and during work returns no polygons", _cancellation)
 	step("When the material-rich fixture is counted", _count_workload)
-	step("Then the frozen and production whole-surface builds report their medians", _benchmark)
-
 
 func _build_cases() -> void:
 	cases.clear()
@@ -107,7 +113,6 @@ func _build_cases() -> void:
 	_add_case({Vector2i.ZERO: true}, {}, "single cell")
 	expect(cases.size() == 511 + 16, "the case list holds every mask and sixteen edge fixtures")
 
-
 func _compare_all() -> void:
 	parity_error = ""
 	cleanup_prepared_error = ""
@@ -116,31 +121,30 @@ func _compare_all() -> void:
 		var cells: Dictionary = entry["cells"]
 		var protected: Dictionary = entry["protected"]
 		var label: String = entry["label"]
+		var samples := _coverage_samples(cells)
 		var plain: Array = REGION.triangulate(cells, protected)
-		var reference: Array = REFERENCE.triangulate(cells, protected)
-		var error := _same_output(plain, reference)
+		var error := _check_mesh(cells, plain, samples)
 		if not error.is_empty() and parity_error.is_empty():
 			parity_error = "%s: %s" % [label, error]
-		var loops: Array[PackedVector2Array] = REGION.raw_loops(cells)
+		var loops: Array[PackedVector2Array] = SURFACE._native_loops(cells)
 		if loops.is_empty():
+			if cleanup_prepared_error.is_empty():
+				cleanup_prepared_error = "%s: the native kernel returned no loops" % label
 			continue
 		prepared_cases += 1
 		var prepared: Array = REGION.triangulate(cells, protected, Callable(), loops)
-		var prepared_reference: Array = REFERENCE.triangulate(cells, protected, Callable(), loops)
-		var prepared_problem := _same_output(prepared, prepared_reference)
+		var prepared_problem := _check_mesh(cells, prepared, samples)
 		if not prepared_problem.is_empty() and cleanup_prepared_error.is_empty():
 			cleanup_prepared_error = "%s prepared: %s" % [label, prepared_problem]
 		var cross_problem := _same_output(plain, prepared)
 		if not cross_problem.is_empty() and cleanup_prepared_error.is_empty():
 			cleanup_prepared_error = "%s prepared versus plain: %s" % [label, cross_problem]
 
-
 func _report_parity() -> void:
 	expect(cases.size() >= 511, "every nonempty three-by-three mask is covered")
 	expect(prepared_cases >= 511, "every mask also runs with prepared loops")
-	expect(parity_error.is_empty(), "all %d cases match the frozen reference without prepared loops%s" % [cases.size(), _detail(parity_error)])
-	expect(cleanup_prepared_error.is_empty(), "every prepared case matches the frozen reference and the plain path%s" % _detail(cleanup_prepared_error))
-
+	expect(parity_error.is_empty(), "all %d cases triangulate to exact occupied coverage with positive triangles%s" % [cases.size(), _detail(parity_error)])
+	expect(cleanup_prepared_error.is_empty(), "every prepared case matches the plain path and covers exactly the occupied cells%s" % _detail(cleanup_prepared_error))
 
 func _negative_control() -> void:
 	var cells := _rectangle(Vector2i.ZERO, Vector2i(6, 3))
@@ -170,19 +174,17 @@ func _negative_control() -> void:
 	expect(not index_error.is_empty(), "the differential check detects a changed triangle index")
 	expect(not count_error.is_empty(), "the differential check detects a changed polygon count")
 
-
 func _cancellation() -> void:
 	cancel_error = ""
 	var cells := _rectangle(Vector2i.ZERO, Vector2i(11, 9))
-	var loops: Array[PackedVector2Array] = REGION.raw_loops(cells)
+	var loops: Array[PackedVector2Array] = SURFACE._native_loops(cells)
 	var reject := func(_progress: int) -> bool: return false
 	var entry_plain: Array = REGION.triangulate(cells, {}, reject)
 	var entry_prepared: Array = REGION.triangulate(cells, {}, reject, loops)
-	var entry_reference: Array = REFERENCE.triangulate(cells, {}, reject)
-	if not entry_plain.is_empty() or not entry_prepared.is_empty() or not entry_reference.is_empty():
+	if not entry_plain.is_empty() or not entry_prepared.is_empty():
 		cancel_error = "a checkpoint rejected at entry returned polygons"
 	var isolated := _isolated_cells()
-	var isolated_loops: Array[PackedVector2Array] = REGION.raw_loops(isolated)
+	var isolated_loops: Array[PackedVector2Array] = SURFACE._native_loops(isolated)
 	if not REGION._all_unit_squares(isolated_loops):
 		cancel_error = "the isolated-cell fixture did not use the unit-square shortcut"
 	var during_ok := true
@@ -207,17 +209,14 @@ func _cancellation() -> void:
 	expect(during_ok, "a checkpoint rejected during the shortcut or the general path returns no polygons")
 	expect(latched.is_empty(), "the shortcut does not restart after a mid-work rejection")
 
-
 func _count_workload() -> void:
 	var frame := _material_rich()
 	var chunk := Vector3i(1, 1, 1)
-	var snapshot := BUILDER._snapshot(frame, chunk, false)
-	var colors: PackedColorArray = snapshot[0]
-	var occupancy: PackedInt32Array = snapshot[1]
-	var materials: PackedFloat32Array = snapshot[2]
-	var planes: PackedInt32Array = snapshot[3]
-	var builder: VoxelMeshBuilder = BUILDER.new()
-	var groups: Dictionary = builder._collect_groups(colors, occupancy, materials, planes)
+	var prepared: Array = _prepare_groups(frame, chunk, false)
+	if prepared.is_empty():
+		expect(false, "the material-rich fixture prepares groups")
+		return
+	var groups: Dictionary = prepared[0]
 	var raw_loops := 0
 	var squares := 0
 	var holes := 0
@@ -227,7 +226,7 @@ func _count_workload() -> void:
 		var group: Dictionary = group_value
 		var group_cells: Dictionary = group.cells
 		cell_total += group_cells.size()
-		var loops: Array[PackedVector2Array] = REGION.raw_loops(group_cells)
+		var loops: Array[PackedVector2Array] = SURFACE._native_loops(group_cells)
 		raw_loops += loops.size()
 		if not loops.is_empty() and REGION._all_unit_squares(loops):
 			shortcut_groups += 1
@@ -237,7 +236,7 @@ func _count_workload() -> void:
 			if REGION._twice_area(loop) < 0.0:
 				holes += 1
 	var always := func(_progress: int) -> bool: return true
-	var protected: Dictionary = SURFACE._protect_groups(groups, always, always)
+	var protected: Dictionary = SURFACE._protect_groups(groups, always)
 	var rounds := _mirror_rounds(groups, protected)
 	counts = {
 		"groups": groups.size(),
@@ -252,7 +251,6 @@ func _count_workload() -> void:
 		counts.groups, counts.cells, counts.loops, counts.squares, counts.holes, counts.shortcut_groups, counts.rounds,
 	])
 	expect(int(counts.squares) > 0, "the material-rich fixture holds unit-square loops")
-
 
 func _mirror_rounds(groups: Dictionary, protected: Dictionary) -> int:
 	var protected_positions: Dictionary = protected.positions
@@ -279,142 +277,26 @@ func _mirror_rounds(groups: Dictionary, protected: Dictionary) -> int:
 		SURFACE._protect(added, protected_planes)
 	return rounds
 
-
-func _benchmark() -> void:
-	_bench_finish("material-rich flat", _material_rich(), Vector3i(1, 1, 1), false)
-	_bench_finish("material-rich smooth", _material_rich(), Vector3i(1, 1, 1), true)
-	_bench_finish("uniform", _uniform(), Vector3i(1, 1, 1), false)
-	_bench_finish("one-layer plate", _plate(), Vector3i(1, 0, 1), false)
-	_bench_finish("hole-heavy plate", _hole_plate(), Vector3i(1, 0, 1), false)
-	_bench_finish("sparse isolated chunk", _sparse(), Vector3i.ZERO, false)
-	_bench_complete("material-rich flat", _material_rich(), Vector3i(1, 1, 1), false)
-	_bench_complete("material-rich smooth", _material_rich(), Vector3i(1, 1, 1), true)
-
-
-func _bench_finish(name: String, frame: VoxelFrame, chunk: Vector3i, smooth: bool) -> void:
-	var base: Array = _prepare_groups(frame, chunk, smooth)
-	if base.is_empty():
-		return
-	var groups: Dictionary = base[0]
-	var origin: Vector3 = base[1]
-	var corner: Variant = base[2]
-	for index in WARMUP:
-		_time_finish(true, _copy_groups(groups), frame, origin, smooth, corner)
-		_time_finish(false, _copy_groups(groups), frame, origin, smooth, corner)
-	var old_times := PackedInt64Array()
-	var new_times := PackedInt64Array()
-	var parity := true
-	var vertices := 0
-	for repeat in REPEATS:
-		var old_first := repeat % 2 == 0
-		var old_result: Array = []
-		var new_result: Array = []
-		var old_us := 0
-		var new_us := 0
-		if old_first:
-			old_result = _time_finish(true, _copy_groups(groups), frame, origin, smooth, corner)
-			new_result = _time_finish(false, _copy_groups(groups), frame, origin, smooth, corner)
-		else:
-			new_result = _time_finish(false, _copy_groups(groups), frame, origin, smooth, corner)
-			old_result = _time_finish(true, _copy_groups(groups), frame, origin, smooth, corner)
-		old_us = int(old_result[0])
-		new_us = int(new_result[0])
-		old_times.append(old_us)
-		new_times.append(new_us)
-		if not _same_arrays(old_result[1], new_result[1]):
-			parity = false
-		vertices = new_result[1][Mesh.ARRAY_VERTEX].size()
-	var old_median := _median(old_times)
-	var new_median := _median(new_times)
-	print("MEASURE planar_cleanup %s finish: old %d us, new %d us, gain %.1f%%, vertices %d" % [
-		name, old_median, new_median, _gain(old_median, new_median), vertices,
-	])
-	expect(parity, "%s: the frozen and production cleanup emit identical arrays" % name)
-
-
-func _bench_complete(name: String, frame: VoxelFrame, chunk: Vector3i, smooth: bool) -> void:
-	var base: Array = _prepare_groups(frame, chunk, smooth)
-	if base.is_empty():
-		return
-	var groups: Dictionary = base[0]
-	var origin: Vector3 = base[1]
-	var corner: Variant = base[2]
-	for index in WARMUP:
-		_time_complete(true, _copy_groups(groups), frame, origin, smooth, corner)
-		_time_complete(false, _copy_groups(groups), frame, origin, smooth, corner)
-	var old_times := PackedInt64Array()
-	var new_times := PackedInt64Array()
-	for repeat in REPEATS:
-		if repeat % 2 == 0:
-			old_times.append(_time_complete(true, _copy_groups(groups), frame, origin, smooth, corner))
-			new_times.append(_time_complete(false, _copy_groups(groups), frame, origin, smooth, corner))
-		else:
-			new_times.append(_time_complete(false, _copy_groups(groups), frame, origin, smooth, corner))
-			old_times.append(_time_complete(true, _copy_groups(groups), frame, origin, smooth, corner))
-	var old_median := _median(old_times)
-	var new_median := _median(new_times)
-	print("MEASURE planar_cleanup %s run_groups: old %d us, new %d us, gain %.1f%%" % [
-		name, old_median, new_median, _gain(old_median, new_median),
-	])
-
-
 func _prepare_groups(frame: VoxelFrame, chunk: Vector3i, smooth: bool) -> Array:
-	var snapshot := BUILDER._snapshot(frame, chunk, smooth)
-	var colors: PackedColorArray = snapshot[0]
-	var occupancy: PackedInt32Array = snapshot[1]
-	var materials: PackedFloat32Array = snapshot[2]
-	var planes: PackedInt32Array = snapshot[3]
 	var builder: VoxelMeshBuilder = BUILDER.new()
-	var groups: Dictionary = builder._collect_groups(colors, occupancy, materials, planes)
-	if groups.is_empty():
-		return []
+	builder.source_frame = frame
+	builder.chunk_location = chunk
+	builder.smooth_normals = smooth
+	builder.texture_materials = false
+	builder.run()
 	var origin := Vector3(chunk * VoxelFrame.CHUNK_SIZE)
-	var corner: Variant = occupancy if smooth else null
+	var checkpoint := func(_progress: int) -> bool: return true
+	var groups: Variant = SURFACE._groups_from_arrays(builder.surface_arrays, frame, origin, checkpoint, smooth)
+	if groups == null or (groups as Dictionary).is_empty():
+		return []
+	var corner: Variant = BUILDER._snapshot(frame, chunk, smooth)[1] if smooth else null
 	return [groups, origin, corner]
-
-
-func _time_finish(reference: bool, groups: Dictionary, frame: VoxelFrame, origin: Vector3, smooth: bool, corner: Variant) -> Array:
-	var always := func(_progress: int) -> bool: return true
-	var bake: RefCounted = ATLAS.new()
-	var started_us := Time.get_ticks_usec()
-	var result: Array
-	if reference:
-		result = SURFACE_REFERENCE._finish(groups, frame, origin, bake, always, smooth, corner)
-	else:
-		result = SURFACE._finish(groups, frame, origin, bake, always, always, smooth, corner)
-	return [Time.get_ticks_usec() - started_us, result]
-
-
-func _time_complete(reference: bool, groups: Dictionary, frame: VoxelFrame, origin: Vector3, smooth: bool, corner: Variant) -> int:
-	var started_us := Time.get_ticks_usec()
-	if reference:
-		var surface: RefCounted = SURFACE_REFERENCE.new()
-		surface.run_groups(groups, frame, origin, Callable(), smooth, corner)
-	else:
-		var surface: RefCounted = SURFACE.new()
-		surface.run_groups(groups, frame, origin, Callable(), smooth, corner)
-	return Time.get_ticks_usec() - started_us
-
-
-func _copy_groups(groups: Dictionary) -> Dictionary:
-	var out := {}
-	for key in groups:
-		var group: Dictionary = groups[key]
-		out[key] = {
-			"plane": group.plane,
-			"material": group.material,
-			"cells": group.cells.duplicate(),
-			"normals": group.normals.duplicate(),
-		}
-	return out
-
 
 func _copy_output(output: Array) -> Array:
 	var out: Array = []
 	for mesh: Dictionary in output:
 		out.append({"points": mesh.points.duplicate(), "indices": mesh.indices.duplicate()})
 	return out
-
 
 func _same_output(a: Array, b: Array) -> String:
 	if a.size() != b.size():
@@ -430,39 +312,13 @@ func _same_output(a: Array, b: Array) -> String:
 			return "polygon %d indices differ" % index
 	return ""
 
-
-func _same_arrays(a: Array, b: Array) -> bool:
-	if a.size() != b.size():
-		return false
-	for array_type in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_INDEX, Mesh.ARRAY_TEX_UV]:
-		if a[array_type] != b[array_type]:
-			return false
-	return true
-
-
-func _median(values: PackedInt64Array) -> int:
-	var sorted := values.duplicate()
-	sorted.sort()
-	if sorted.is_empty():
-		return 0
-	return sorted[sorted.size() / 2]
-
-
-func _gain(old_us: int, new_us: int) -> float:
-	if old_us <= 0:
-		return 0.0
-	return (old_us - new_us) * 100.0 / old_us
-
-
 func _detail(error: String) -> String:
 	return "" if error.is_empty() else " (%s)" % error
-
 
 func _planar_paths() -> void:
 	step("Given every nonempty three-by-three mask and the named regions", _build)
 	step("When both paths run on each fixture", _compare)
 	step("Then the paths agree and the compact limits hold", _report)
-
 
 func _build() -> void:
 	for mask in range(1, 512):
@@ -485,7 +341,6 @@ func _build() -> void:
 	_add(sparse_pair, "sparse pair")
 	wall80 = _wall80()
 	_add(wall80, "four-by-eighty wall")
-
 
 func _compare() -> void:
 	box_error = ""
@@ -510,19 +365,18 @@ func _compare() -> void:
 	for index in paths_cases.size():
 		var cells := paths_cases[index]
 		var plain := REGION.triangulate(cells, paths_protected, Callable())
-		var prepared := REGION.triangulate(cells, paths_protected, Callable(), REGION.raw_loops(cells, Callable()))
+		var prepared := REGION.triangulate(cells, paths_protected, Callable(), SURFACE._native_loops(cells))
 		if plain != prepared:
 			paths_prepared_error = "%s differs" % paths_labels[index]
 			break
 	for index in paths_cases.size():
 		var cells := paths_cases[index]
 		var simplified: Array[PackedVector2Array] = []
-		for loop in REGION.raw_loops(cells):
+		for loop in SURFACE._native_loops(cells):
 			simplified.append(REGION._simplify(loop, {}))
 		if simplified != REGION.contours(cells):
 			simplify_error = "%s differs" % paths_labels[index]
 			break
-
 
 func _compare_limits() -> void:
 	limit_error = ""
@@ -549,7 +403,6 @@ func _compare_limits() -> void:
 	elif wall.width != 4 or wall.height != 80:
 		limit_error = "the four-by-eighty box is %d by %d" % [wall.width, wall.height]
 
-
 func _compare_squares() -> void:
 	square_error = ""
 	var ccw := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
@@ -567,19 +420,16 @@ func _compare_squares() -> void:
 	elif REGION._unit_square(PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(0, 1)])):
 		square_error = "a three-point loop was accepted"
 
-
 func _report() -> void:
 	expect(box_error.is_empty(), "the compact boundary walk matches the dictionary walk on every compacted fixture" + _detail(box_error))
 	expect(limit_error.is_empty(), "the compact limit rejects the empty, sparse, and diagonal-line regions and sizes the dense boxes exactly" + _detail(limit_error))
 	expect(square_error.is_empty(), "the unit square test accepts all four counterclockwise rotations and rejects clockwise, rectangular, and three-point loops" + _detail(square_error))
-	expect(paths_prepared_error.is_empty(), "prepared raw loops triangulate the same as the dictionary path on every fixture" + _detail(paths_prepared_error))
-	expect(simplify_error.is_empty(), "simplifying the raw loops gives the same contours on every fixture" + _detail(simplify_error))
-
+	expect(paths_prepared_error.is_empty(), "prepared native loops triangulate the same as the dictionary path on every fixture" + _detail(paths_prepared_error))
+	expect(simplify_error.is_empty(), "simplifying the native loops gives the same contours on every fixture" + _detail(simplify_error))
 
 func _add(cells: Dictionary, label: String) -> void:
 	paths_cases.append(cells)
 	paths_labels.append(label)
-
 
 func _planar_regions() -> void:
 	step("Given rings, separate contacts, sparse cells, and a protected rectangle", func():
@@ -679,6 +529,13 @@ func _planar_regions() -> void:
 		expect(mesh_cancelled, "cancelled triangulation returns no partial polygons")
 	)
 
+func _coverage_samples(cells: Dictionary) -> Dictionary:
+	var samples := {}
+	for cell: Vector2i in cells:
+		samples[cell] = true
+		for offset in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+			samples[cell + offset] = true
+	return samples
 
 func _check_mesh(cells: Dictionary, output: Array, samples: Dictionary) -> String:
 	var triangles: Array[PackedVector2Array] = []
@@ -715,7 +572,6 @@ func _check_mesh(cells: Dictionary, output: Array, samples: Dictionary) -> Strin
 			return "incorrect coverage at cell %s" % cell
 	return ""
 
-
 func _boundary_units(output: Array) -> Dictionary:
 	var boundary := {}
 	for mesh: Dictionary in output:
@@ -746,7 +602,6 @@ func _boundary_units(output: Array) -> Dictionary:
 			units[Vector4i(a.x, a.y, b.x, b.y)] = true
 	return units
 
-
 func _cell_boundary(cells: Dictionary) -> Dictionary:
 	var boundary := {}
 	for cell: Vector2i in cells:
@@ -759,7 +614,6 @@ func _cell_boundary(cells: Dictionary) -> Dictionary:
 				boundary[Vector4i(a.x, a.y, b.x, b.y)] = true
 	return boundary
 
-
 func _minimum_angle(points: PackedVector2Array, indices: PackedInt32Array) -> float:
 	var minimum := PI
 	for offset in range(0, indices.size(), 3):
@@ -769,7 +623,6 @@ func _minimum_angle(points: PackedVector2Array, indices: PackedInt32Array) -> fl
 			var c := points[indices[offset + (side + 2) % 3]] - a
 			minimum = minf(minimum, atan2(absf(b.cross(c)), b.dot(c)))
 	return minimum
-
 
 func _conforming(output: Array) -> bool:
 	var vertices := {}
@@ -791,10 +644,8 @@ func _conforming(output: Array) -> bool:
 				return false
 	return true
 
-
 func _add_case(cells: Dictionary, protected: Dictionary, label: String) -> void:
 	cases.append({"cells": cells, "protected": protected, "label": label})
-
 
 func _mask_cells(mask: int) -> Dictionary:
 	var cells := {}
@@ -803,10 +654,8 @@ func _mask_cells(mask: int) -> Dictionary:
 			cells[Vector2i(bit % 3, bit / 3)] = true
 	return cells
 
-
 func _protected_collinear() -> Dictionary:
 	return {Vector2i(1, 0): true, Vector2i(3, 0): true, Vector2i(6, 1): true, Vector2i(2, 3): true, Vector2i(0, 2): true}
-
 
 func _rectangle(origin: Vector2i, size: Vector2i) -> Dictionary:
 	var cells := {}
@@ -815,13 +664,11 @@ func _rectangle(origin: Vector2i, size: Vector2i) -> Dictionary:
 			cells[origin + Vector2i(x, y)] = true
 	return cells
 
-
 func _ring7() -> Dictionary:
 	var cells := _rectangle(Vector2i.ZERO, Vector2i(7, 7))
 	for cell in _rectangle(Vector2i(2, 2), Vector2i(3, 3)):
 		cells.erase(cell)
 	return cells
-
 
 func _holes() -> Dictionary:
 	var cells := _rectangle(Vector2i.ZERO, Vector2i(11, 9))
@@ -830,25 +677,20 @@ func _holes() -> Dictionary:
 			cells.erase(cell)
 	return cells
 
-
 func _notch() -> Dictionary:
 	var cells := _rectangle(Vector2i.ZERO, Vector2i(6, 6))
 	for cell in _rectangle(Vector2i(0, 0), Vector2i(2, 2)):
 		cells.erase(cell)
 	return cells
 
-
 func _diagonal_contacts() -> Dictionary:
 	return {Vector2i.ZERO: true, Vector2i.ONE: true, Vector2i(2, 0): true}
-
 
 func _sparse_pair() -> Dictionary:
 	return {Vector2i(-4096, -4096): true, Vector2i(4096, 4096): true}
 
-
 func _wall80() -> Dictionary:
 	return _rectangle(Vector2i(3, -5), Vector2i(4, 80))
-
 
 func _isolated_cells() -> Dictionary:
 	var cells := {}
@@ -856,7 +698,6 @@ func _isolated_cells() -> Dictionary:
 		for x in 5:
 			cells[Vector2i(x * 2, y * 2)] = true
 	return cells
-
 
 func _material_rich() -> VoxelFrame:
 	var frame := VoxelFrame.new()
@@ -869,41 +710,154 @@ func _material_rich() -> VoxelFrame:
 				frame.set_cell(Vector3i(x, y, z), palette[(x + y + z) % 64])
 	return frame
 
-
-func _uniform() -> VoxelFrame:
-	var frame := VoxelFrame.new()
-	var cell_material := VoxelFrame.material(Color.RED)
-	for z in 32:
-		for y in 32:
-			for x in 32:
-				frame.set_cell(Vector3i(x, y, z), cell_material)
-	return frame
-
-
-func _plate() -> VoxelFrame:
-	var frame := VoxelFrame.new()
-	var cell_material := VoxelFrame.material(Color.RED)
-	for z in 32:
-		for x in 32:
-			frame.set_cell(Vector3i(x, 0, z), cell_material)
-	return frame
-
-
-func _hole_plate() -> VoxelFrame:
-	var frame := VoxelFrame.new()
-	var cell_material := VoxelFrame.material(Color.RED)
-	for z in 32:
-		for x in 32:
-			if x % 3 == 1 and z % 3 == 1:
+func _planar_native() -> void:
+	step("Given every mask, the edge fixtures, and the native fixtures", func():
+		_build_cases()
+		native_fixtures = cases.duplicate()
+		native_fixtures.append_array(_native_fixtures())
+		expect(native_fixtures.size() >= 540, "the fixtures cover every mask and the edge fixtures")
+	)
+	step("When the native loops are prepared and triangulated for each fixture", func():
+		native_error = ""
+		native_cases = 0
+		native_loops_total = 0
+		empty_loops_ok = true
+		for entry: Dictionary in native_fixtures:
+			var cells: Dictionary = entry["cells"]
+			var loops := _native_loops(cells)
+			if cells.is_empty():
+				empty_loops_ok = empty_loops_ok and loops.is_empty()
 				continue
-			frame.set_cell(Vector3i(x, 0, z), cell_material)
-	return frame
+			native_cases += 1
+			native_loops_total += loops.size()
+			if not native_error.is_empty():
+				continue
+			if loops.is_empty():
+				native_error = "%s: the kernel returned no loops" % entry["label"]
+				continue
+			var protected: Dictionary = entry.get("protected", {})
+			var output: Array = REGION.triangulate(cells, protected, Callable(), loops)
+			var error := _check_mesh(cells, output, _coverage_samples(cells))
+			if native_error.is_empty() and not error.is_empty():
+				native_error = "%s: %s" % [entry["label"], error]
+	)
+	step("Then every prepared mesh covers exactly the occupied cells and the empty region returns no loops", func():
+		expect(LVENativeKernels.available(), "the native extension is loaded")
+		expect(native_cases >= 540, "every nonempty fixture reached the triangulation")
+		expect(native_loops_total > 0, "the fixtures hold loops")
+		expect(empty_loops_ok, "the empty region returns no loops")
+		expect(native_error.is_empty(), "the native loops triangulate to exact coverage on %d fixtures%s" % [native_cases, _detail(native_error)])
+	)
 
+func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
+	var loops: Array[PackedVector2Array] = []
+	var points := PackedInt32Array()
+	points.resize(cells.size() * 2)
+	var cursor := 0
+	for cell: Vector2i in cells:
+		points[cursor] = cell.x
+		points[cursor + 1] = cell.y
+		cursor += 2
+	var result: Array = LVENativeKernels.planar_loops(points)
+	if result.size() != 2:
+		native_error = "the kernel returned %d values" % result.size()
+		return loops
+	if not (result[0] is PackedVector2Array) or not (result[1] is PackedInt32Array):
+		native_error = "the kernel returned the wrong array types"
+		return loops
+	var flat: PackedVector2Array = result[0]
+	var counts: PackedInt32Array = result[1]
+	var offset := 0
+	for count: int in counts:
+		loops.append(flat.slice(offset, offset + count))
+		offset += count
+	if offset != flat.size():
+		native_error = "the kernel counts cover %d of %d points" % [offset, flat.size()]
+		loops.clear()
+	return loops
 
-func _sparse() -> VoxelFrame:
-	var frame := VoxelFrame.new()
-	var cell_material := VoxelFrame.material(Color.RED)
-	for z in 8:
-		for x in 8:
-			frame.set_cell(Vector3i(x * 2, 0, z * 2), cell_material)
-	return frame
+func _native_fixtures() -> Array[Dictionary]:
+	var fixtures: Array[Dictionary] = []
+	fixtures.append({"cells": {}, "label": "empty region"})
+	fixtures.append({"cells": _rectangle(Vector2i.ZERO, Vector2i(64, 3)), "label": "box at the width limit"})
+	fixtures.append({"cells": _rectangle(Vector2i(-7, -5), Vector2i(65, 3)), "label": "box beyond the width limit"})
+	fixtures.append({"cells": _limit_row(), "label": "sixty-three-cell row with one cell below the end"})
+	fixtures.append({"cells": _rectangle(Vector2i(4090, 4090), Vector2i(6, 6)), "label": "box near 4096"})
+	fixtures.append({"cells": {Vector2i(4096, 4096): true}, "label": "single cell at 4096"})
+	fixtures.append({"cells": {Vector2i(-4096, -4096): true}, "label": "single cell at minus 4096"})
+	fixtures.append({"cells": _sparse_pair(), "label": "sparse pair at 4096"})
+	fixtures.append({"cells": _diagonal_cells(16), "label": "sixteen-cell diagonal"})
+	fixtures.append({"cells": _scattered_cells(96), "label": "ninety-six scattered cells"})
+	fixtures.append({"cells": _isolated_cells(), "label": "isolated cells"})
+	fixtures.append({"cells": _holes(), "label": "plate with two holes"})
+	fixtures.append({"cells": _ring7(), "label": "seven-by-seven ring"})
+	fixtures.append({"cells": _notch(), "label": "corner notch"})
+	fixtures.append({"cells": _rectangle(Vector2i.ZERO, Vector2i(16, 16)), "label": "solid sixteen by sixteen"})
+	fixtures.append({"cells": _wall80(), "label": "tall wall"})
+	fixtures.append({"cells": _band_hole(), "label": "seventy-wide band with a one-cell hole"})
+	return fixtures
+
+func _band_hole() -> Dictionary:
+	var cells := _rectangle(Vector2i.ZERO, Vector2i(70, 3))
+	cells.erase(Vector2i(35, 1))
+	return cells
+
+func _limit_row() -> Dictionary:
+	var cells := _rectangle(Vector2i.ZERO, Vector2i(63, 1))
+	cells[Vector2i(63, 1)] = true
+	return cells
+
+func _diagonal_cells(count: int) -> Dictionary:
+	var cells := {}
+	for index in count:
+		cells[Vector2i(index, index)] = true
+	return cells
+
+func _scattered_cells(count: int) -> Dictionary:
+	var cells := {}
+	for index in count:
+		cells[Vector2i((index * 37) % 200 - 100, (index * 61) % 200 - 100)] = true
+	return cells
+
+func _planar_native_polygons() -> void:
+	step("Given every mask, the edge fixtures, and the native fixtures", func():
+		_build_cases()
+		native_fixtures = cases.duplicate()
+		native_fixtures.append_array(_native_fixtures())
+		expect(native_fixtures.size() >= 540, "the fixtures cover every mask and the edge fixtures")
+	)
+	step("When the native region builder builds the polygons for each fixture", func():
+		polygons_error = ""
+		polygons_cases = 0
+		for entry: Dictionary in native_fixtures:
+			var protected: Dictionary = entry.get("protected", {})
+			_check_native_polygons(entry["cells"], protected, entry["label"])
+	)
+	step("Then every native polygon mesh covers exactly the occupied cells", func():
+		expect(LVENativeKernels.available(), "the native extension is loaded")
+		expect(polygons_cases >= 1600, "every fixture ran in each prepared mode")
+		expect(polygons_error.is_empty(), "the native polygons cover exactly the occupied cells on %d runs%s" % [polygons_cases, _detail(polygons_error)])
+	)
+
+func _check_native_polygons(cells: Dictionary, protected: Dictionary, label: String) -> void:
+	var loops: Array[PackedVector2Array] = SURFACE._native_loops(cells)
+	var units := not loops.is_empty() and REGION._all_unit_squares(loops)
+	var modes: Array[Dictionary] = [
+		{"loops": [], "units": false, "text": "no prepared loops"},
+		{"loops": loops, "units": units, "text": "prepared loops"},
+		{"loops": loops, "units": false, "text": "prepared loops without the unit flag"},
+	]
+	var samples := _coverage_samples(cells)
+	for mode: Dictionary in modes:
+		var prepared: Array = mode["loops"]
+		var group := {"cells": cells, "raw_loops": prepared, "unit_loops": mode["units"]}
+		var actual: Array = SURFACE._native_polygons(group, protected, Callable())
+		polygons_cases += 1
+		if not polygons_error.is_empty():
+			continue
+		if actual.is_empty() and not cells.is_empty():
+			polygons_error = "%s (%s): the kernel returned no polygons" % [label, mode["text"]]
+			continue
+		var error := _check_mesh(cells, actual, samples)
+		if not error.is_empty():
+			polygons_error = "%s (%s): %s" % [label, mode["text"], error]

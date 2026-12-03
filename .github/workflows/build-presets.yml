@@ -83,7 +83,6 @@ jobs:
             'Linux'           = @{ runner = 'ubuntu-latest';  package = 'linux';   arch = 'x86_64'; extension = 'tar.gz'; slug = 'linux' }
             'Linux/X11'       = @{ runner = 'ubuntu-latest';  package = 'linux';   arch = 'x86_64'; extension = 'tar.gz'; slug = 'linux' }
             'macOS'           = @{ runner = 'macos-latest';   package = 'macos';   arch = 'universal'; extension = 'zip'; slug = 'macos' }
-            'Web'             = @{ runner = 'ubuntu-latest';  package = 'web';     arch = ''; extension = 'zip'; slug = 'web' }
             'Android'         = @{ runner = 'ubuntu-latest';  package = 'android'; arch = 'arm64-v8a'; extension = 'apk'; slug = 'android' }
           }
 
@@ -141,6 +140,69 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Cache the native build
+        uses: actions/cache@v4
+        with:
+          path: native/.scons_cache
+          key: scons-${{ runner.os }}-${{ matrix.package }}-${{ hashFiles('native/SConstruct', 'godot-cpp/SConstruct') }}
+          restore-keys: |
+            scons-${{ runner.os }}-${{ matrix.package }}-
+
+      - name: Build the native extension
+        shell: pwsh
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SCONS_CACHE: ${{ github.workspace }}/native/.scons_cache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $platform = switch ($env:PACKAGE) {
+            'windows' { 'windows' }
+            'linux' { 'linux' }
+            'macos' { 'macos' }
+            'android' { 'android' }
+            default { throw "No native build rule for package '$($env:PACKAGE)'." }
+          }
+          $arch = switch ($env:PACKAGE) {
+            'macos' { 'universal' }
+            'android' { 'arm64' }
+            default { 'x86_64' }
+          }
+          $target = if ($env:PACKAGE -eq 'android') { 'template_debug' } else { 'template_release' }
+
+          if ($env:PACKAGE -eq 'android') {
+            $sdk = $env:ANDROID_SDK_ROOT
+            if (-not $sdk) { $sdk = $env:ANDROID_HOME }
+            if (-not $sdk) { $sdk = '/usr/local/lib/android/sdk' }
+            $ndkRoot = Join-Path $sdk 'ndk'
+            if (-not (Test-Path $ndkRoot)) { throw "No NDK folder at $ndkRoot." }
+            $ndk = Get-ChildItem $ndkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $ndk) { throw "No NDK installed under $ndkRoot." }
+            $env:ANDROID_HOME = $sdk
+            $env:ANDROID_NDK_ROOT = $ndk.FullName
+            $ndkVersion = $ndk.Name
+          }
+
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          $venv = Join-Path $PWD 'native/.scons-venv'
+          & $python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $venvPython = if ($IsWindows) { Join-Path $venv 'Scripts/python.exe' } else { Join-Path $venv 'bin/python' }
+          & $venvPython -m pip install --quiet --upgrade pip scons
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scons = if ($IsWindows) { Join-Path $venv 'Scripts/scons.exe' } else { Join-Path $venv 'bin/scons' }
+
+          $jobs = [Environment]::ProcessorCount
+          $sconsArgs = @("platform=$platform", "arch=$arch", "target=$target", "-j$jobs")
+          if ($ndkVersion) { $sconsArgs += "ndk_version=$ndkVersion" }
+          Push-Location native
+          & $scons @sconsArgs
+          if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+          Pop-Location
+
+          Get-ChildItem (Join-Path $PWD 'bin') | Select-Object Name, Length | Out-String | Write-Output
 
       - name: Install Godot 4.7.2 and export templates
         shell: pwsh
@@ -300,9 +362,7 @@ jobs:
                 }
               }
               'web' {
-                $parent = Split-Path -Parent $exportPath
-                if (-not $parent) { $parent = '.' }
-                Compress-Archive -Path (Join-Path $parent '*') -DestinationPath $out -Force
+                throw 'A web export has no native library. Add web libraries to bin/lve_native.gdextension before you add a web preset.'
               }
               default {
                 throw "Unknown package type '$($env:PACKAGE)'."

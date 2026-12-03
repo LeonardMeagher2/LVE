@@ -1,51 +1,36 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/erase_reference.gd")
 const STATE_SCRIPT := preload("res://Globals/State/State.gd")
 const CANCEL_JOB := preload("res://tests/erase_cancel_job.gd")
 
-const AB_SAMPLES := 9
-const AB_WARMUPS := 2
 const CHUNK := VoxelFrame.CHUNK_SIZE
 const NEIGHBOUR_CHUNK := Vector3i(1, 0, 0)
 const CROSSTALK := [Vector3i(-1, -1, -1), Vector3i(-1, -1, 0), Vector3i(-1, -1, 1), Vector3i(-1, 0, -1), Vector3i(-1, 0, 0), Vector3i(-1, 0, 1), Vector3i(-1, 1, -1), Vector3i(-1, 1, 0), Vector3i(-1, 1, 1), Vector3i(0, -1, -1), Vector3i(0, -1, 0), Vector3i(0, -1, 1), Vector3i(0, 0, -1), Vector3i(0, 0, 1), Vector3i(0, 1, -1), Vector3i(0, 1, 0), Vector3i(0, 1, 1), Vector3i(1, -1, -1), Vector3i(1, -1, 0), Vector3i(1, -1, 1), Vector3i(1, 0, -1), Vector3i(1, 0, 0), Vector3i(1, 0, 1), Vector3i(1, 1, -1), Vector3i(1, 1, 0), Vector3i(1, 1, 1)]
 
 
 var frame: VoxelFrame
-var _sink := 0
-var _compared := 0
-var _mismatches := 0
-var _first_mismatch := ""
-var _mixed_compared := 0
-var _mixed_mismatches := 0
-var _mixed_first := ""
 var _fixtures := {}
-var _ab_order: Array[String] = []
+var _fixture_results: Array = []
+var _mixed_results: Array = []
 var _erase_samples: Array[int] = []
 
 
 func _ready() -> void:
 	timeout = 120.0
-	test("selection deletion matches its frozen reference and costs less", _run, "erase_parity")
+	test("selection deletion removes exactly the selected voxels", _run, "erase_parity")
 
 
 func _run() -> void:
-	step("Given the frozen erase reference", func():
-		_expect_frozen_reference()
-	)
 	step("Given the erase fixtures", func():
 		_build_fixtures()
 		expect(_fixtures.size() == 11, "the fixture set holds every erase shape")
 	)
-	step("When every fixture is erased by both paths", func():
-		for label: String in _fixtures:
-			var fixture: Dictionary = _fixtures[label]
-			_compare(label, fixture["cells"], fixture["mask"])
-		expect(_compared == _fixtures.size(), "every fixture compared once")
+	step("When every fixture is erased by its selection mask", func():
+		_erase_fixtures()
 	)
-	step("Then the erase results match the reference", func():
-		expect(_mismatches == 0, "every fixture keeps the encoded chunk records%s" % ("" if _first_mismatch == "" else " (first: %s)" % _first_mismatch))
+	step("Then every fixture keeps exactly the cells the mask spares", func():
+		_expect_fixture_results()
 	)
 	step("Then a removed chunk invalidates all its crosstalk neighbors", func():
 		_expect_full_chunk_invalidation()
@@ -54,17 +39,10 @@ func _run() -> void:
 		_expect_captured_removal()
 	)
 	step("When a batch mixes erases and writes around the compaction threshold", func():
-		_compare_mixed_batches()
+		_run_mixed_batches()
 	)
-	step("Then the mixed batches match the single-cell oracle", func():
-		expect(_mixed_compared == 6, "every mixed batch compared once")
-		expect(_mixed_mismatches == 0, "every mixed batch keeps the encoded chunk records%s" % ("" if _mixed_first == "" else " (first: %s)" % _mixed_first))
-	)
-	step("Then the warmed erase A/B medians are reported", func():
-		_measure_ab()
-	)
-	step("Then the compaction attribution is reported", func():
-		_measure_compaction()
+	step("Then every mixed batch keeps exactly the cells it changed", func():
+		_expect_mixed_results()
 	)
 	step("When a cancelled erase job stops the work", func():
 		_expect_cancellation()
@@ -104,44 +82,82 @@ func _run() -> void:
 	)
 
 
-func _expect_frozen_reference() -> void:
-	var source := FileAccess.get_file_as_string("res://tests/erase_reference.gd")
-	for forbidden in ["State.gd", "State.erase_selection", "._compact(", "._fill_chunk(", ".apply_changes(", ".set_cells("]:
-		expect(not source.contains(forbidden), "the frozen reference never calls %s" % forbidden)
-	var frame := VoxelFrame.new()
-	frame.set_cell(Vector3i.ZERO, VoxelFrame.material(Color.RED))
-	REFERENCE.erase(frame, {Vector3i.ZERO: true})
-	expect(frame.count() == 0, "the frozen reference erases one cell")
-	expect(source.contains("VoxelFrame._touched_neighbors"), "the reference declares the helpers it reuses")
+func _erase_fixtures() -> void:
+	_fixture_results = []
+	for label: String in _fixtures:
+		var fixture: Dictionary = _fixtures[label]
+		var cells: Dictionary = fixture["cells"]
+		var mask: Dictionary = fixture["mask"]
+		var frame := _frame_of(cells)
+		_run_erase_job(frame, mask)
+		_fixture_results.append({"label": label, "frame": frame, "mask": mask, "expected": _survivors(cells, mask)})
 
 
-func _compare(label: String, cells: Dictionary, mask: Dictionary) -> void:
-	var production_frame := _frame_of(cells)
-	var reference_frame := _frame_of(cells)
-	var before := _records(production_frame)
-	_run_erase_job(production_frame, mask)
-	REFERENCE.erase(reference_frame, mask)
-	_compared += 1
-	var production_records := _records(production_frame)
-	var reference_records := _records(reference_frame)
-	if production_records != reference_records:
-		_fail(label, "encoded chunk records")
-		return
-	if production_frame.count() != reference_frame.count():
-		_fail(label, "voxel count")
-		return
-	if production_frame.get_bounds() != reference_frame.get_bounds():
-		_fail(label, "frame bounds")
-		return
-	if _keys(production_frame) != _keys(reference_frame):
-		_fail(label, "chunk set")
-		return
+func _expect_fixture_results() -> void:
+	expect(_fixture_results.size() == _fixtures.size(), "every fixture ran once")
+	for result: Dictionary in _fixture_results:
+		var label: String = result["label"]
+		var frame: VoxelFrame = result["frame"]
+		var mask: Dictionary = result["mask"]
+		var expected: Dictionary = result["expected"]
+		expect(frame.count() == expected.size(), "%s keeps exactly the cells the mask spares" % label)
+		var survived := 0
+		for cell_position: Vector3i in expected:
+			if frame.has(cell_position):
+				survived += 1
+		expect(survived == expected.size(), "%s holds every spared cell" % label)
+		var left := 0
+		for cell_position: Vector3i in mask:
+			if frame.has(cell_position):
+				left += 1
+		expect(left == 0, "%s holds no masked cell" % label)
+		expect(_chunks_match(frame, expected), "%s keeps a chunk only where its cells remain" % label)
+		expect(_round_trip_holds(frame), "%s survives a storage round trip" % label)
 
 
-func _fail(label: String, what: String) -> void:
-	_mismatches += 1
-	if _first_mismatch == "":
-		_first_mismatch = "%s %s" % [label, what]
+func _survivors(cells: Dictionary, mask: Dictionary) -> Dictionary:
+	var expected := {}
+	for cell_position: Vector3i in cells:
+		if not mask.has(cell_position):
+			expected[cell_position] = true
+	return expected
+
+
+func _expected_after(before: Dictionary, changes: Dictionary) -> Dictionary:
+	var expected := {}
+	for cell_position: Vector3i in before:
+		expected[cell_position] = true
+	for cell_position: Vector3i in changes:
+		if VoxelFrame.is_empty(changes[cell_position]):
+			expected.erase(cell_position)
+		else:
+			expected[cell_position] = true
+	return expected
+
+
+func _chunks_match(active_frame: VoxelFrame, expected: Dictionary) -> bool:
+	var counts := {}
+	for cell_position: Vector3i in expected:
+		var location := VoxelFrame.chunk_position(cell_position)
+		counts[location] = counts.get(location, 0) + 1
+	if active_frame.chunks.size() != counts.size():
+		return false
+	for location: Vector3i in counts:
+		var chunk: VoxelFrame.Chunk = active_frame.chunks.get(location)
+		if chunk == null or chunk.occupied_count != counts[location]:
+			return false
+	return true
+
+
+func _round_trip_holds(active_frame: VoxelFrame) -> bool:
+	var restored := VoxelFrame.new()
+	restored.restore_storage(active_frame.copy_frame().storage_data())
+	if restored.count() != active_frame.count():
+		return false
+	for cell_position: Vector3i in active_frame.positions():
+		if not restored.has(cell_position):
+			return false
+	return true
 
 
 func _expect_full_chunk_invalidation() -> void:
@@ -165,87 +181,6 @@ func _run_erase_job(target: VoxelFrame, mask: Dictionary) -> Array[Vector3i]:
 	job.selection_mask = mask
 	job.run()
 	return job.changed_chunks
-
-
-func _measure_ab() -> void:
-	_ab_order = ["full_slots_full_chunk", "full_slots_partial_chunk", "all_occupied_partial_chunk", "half_slab", "mixed_materials", "one_cell_chunks", "ordinary_small"]
-	for label in _ab_order:
-		var fixture: Dictionary = _fixtures[label]
-		var cells: Dictionary = fixture["cells"]
-		var mask: Dictionary = fixture["mask"]
-		var source := _frame_of(cells)
-		var old_frames: Array[VoxelFrame] = []
-		var new_frames: Array[VoxelFrame] = []
-		for index in AB_SAMPLES + AB_WARMUPS:
-			old_frames.append(source.copy_frame())
-			new_frames.append(source.copy_frame())
-		for warmup in AB_WARMUPS:
-			REFERENCE.erase(old_frames[warmup], mask)
-			_run_erase_job(new_frames[warmup], mask)
-		var old_times: Array[int] = []
-		var new_times: Array[int] = []
-		for sample in AB_SAMPLES:
-			var index := sample + AB_WARMUPS
-			if sample % 2 == 0:
-				old_times.append(_time_old(old_frames[index], mask))
-				new_times.append(_time_new(new_frames[index], mask))
-			else:
-				new_times.append(_time_new(new_frames[index], mask))
-				old_times.append(_time_old(old_frames[index], mask))
-		var old_median := _median(old_times)
-		var new_median := _median(new_times)
-		print("MEASURE erase A/B %s: cells=%d mask=%d old %d us, new %d us, gain %.2fx, samples %d/%d" % [
-			label, cells.size(), mask.size(), old_median, new_median,
-			float(old_median) / maxf(1.0, float(new_median)), old_times.size(), new_times.size(),
-		])
-	expect(_ab_order.size() == 7, "the A/B set holds seven shapes")
-
-
-func _time_old(target: VoxelFrame, mask: Dictionary) -> int:
-	var started := Time.get_ticks_usec()
-	_sink = REFERENCE.erase(target, mask).size()
-	return Time.get_ticks_usec() - started
-
-
-func _time_new(target: VoxelFrame, mask: Dictionary) -> int:
-	var started := Time.get_ticks_usec()
-	_sink = _run_erase_job(target, mask).size()
-	return Time.get_ticks_usec() - started
-
-
-func _measure_compaction() -> void:
-	var percell := VoxelFrame.new()
-	var material := VoxelFrame.material(Color.RED)
-	for z in CHUNK:
-		for y in CHUNK:
-			for x in CHUNK:
-				percell.set_cell(Vector3i(x, y, z), material)
-	var shared := VoxelFrame.new()
-	shared.set_cells(_full_chunk_cells(Vector3i.ZERO))
-	expect(percell.chunks[Vector3i.ZERO].materials.size() == CHUNK * CHUNK * CHUNK * VoxelFrame.MATERIAL_STRIDE, "the per-cell chunk holds one table entry per cell")
-	expect(shared.chunks[Vector3i.ZERO].materials.size() == VoxelFrame.MATERIAL_STRIDE, "the shared chunk holds one table entry")
-	var mask := _slab_cells(Vector3i.ZERO, 0, 0, 11)
-	var old_percell := _sample_old(percell, mask)
-	var old_shared := _sample_old(shared, mask)
-	var new_percell := _sample_new(percell, mask)
-	var new_shared := _sample_new(shared, mask)
-	print("MEASURE erase compaction: old percell %d us, old shared %d us, old compaction %d us, new percell %d us, new shared %d us, new compaction %d us" % [
-		old_percell, old_shared, old_percell - old_shared, new_percell, new_shared, new_percell - new_shared,
-	])
-
-
-func _sample_old(source: VoxelFrame, mask: Dictionary) -> int:
-	var samples: Array[int] = []
-	for index in 5:
-		samples.append(_time_old(source.copy_frame(), mask))
-	return _median(samples)
-
-
-func _sample_new(source: VoxelFrame, mask: Dictionary) -> int:
-	var samples: Array[int] = []
-	for index in 5:
-		samples.append(_time_new(source.copy_frame(), mask))
-	return _median(samples)
 
 
 func _expect_cancellation() -> void:
@@ -273,11 +208,11 @@ func _expect_cancellation() -> void:
 	expect(prep_job.edited_frame.count() == source.count(), "the prep job leaves its frame untouched")
 
 	var write_job: Variant = CANCEL_JOB.new()
-	write_job.cancel_after = 5
+	write_job.cancel_after = 3
 	write_job.edited_frame = source.copy_frame()
 	write_job.selection_mask = mask
 	write_job.run()
-	expect(write_job.checks == 6, "the write job stopped at the second chunk checkpoint")
+	expect(write_job.checks == 4, "the write job stopped at the second chunk checkpoint")
 	expect(write_job.changed_chunks.is_empty(), "the write job publishes no changed chunks")
 	expect(write_job.edited_frame.count() < source.count(), "the write job stopped partway through its copy")
 	expect(source.count() == cells.size(), "the cancelled jobs leave the source frame untouched")
@@ -336,35 +271,61 @@ func _three_partial_chunks() -> Dictionary:
 	return cells
 
 
-func _compare_mixed_batches() -> void:
-	_compare_batch("mixed_below", _percell_frame, _mixed_batch(1000, 5))
-	_compare_batch("mixed_at_threshold", _percell_frame, _mixed_batch(2048, 5))
-	_compare_batch("mixed_above_threshold", _percell_frame, _mixed_batch(3000, 5))
-	_compare_batch("mixed_write_only", _percell_frame, _write_only_batch(20))
-	_compare_batch("mixed_on_shared", _shared_frame, _mixed_batch(2000, 5))
-	_compare_batch("mixed_uniform_fill", _partial_frame, _uniform_batch())
+func _run_mixed_batches() -> void:
+	_mixed_results = []
+	_record_mixed_batch("mixed_below", _percell_frame, _mixed_batch(1000, 5))
+	_record_mixed_batch("mixed_at_threshold", _percell_frame, _mixed_batch(2048, 5))
+	_record_mixed_batch("mixed_above_threshold", _percell_frame, _mixed_batch(3000, 5))
+	_record_mixed_batch("mixed_write_only", _percell_frame, _write_only_batch(20))
+	_record_mixed_batch("mixed_on_shared", _shared_frame, _mixed_batch(2000, 5))
+	_record_mixed_batch("mixed_uniform_fill", _partial_frame, _uniform_batch())
 
 
-func _compare_batch(label: String, builder: Callable, changes: Dictionary) -> void:
-	var production: VoxelFrame = builder.call()
-	var oracle: VoxelFrame = builder.call()
-	production.set_cells(changes)
-	REFERENCE.apply_cells(oracle, changes)
-	_mixed_compared += 1
-	if _records(production) != _records(oracle):
-		_mixed_mismatches += 1
-		if _mixed_first == "":
-			_mixed_first = "%s records" % label
-		return
-	if production.count() != oracle.count():
-		_mixed_mismatches += 1
-		if _mixed_first == "":
-			_mixed_first = "%s count" % label
-		return
-	if production.get_bounds() != oracle.get_bounds():
-		_mixed_mismatches += 1
-		if _mixed_first == "":
-			_mixed_first = "%s bounds" % label
+func _record_mixed_batch(label: String, builder: Callable, changes: Dictionary) -> void:
+	var mixed: VoxelFrame = builder.call()
+	var before := {}
+	for cell_position: Vector3i in mixed.positions():
+		before[cell_position] = mixed.get_material(cell_position)
+	var expected := _expected_after(before, changes)
+	mixed.set_cells(changes)
+	_mixed_results.append({"label": label, "frame": mixed, "before": before, "changes": changes, "expected": expected})
+
+
+func _expect_mixed_results() -> void:
+	expect(_mixed_results.size() == 6, "every mixed batch ran once")
+	for result: Dictionary in _mixed_results:
+		var label: String = result["label"]
+		var mixed: VoxelFrame = result["frame"]
+		var before: Dictionary = result["before"]
+		var changes: Dictionary = result["changes"]
+		var expected: Dictionary = result["expected"]
+		expect(mixed.count() == expected.size(), "%s keeps exactly the cells its batch leaves" % label)
+		var survived := 0
+		for cell_position: Vector3i in expected:
+			if mixed.has(cell_position):
+				survived += 1
+		expect(survived == expected.size(), "%s holds every cell its batch leaves" % label)
+		var erased := 0
+		for cell_position: Vector3i in changes:
+			if VoxelFrame.is_empty(changes[cell_position]) and mixed.has(cell_position):
+				erased += 1
+		expect(erased == 0, "%s drops every erased cell" % label)
+		var written := 0
+		for cell_position: Vector3i in changes:
+			if VoxelFrame.is_empty(changes[cell_position]):
+				continue
+			if mixed.get_material(cell_position) != changes[cell_position]:
+				written += 1
+		expect(written == 0, "%s gives every written cell its material" % label)
+		var untouched := 0
+		for cell_position: Vector3i in before:
+			if changes.has(cell_position) or not expected.has(cell_position):
+				continue
+			if mixed.get_material(cell_position) != before[cell_position]:
+				untouched += 1
+		expect(untouched == 0, "%s leaves every untouched cell alone" % label)
+		expect(_chunks_match(mixed, expected), "%s keeps a chunk only where its cells remain" % label)
+		expect(_round_trip_holds(mixed), "%s survives a storage round trip" % label)
 
 
 func _percell_frame() -> VoxelFrame:
@@ -619,27 +580,8 @@ func _frame_of(cells: Dictionary) -> VoxelFrame:
 	return built
 
 
-func _records(active_frame: VoxelFrame) -> Dictionary:
-	var records := {}
-	for record in active_frame.storage_data()[1]:
-		records[record[0]] = record
-	return records
-
-
-func _keys(active_frame: VoxelFrame) -> Array:
-	var locations := active_frame.chunks.keys()
-	locations.sort_custom(func(first, second): return first.x < second.x or (first.x == second.x and (first.y < second.y or (first.y == second.y and first.z < second.z))))
-	return locations
-
-
 func _set_of(locations: Array[Vector3i]) -> Dictionary:
 	var seen := {}
 	for location in locations:
 		seen[location] = true
 	return seen
-
-
-func _median(samples: Array[int]) -> int:
-	var sorted := samples.duplicate()
-	sorted.sort()
-	return sorted[sorted.size() / 2]

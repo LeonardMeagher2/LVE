@@ -125,14 +125,15 @@ class PreviewJob extends VoxelFrame.EditJob:
 			geometry_bytes = outline_vertices.size() * 12
 			return
 		stage("Preparing solid preview", cells.size())
-		var colors := {}
+		var changes := VoxelChangeSet.new()
 		var use_material_atlas := false
 		var uniform_material: PackedFloat32Array = PackedFloat32Array()
 		var uniform_holds := true
 		for cell_position in cells:
 			var value = cells[cell_position]
 			if use_voxel_colors and value is PackedFloat32Array:
-				colors[cell_position] = value
+				var voxel_material: PackedFloat32Array = value
+				changes.add(cell_position, voxel_material)
 				use_material_atlas = true
 				uniform_holds = false
 			else:
@@ -152,11 +153,11 @@ class PreviewJob extends VoxelFrame.EditJob:
 							uniform_material = cell_material
 						else:
 							uniform_holds = false
-				colors[cell_position] = cell_material
-			if colors.size() % 4096 == 0 and not checkpoint(colors.size()):
+				changes.add(cell_position, cell_material)
+			if changes.write_count % 4096 == 0 and not checkpoint(changes.write_count):
 				return
 		var frame := VoxelFrame.new()
-		frame.set_cells(colors, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)
+		frame.set_change_set(changes, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)
 		var vertices := PackedVector3Array()
 		var normals := PackedVector3Array()
 		var vertex_colors := PackedColorArray()
@@ -541,141 +542,39 @@ static func _outline_vertices(selection: VoxelSelection, job: VoxelFrame.EditJob
 static func _outline_from_masks(masks: Dictionary, job: VoxelFrame.EditJob = null) -> PackedVector3Array:
 	if job and not job.checkpoint(0):
 		return PackedVector3Array()
-	var runs_by_line := {}
-	for location: Vector3i in masks:
-		if job and not job.checkpoint(0):
+	var native := _native_outline(masks, job)
+	if native.size() == 2:
+		if int(native[0]) == 0:
 			return PackedVector3Array()
-		_collect_chunk_runs(runs_by_line, masks, location)
-	return _merged_outline(runs_by_line, job)
+		var vertices: PackedVector3Array = native[1]
+		return vertices
+	if not masks.is_empty():
+		push_error("The native outline kernel returned no vertices")
+	return PackedVector3Array()
 
 
-static func _collect_chunk_runs(runs_by_line: Dictionary, masks: Dictionary, location: Vector3i) -> void:
-	var chunk_masks: Array = masks[location]
-	var x_grid: PackedInt32Array = chunk_masks[0]
-	var y_grid: PackedInt32Array = chunk_masks[1]
-	var z_grid: PackedInt32Array = chunk_masks[2]
-	var signs: Array[int] = [-1, 1]
-	var offset_x := location.x * 32
-	var offset_y := location.y * 32
-	var offset_z := location.z * 32
-	for y in OUTLINE_CHUNK:
-		var py := y + 1
-		var row := y * OUTLINE_CHUNK
-		var y_inner := py > 1 and py < OUTLINE_CHUNK
-		for z in OUTLINE_CHUNK:
-			var cell := x_grid[row + z]
-			if cell == 0:
-				continue
-			var pz := z + 1
-			var z_inner := pz > 1 and pz < OUTLINE_CHUNK
-			for y_sign in signs:
-				var first_y := py + y_sign
-				for z_sign in signs:
-					var second_z := pz + z_sign
-					if y_inner and z_inner:
-						_collect_mask_runs(runs_by_line, 0, offset_y + y * 2 + y_sign, offset_z + z * 2 + z_sign, offset_x, cell,
-							x_grid[(first_y - 1) * OUTLINE_CHUNK + z],
-							x_grid[row + second_z - 1],
-							x_grid[(first_y - 1) * OUTLINE_CHUNK + second_z - 1])
-					else:
-						_collect_mask_runs(runs_by_line, 0, offset_y + y * 2 + y_sign, offset_z + z * 2 + z_sign, offset_x, cell,
-							_mask_at(masks, location, 0, x_grid, first_y, pz, 1, 2),
-							_mask_at(masks, location, 0, x_grid, py, second_z, 1, 2),
-							_mask_at(masks, location, 0, x_grid, first_y, second_z, 1, 2))
-	for z in OUTLINE_CHUNK:
-		var pz := z + 1
-		var row := z * OUTLINE_CHUNK
-		var z_inner := pz > 1 and pz < OUTLINE_CHUNK
-		for x in OUTLINE_CHUNK:
-			var cell := y_grid[row + x]
-			if cell == 0:
-				continue
-			var px := x + 1
-			var x_inner := px > 1 and px < OUTLINE_CHUNK
-			for z_sign in signs:
-				var first_z := pz + z_sign
-				for x_sign in signs:
-					var second_x := px + x_sign
-					if z_inner and x_inner:
-						_collect_mask_runs(runs_by_line, 1, offset_z + z * 2 + z_sign, offset_x + x * 2 + x_sign, offset_y, cell,
-							y_grid[(first_z - 1) * OUTLINE_CHUNK + x],
-							y_grid[row + second_x - 1],
-							y_grid[(first_z - 1) * OUTLINE_CHUNK + second_x - 1])
-					else:
-						_collect_mask_runs(runs_by_line, 1, offset_z + z * 2 + z_sign, offset_x + x * 2 + x_sign, offset_y, cell,
-							_mask_at(masks, location, 1, y_grid, first_z, px, 2, 0),
-							_mask_at(masks, location, 1, y_grid, pz, second_x, 2, 0),
-							_mask_at(masks, location, 1, y_grid, first_z, second_x, 2, 0))
-	for x in OUTLINE_CHUNK:
-		var px := x + 1
-		var row := x * OUTLINE_CHUNK
-		var x_inner := px > 1 and px < OUTLINE_CHUNK
-		for y in OUTLINE_CHUNK:
-			var cell := z_grid[row + y]
-			if cell == 0:
-				continue
-			var py := y + 1
-			var y_inner := py > 1 and py < OUTLINE_CHUNK
-			for x_sign in signs:
-				var first_x := px + x_sign
-				for y_sign in signs:
-					var second_y := py + y_sign
-					if x_inner and y_inner:
-						_collect_mask_runs(runs_by_line, 2, offset_x + x * 2 + x_sign, offset_y + y * 2 + y_sign, offset_z, cell,
-							z_grid[(first_x - 1) * OUTLINE_CHUNK + y],
-							z_grid[row + second_y - 1],
-							z_grid[(first_x - 1) * OUTLINE_CHUNK + second_y - 1])
-					else:
-						_collect_mask_runs(runs_by_line, 2, offset_x + x * 2 + x_sign, offset_y + y * 2 + y_sign, offset_z, cell,
-							_mask_at(masks, location, 2, z_grid, first_x, py, 0, 1),
-							_mask_at(masks, location, 2, z_grid, px, second_y, 0, 1),
-							_mask_at(masks, location, 2, z_grid, first_x, second_y, 0, 1))
-
-
-static func _mask_at(masks: Dictionary, location: Vector3i, grid_index: int, own_grid: PackedInt32Array, first: int, second: int, first_axis: int, second_axis: int) -> int:
-	if first > 0 and first <= OUTLINE_CHUNK and second > 0 and second <= OUTLINE_CHUNK:
-		return own_grid[(first - 1) * OUTLINE_CHUNK + (second - 1)]
-	var neighbor := location
-	var first_own := first - 1
-	var second_own := second - 1
-	if first == 0:
-		neighbor[first_axis] -= 1
-		first_own = OUTLINE_CHUNK - 1
-	elif first == OUTLINE_CHUNK + 1:
-		neighbor[first_axis] += 1
-		first_own = 0
-	if second == 0:
-		neighbor[second_axis] -= 1
-		second_own = OUTLINE_CHUNK - 1
-	elif second == OUTLINE_CHUNK + 1:
-		neighbor[second_axis] += 1
-		second_own = 0
-	var chunk_masks = masks.get(neighbor)
-	if chunk_masks == null:
-		return 0
-	var grid: PackedInt32Array = chunk_masks[grid_index]
-	return grid[first_own * OUTLINE_CHUNK + second_own]
-
-
-static func _collect_mask_runs(runs_by_line: Dictionary, edge_axis: int, first_coord: int, second_coord: int, run_offset: int, cell: int, first: int, second: int, diagonal: int) -> void:
-	var bits := cell & (~(first & second)) & ((~(first ^ second)) | diagonal) & OUTLINE_CELL_BITS
-	if bits == 0:
-		return
-	var line_key := Vector3i(edge_axis, first_coord, second_coord)
-	var line_runs = runs_by_line.get(line_key)
-	if line_runs == null:
-		line_runs = []
-		runs_by_line[line_key] = line_runs
-	var bit := 0
-	while bit < OUTLINE_CHUNK:
-		if bits & (1 << bit) == 0:
-			bit += 1
-			continue
-		var run_start := bit
-		while bit + 1 < OUTLINE_CHUNK and bits & (1 << (bit + 1)) != 0:
-			bit += 1
-		line_runs.append(Vector2i(run_offset + run_start * 2 - 1, run_offset + bit * 2 + 1))
-		bit += 1
+static func _native_outline(masks: Dictionary, job: VoxelFrame.EditJob = null) -> Array:
+	if masks.is_empty() or not LVENativeKernels.available():
+		return []
+	var locations := PackedInt32Array()
+	var grids: Array = []
+	for location: Vector3i in masks:
+		var chunk_masks: Array = masks[location]
+		if chunk_masks.size() < 3:
+			return []
+		locations.append(location.x)
+		locations.append(location.y)
+		locations.append(location.z)
+		for axis in 3:
+			var grid: Variant = chunk_masks[axis]
+			if not (grid is PackedInt32Array):
+				return []
+			grids.append(grid)
+	var cancel := Callable(job, "checkpoint") if job != null else Callable()
+	var result: Array = LVENativeKernels.build_outline(locations, grids, cancel)
+	if result.size() != 2 or not (result[1] is PackedVector3Array):
+		return []
+	return result
 
 
 func _start_preview() -> void:
@@ -872,37 +771,3 @@ func is_settled() -> bool:
 	return _pending_cells.is_empty() and _preview_job == null and _stream_job == null and not _stream_has_pending
 
 
-static func _merged_outline(runs_by_line: Dictionary, job: VoxelFrame.EditJob = null) -> PackedVector3Array:
-	var outline_vertices := PackedVector3Array()
-	var completed := 0
-	for line_key: Vector3i in runs_by_line:
-		if job and not job.checkpoint(completed):
-			return PackedVector3Array()
-		var line_runs: Array = runs_by_line[line_key]
-		completed += line_runs.size()
-		line_runs.sort()
-		var merged_run: Vector2i = line_runs[0]
-		for run_index in range(1, line_runs.size()):
-			var next_run: Vector2i = line_runs[run_index]
-			if next_run.x <= merged_run.y:
-				merged_run.y = maxi(merged_run.y, next_run.y)
-			else:
-				_emit_run(outline_vertices, line_key.x, line_key.y, line_key.z, merged_run)
-				merged_run = next_run
-		_emit_run(outline_vertices, line_key.x, line_key.y, line_key.z, merged_run)
-	return outline_vertices
-
-
-static func _emit_run(outline_vertices: PackedVector3Array, edge_axis: int, first_side_coord: int, second_side_coord: int, merged_run: Vector2i) -> void:
-	var first_side_axis := (edge_axis + 1) % 3
-	var second_side_axis := (edge_axis + 2) % 3
-	var start_position := Vector3.ZERO
-	var end_position := Vector3.ZERO
-	start_position[edge_axis] = merged_run.x * 0.5
-	end_position[edge_axis] = merged_run.y * 0.5
-	start_position[first_side_axis] = first_side_coord * 0.5
-	end_position[first_side_axis] = first_side_coord * 0.5
-	start_position[second_side_axis] = second_side_coord * 0.5
-	end_position[second_side_axis] = second_side_coord * 0.5
-	outline_vertices.append(start_position)
-	outline_vertices.append(end_position)

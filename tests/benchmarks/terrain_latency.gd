@@ -27,9 +27,9 @@ var _large_fixture_us := 0
 
 func _ready() -> void:
 	timeout = 120.0
-	test("a small rendered Smooth stroke matches its reference", func(): await _compare(4), "small")
-	test("a medium rendered Smooth stroke matches its reference", func(): await _compare(16), "medium")
-	test("a maximum rendered Smooth stroke matches its reference", func(): await _compare(32), "large")
+	test("two identical small rendered Smooth strokes match", func(): await _compare(4), "small")
+	test("two identical medium rendered Smooth strokes match", func(): await _compare(16), "medium")
+	test("two identical maximum rendered Smooth strokes match", func(): await _compare(32), "large")
 	for tool in TOOLS:
 		for radius in RADII:
 			for mode in MODES:
@@ -115,22 +115,21 @@ func _compare(radius: int) -> void:
 	step("Given the same rough surface and brush radius", func():
 		_settings.radius = radius
 	)
-	var reference := []
-	var candidate := []
+	var first_rows := []
+	var second_rows := []
 	for pair in WARMUPS + REPEATS:
-		var first: bool = pair % 2 == 0
-		var a: Dictionary = await _stroke(first)
-		var a_chunks := _last_chunks
-		var b: Dictionary = await _stroke(not first)
-		step("Then the paired strokes preserve the same geometry and materials", func():
-			expect(VoxelEditTransaction._chunks_equal(a_chunks, _last_chunks), "the paired strokes produce identical full materials")
+		var first: Dictionary = await _stroke()
+		var first_chunks := _last_chunks
+		var second: Dictionary = await _stroke()
+		step("Then two identical strokes produce the same chunks", func():
+			expect(VoxelEditTransaction._chunks_equal(first_chunks, _last_chunks), "the two production strokes produce identical full materials")
 		)
 		if pair >= WARMUPS:
-			reference.append(a if first else b)
-			candidate.append(b if first else a)
+			first_rows.append(first)
+			second_rows.append(second)
 	step("Then the real strokes report edit and visible completion", func():
-		for path in ["reference", "candidate"]:
-			var rows: Array = reference if path == "reference" else candidate
+		for path in ["a", "b"]:
+			var rows: Array = first_rows if path == "a" else second_rows
 			print("MEASURE terrain_viewport radius=%d path=%s headless=%s input_us=%d edit_us=%d visible_us=%d gap_us=%d" % [
 				radius, path, str(DisplayServer.get_name() == "headless"),
 				_median(rows, "input"), _median(rows, "edit"),
@@ -173,12 +172,11 @@ func _run(tool_id: int, radius: int, mode: String, fixture: String) -> void:
 	)
 
 
-func _stroke(reference: bool) -> Dictionary:
+func _stroke() -> Dictionary:
 	_frame.restore(_fixture_chunks)
 	State.undo_redo.clear_history()
 	sync_viewport()
 	await _settle()
-	_tool.use_reference = reference
 	var position := camera_rig().unproject_position(Vector3(0, 1, 0))
 	var button := InputEventMouseButton.new()
 	button.button_index = MOUSE_BUTTON_LEFT

@@ -2,39 +2,47 @@ extends RefCounted
 
 
 const ATLAS := preload("./VoxelAtlas.gd")
-const REGION := preload("./VoxelPlanarRegion.gd")
+const CLEANUP := preload("./VoxelSurfaceCleanup.gd")
+const UV := preload("./VoxelSurfaceUv.gd")
 const PADDED_CHUNK_SIZE := VoxelFrame.CHUNK_SIZE + 2
 const CORNER_RANGE := VoxelFrame.CHUNK_SIZE + 1
 var arrays: Array = []
 var atlas: RefCounted
 var error: Error = OK
 var cell_materials := {}
+var group_count := 0
 
 
-func run(source_arrays: Array, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false) -> void:
-	atlas = ATLAS.new()
+func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool, checkpoint := Callable()) -> void:
+	arrays = []
 	error = OK
-	var raw := checkpoint
-	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _build(source_arrays, frame, origin, atlas, checkpoint, raw, smooth_normals)
-	if arrays.is_empty():
+	group_count = 0
+	if not LVENativeKernels.available():
 		error = ERR_UNAVAILABLE
 		return
-	error = atlas.bake(checkpoint)
-	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
-		arrays = []
-		error = ERR_UNAVAILABLE
-
-
-func run_groups(groups: Dictionary, frame: VoxelFrame, origin := Vector3.ZERO, checkpoint := Callable(), smooth_normals := false, corner_occupancy: Variant = null) -> void:
-	atlas = ATLAS.new()
-	error = OK
-	var raw := checkpoint
-	checkpoint = _latched_checkpoint(checkpoint)
-	arrays = _finish(groups, frame, origin, atlas, checkpoint, raw, smooth_normals, corner_occupancy)
-	if arrays.is_empty():
+	var result: Array = LVENativeKernels.build_surface(padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	if result.size() != 6 or not (result[0] is PackedVector3Array) or not (result[4] is PackedFloat32Array):
 		error = ERR_UNAVAILABLE
 		return
+	var patch_materials: PackedFloat32Array = result[4]
+	if patch_materials.size() % VoxelFrame.MATERIAL_STRIDE != 0:
+		error = ERR_UNAVAILABLE
+		return
+	checkpoint = _latched_checkpoint(checkpoint)
+	atlas = ATLAS.new()
+	for offset in range(0, patch_materials.size(), VoxelFrame.MATERIAL_STRIDE):
+		var patch_index: int = atlas.add_patch(patch_materials.slice(offset, offset + VoxelFrame.MATERIAL_STRIDE), Vector2i.ONE, checkpoint)
+		if patch_index * VoxelFrame.MATERIAL_STRIDE != offset:
+			error = ERR_UNAVAILABLE
+			return
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = result[0]
+	arrays[Mesh.ARRAY_NORMAL] = result[1]
+	arrays[Mesh.ARRAY_INDEX] = result[2]
+	arrays[Mesh.ARRAY_TEX_UV] = result[3]
+	var stats: Variant = result[5]
+	if stats is PackedInt32Array and stats.size() == 3:
+		group_count = stats[0]
 	error = atlas.bake(checkpoint)
 	if error == OK and not _finish_uvs(arrays, atlas, checkpoint):
 		arrays = []
@@ -53,7 +61,7 @@ func build_projected(source_arrays: Array, frame: VoxelFrame, shared_atlas: RefC
 
 
 static func finish_shared_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -> bool:
-	return _finish_uvs(target, bake, checkpoint)
+	return UV.finish_shared_uvs(target, bake, checkpoint)
 
 
 static func merge(source_arrays: Array, checkpoint := Callable()) -> Array:
@@ -79,6 +87,7 @@ static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Array:
 	if not checkpoint.call(0):
 		return []
+	CLEANUP.profile = profile
 	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected, cell_materials)
 	if groups == null:
 		return []
@@ -170,7 +179,8 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 	var indices := PackedInt32Array()
 	var patch_ids := PackedInt32Array()
 	var protect_started := Time.get_ticks_usec()
-	var protected := _protect_groups(groups, checkpoint, raw, projected)
+	var parallel := projected
+	var protected := _protect_groups(groups, checkpoint, parallel)
 	_profile_add("protect", protect_started)
 	if protected.is_empty():
 		return []
@@ -333,11 +343,15 @@ static var profile := false
 
 
 static func _triangulate_task(index: int, context: Dictionary) -> void:
-	var group: Dictionary = context["work"][index]
-	var polygons: Array = REGION.triangulate(group.cells, context["protected"][index], context["raw"], group.raw_loops, group.unit_loops)
-	context["lock"].lock()
-	context["results"][index] = polygons
-	context["lock"].unlock()
+	CLEANUP._triangulate_task(index, context)
+
+
+static func _group_polygons(group: Dictionary, protected: Dictionary, raw: Callable) -> Array:
+	return CLEANUP._group_polygons(group, protected, raw)
+
+
+static func _native_polygons(group: Dictionary, protected: Dictionary, raw: Callable) -> Array:
+	return CLEANUP._native_polygons(group, protected, raw)
 
 
 static func _profile_add(key: String, started: int) -> void:
@@ -345,125 +359,20 @@ static func _profile_add(key: String, started: int) -> void:
 		print("MEASURE surface_stage: %s_ms=%d" % [key, (Time.get_ticks_usec() - started) / 1000])
 
 
+static func _native_loops(cells: Dictionary) -> Array[PackedVector2Array]:
+	return CLEANUP._native_loops(cells)
+
+
 static func _protect_task(index: int, context: Dictionary) -> void:
-	var group: Dictionary = context["work"][index]
-	var plane: Vector3i = group.plane
-	var axis0: int = plane.x
-	var loops: Array = REGION.raw_loops(group.cells, context["raw"])
-	var turns := 0
-	var positions := {}
-	for loop: PackedVector2Array in loops:
-		var size := loop.size()
-		if size > 0:
-			var previous: Vector2 = loop[size - 1]
-			for point_index in size:
-				var point: Vector2 = loop[point_index]
-				var next: Vector2
-				if point_index + 1 < size:
-					next = loop[point_index + 1]
-				else:
-					next = loop[0]
-				if (point - previous).cross(next - point) != 0.0:
-					turns += 1
-					var dbl := Vector3i.ZERO
-					if axis0 == 0:
-						dbl.x = plane.z
-						dbl.y = roundi(2.0 * point.x - 1.0)
-						dbl.z = roundi(2.0 * point.y - 1.0)
-					elif axis0 == 1:
-						dbl.y = plane.z
-						dbl.x = roundi(2.0 * point.y - 1.0)
-						dbl.z = roundi(2.0 * point.x - 1.0)
-					else:
-						dbl.z = plane.z
-						dbl.x = roundi(2.0 * point.x - 1.0)
-						dbl.y = roundi(2.0 * point.y - 1.0)
-					positions[dbl] = true
-				previous = point
-	context["lock"].lock()
-	context["results"][index] = [loops, turns, positions]
-	context["lock"].unlock()
+	CLEANUP._protect_task(index, context)
 
 
-static func _protect_groups(groups: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> Dictionary:
-	var protected_positions := {}
-	var protected_planes := {}
-	var uses_planes := false
-	var work: Array = groups.values()
-	var context := {"work": work, "raw": raw, "results": {}, "lock": Mutex.new()}
-	if not checkpoint.call(0):
-		return {}
-	if work.size() > 1 and not profile and parallel:
-		var task_group := WorkerThreadPool.add_group_task(_protect_task.bind(context), work.size(), -1, false, "protect planes")
-		WorkerThreadPool.wait_for_group_task_completion(task_group)
-	else:
-		for index in work.size():
-			_protect_task(index, context)
-	for index in work.size():
-		if not checkpoint.call(0):
-			return {}
-		var group: Dictionary = work[index]
-		var result: Array = context["results"][index]
-		group.raw_loops = result[0]
-		group.unit_loops = int(result[1]) == group.cells.size() * 4
-		protected_planes[group.plane] = {}
-		var positions: Dictionary = result[2]
-		for dbl: Vector3i in positions:
-			protected_positions[dbl] = true
-		if not group.unit_loops:
-			uses_planes = true
-	if uses_planes:
-		_protect(protected_positions, protected_planes)
-	return {"positions": protected_positions, "planes": protected_planes}
+static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel := false) -> Dictionary:
+	return CLEANUP._protect_groups(groups, checkpoint, parallel)
 
 
 static func _triangulate_groups(groups: Dictionary, protected: Dictionary, checkpoint: Callable, raw: Callable, parallel := false) -> bool:
-	var protected_positions: Dictionary = protected.positions
-	var protected_planes: Dictionary = protected.planes
-	while true:
-		var added := {}
-		var work: Array = groups.values()
-		var work_protected: Array = []
-		for group: Dictionary in work:
-			work_protected.append(protected_planes[group.plane])
-		var context := {"work": work, "protected": work_protected, "raw": raw, "results": {}, "lock": Mutex.new()}
-		if work.size() > 1 and not profile and parallel:
-			var task_group := WorkerThreadPool.add_group_task(_triangulate_task.bind(context), work.size(), -1, false, "triangulate planes")
-			WorkerThreadPool.wait_for_group_task_completion(task_group)
-		else:
-			for index in work.size():
-				if profile:
-					var group_started := Time.get_ticks_usec()
-					_triangulate_task(index, context)
-					var group: Dictionary = work[index]
-					print("MEASURE surface_group: cells=%d polygons=%d ms=%d" % [group.cells.size(), context["results"][index].size(), (Time.get_ticks_usec() - group_started) / 1000])
-				else:
-					_triangulate_task(index, context)
-		for index in work.size():
-			var group: Dictionary = work[index]
-			if not checkpoint.call(0):
-				return false
-			group.polygons = context["results"][index]
-			if group.polygons.is_empty():
-				return false
-			if not group.unit_loops:
-				var grp_axis0: int = group.plane.x
-				var grp_axis1: int = (group.plane.x + 1) % 3
-				var grp_axis2: int = (group.plane.x + 2) % 3
-				var grp_plane_z: int = group.plane.z
-				for polygon: Dictionary in group.polygons:
-					for point: Vector2 in polygon.points:
-						var corner := Vector3i.ZERO
-						corner[grp_axis0] = grp_plane_z
-						corner[grp_axis1] = roundi(2.0 * point.x - 1.0)
-						corner[grp_axis2] = roundi(2.0 * point.y - 1.0)
-						if not protected_positions.has(corner):
-							protected_positions[corner] = true
-							added[corner] = true
-		if added.is_empty():
-			break
-		_protect(added, protected_planes)
-	return true
+	return CLEANUP._triangulate_groups(groups, protected, checkpoint, raw, parallel)
 
 
 static func _vertex_normal(group: Dictionary, frame: VoxelFrame, use_corner_normals: bool, point: Vector2, local_position: Vector3, world_origin: Vector3, fallback_normal: Vector3, corner_occupancy: Variant, corner_cache: Dictionary) -> Vector3:
@@ -523,22 +432,7 @@ static func _corner_normal_occupied(padded_corner: Vector3i, padded_occupancy: P
 
 
 static func _protect(positions: Dictionary, planes: Dictionary) -> void:
-	for point: Vector3i in positions:
-		var px := point.x
-		var py := point.y
-		var pz := point.z
-		for sign_value in [-1, 1]:
-			var plane := Vector3i(0, sign_value, px)
-			if planes.has(plane):
-				planes[plane][Vector2i((py + 1) / 2, (pz + 1) / 2)] = true
-		for sign_value in [-1, 1]:
-			var plane := Vector3i(1, sign_value, py)
-			if planes.has(plane):
-				planes[plane][Vector2i((pz + 1) / 2, (px + 1) / 2)] = true
-		for sign_value in [-1, 1]:
-			var plane := Vector3i(2, sign_value, pz)
-			if planes.has(plane):
-				planes[plane][Vector2i((px + 1) / 2, (py + 1) / 2)] = true
+	CLEANUP._protect(positions, planes)
 
 
 static func _position(plane: Vector3i, point: Vector2) -> Vector3:
@@ -556,30 +450,4 @@ static func _interpolate_normal(normals: PackedVector3Array, uv: Vector2) -> Vec
 
 
 static func _finish_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -> bool:
-	var patch_ids: PackedInt32Array = target[Mesh.ARRAY_TEX_UV]
-	var local_uvs := PackedVector2Array()
-	var candidate: Variant = target[Mesh.ARRAY_TEX_UV2]
-	if candidate is PackedVector2Array and candidate.size() == patch_ids.size():
-		local_uvs = candidate
-	var uses_local := not local_uvs.is_empty()
-	var uvs := PackedVector2Array()
-	var samples := {}
-	for index in patch_ids.size():
-		if uvs.size() % 4096 == 0 and not checkpoint.call(uvs.size()):
-			return false
-		var patch: int = patch_ids[index]
-		if not samples.has(patch):
-			samples[patch] = bake.patch_uvs(patch)
-		if uses_local:
-			var corners: PackedVector2Array = samples[patch]
-			var origin := corners[0]
-			var extent := corners[2] - corners[0]
-			var uv := origin + local_uvs[index] * extent
-			uvs.append(Vector2(uv.x, 1.0 - uv.y))
-		else:
-			var centre: PackedVector2Array = samples[patch]
-			var uv := (centre[0] + centre[2]) * 0.5
-			uvs.append(Vector2(uv.x, 1.0 - uv.y))
-	target[Mesh.ARRAY_TEX_UV] = uvs
-	target[Mesh.ARRAY_TEX_UV2] = null
-	return true
+	return UV._finish_uvs(target, bake, checkpoint)

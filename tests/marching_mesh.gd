@@ -2,6 +2,7 @@ extends "res://tests/test.gd"
 
 
 const VIEW := preload("res://tests/helpers/marching_view.gd")
+const MARCHING := preload("res://Globals/Rendering/VoxelMarchingMeshBuilder.gd")
 
 var _view
 var _renderer
@@ -12,6 +13,8 @@ var _seed := 1
 var _crosstalk_before := 0
 var _near_face_key := PackedInt64Array()
 var _disabled_renderers: Array[VoxelRenderer] = []
+var _saved_gate := false
+var _saved_pending: Dictionary = {}
 
 
 func _ready() -> void:
@@ -21,6 +24,7 @@ func _ready() -> void:
 	test("two painted adjacent voxels merge", _adjacent_voxels, "march_adjacent_voxels")
 	test("two materials meet on their own edge", _material_boundary, "march_material_boundary")
 	test("a material seam across two chunks stays closed", _material_seam_chunk, "march_material_seam_chunk")
+	test("smooth normals agree on the vertices two chunks share", _smooth_seam, "march_smooth_seam")
 	test("a diagonal pair of one material joins without a lid", _diagonal_join, "march_diagonal_join")
 	test("a diagonal pair of two materials stays apart", _diagonal_separate, "march_diagonal_separate")
 	test("a painted random model stays closed across seams", _random_model, "march_watertight")
@@ -36,6 +40,10 @@ func _ready() -> void:
 	test("the low-poly style renders in the editor viewport", _viewport_style, "march_viewport_style")
 	test("a boundary cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk, "march_style_crosstalk")
 	test("a near-face cell edit rebuilds the adjacent low-poly chunk", _style_crosstalk_near_face, "march_style_crosstalk_near_face")
+	test("only a surface on the pending seam waits for its neighbour", _seam_gate, "march_seam_gate")
+	test("the seam mask follows the shared chunk planes", _seam_mask, "march_seam_mask")
+	test("an edge cell updates the neighbour chunk it changes", _edge_neighbour, "march_edge_neighbour")
+	test("a cell three steps from the face still reaches the upper chunk", _reach_two, "march_reach_two")
 	test("a stale inflight key does not block a pending surface", _stale_inflight, "march_style_stale_inflight")
 	test("the settings modal stores one undoable style change", _style_undo, "march_style_undo")
 
@@ -146,6 +154,54 @@ func _material_seam_chunk() -> void:
 		expect(_view.closed(), "the seam has no boundary across the border")
 		expect(_view.duplicates() == 0, "no triangle is emitted twice")
 		expect(not _view.indices.is_empty(), "the seam draws triangles")
+	)
+
+
+func _smooth_seam() -> void:
+	var frame := VoxelFrame.new()
+	var material := VoxelFrame.material(Color.WHITE)
+	for z in range(3, 14):
+		for y in range(3, 14):
+			for x in range(11, 22):
+				if Vector3(x - 16, y - 8, z - 8).length() <= 5.0:
+					frame.set_cell(Vector3i(x, y, z), material)
+	step("Given one smooth blob that crosses a chunk border", func():
+		expect(frame.chunks.size() == 2, "the blob fills two chunks")
+	)
+	step("Then both chunks give every shared vertex one normal", func():
+		var vertices := {}
+		var shared := 0
+		var mismatched := 0
+		for location: Vector3i in [Vector3i.ZERO, Vector3i(1, 0, 0)]:
+			var builder := MARCHING.new()
+			builder.source_frame = frame
+			builder.chunk_location = location
+			builder.smooth_normals = true
+			builder.run()
+			var positions: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_NORMAL]
+			var origin := Vector3(location * VoxelFrame.CHUNK_SIZE)
+			for index in positions.size():
+				var world := positions[index] + origin
+				var key := Vector3i(roundi(world.x * 1000.0), roundi(world.y * 1000.0), roundi(world.z * 1000.0))
+				if not vertices.has(key):
+					vertices[key] = []
+				vertices[key].append({"chunk": location, "normal": normals[index]})
+		for key: Vector3i in vertices:
+			var entries: Array = vertices[key]
+			var first: Vector3 = entries[0]["normal"]
+			var shared_here := false
+			var same := true
+			for entry: Dictionary in entries:
+				if entry["chunk"] != entries[0]["chunk"]:
+					shared_here = true
+					same = same and (entry["normal"] as Vector3).distance_to(first) <= 0.0005
+			if shared_here:
+				shared += 1
+				if not same:
+					mismatched += 1
+		expect(shared > 0, "the chunks share vertices at the seam")
+		expect(mismatched == 0, "every shared vertex has one normal")
 	)
 
 
@@ -492,6 +548,139 @@ func _style_crosstalk_near_face() -> void:
 		expect(_view.closed(), "the combined surface has no boundary")
 		expect(_view.duplicates() == 0, "no triangle is emitted twice")
 	)
+
+
+func _edge_neighbour() -> void:
+	step("Given a plate across a chunk boundary in the low-poly style", func():
+		var cells := {}
+		var material := VoxelFrame.material(Color.WHITE)
+		for z in range(6, 11):
+			for x in range(-16, 32):
+				cells[Vector3i(x, 8, z)] = material
+		_view = VIEW.new(self)
+		_view.apply(cells, 1)
+	)
+	await _view.settle()
+	step("When the user paints the cell inside the lower chunk edge", func():
+		State.paint(Vector3i(1, 8, 8), VoxelFrame.material(Color.RED))
+	)
+	await _view.settle()
+	step("Then the lower neighbour matches a fresh build of the same frame", func():
+		_neighbour_matches(Vector3i(-1, 0, 0), "lower")
+	)
+
+
+func _reach_two() -> void:
+	step("Given one voxel on each side of a chunk boundary", func():
+		var material := VoxelFrame.material(Color.WHITE)
+		_view = VIEW.new(self)
+		_view.apply({
+			Vector3i(13, 13, 13): material,
+			Vector3i(16, 13, 13): material,
+		}, 1)
+	)
+	await _view.settle()
+	step("When the user erases the lower voxel", func():
+		State.paint(Vector3i(13, 13, 13), VoxelFrame.material(Color.TRANSPARENT))
+	)
+	await _view.settle()
+	step("Then the upper neighbour carries the surface of a fresh build", func():
+		_neighbour_matches(Vector3i(1, 0, 0), "upper")
+	)
+
+
+func _neighbour_matches(neighbour: Vector3i, label: String) -> void:
+	var instance: MeshInstance3D = _view.renderer._chunk_instances.get(neighbour)
+	expect(instance != null, "the %s neighbour is displayed" % label)
+	if instance == null:
+		return
+	var displayed: Array = instance.mesh.surface_get_arrays(0)
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.smooth_normals = State.document.smooth_normals
+	builder.source_frame = _view.renderer._get_frame()
+	builder.chunk_location = neighbour
+	builder.run()
+	var reference: Array = builder.surface_arrays
+	expect(displayed[Mesh.ARRAY_VERTEX] == reference[Mesh.ARRAY_VERTEX], "the %s positions match the reference" % label)
+	expect(displayed[Mesh.ARRAY_INDEX] == reference[Mesh.ARRAY_INDEX], "the %s triangles match the reference" % label)
+	expect(_colours_match(displayed[Mesh.ARRAY_COLOR], reference[Mesh.ARRAY_COLOR]), "the %s colours match the reference" % label)
+
+
+func _colours_match(first: PackedColorArray, second: PackedColorArray) -> bool:
+	if first.size() != second.size():
+		return false
+	for index in first.size():
+		if absf(first[index].r - second[index].r) > 0.005:
+			return false
+		if absf(first[index].g - second[index].g) > 0.005:
+			return false
+		if absf(first[index].b - second[index].b) > 0.005:
+			return false
+		if absf(first[index].a - second[index].a) > 0.005:
+			return false
+	return true
+
+
+func _seam_gate() -> void:
+	step("Given the viewport gate and one pending positive neighbour", func():
+		_renderer = editor_viewport().get_node("ViewportScene/VoxelRenderer")
+		_saved_gate = _renderer._gate_group
+		_saved_pending = _renderer._pending_surface_keys.duplicate()
+		_renderer._gate_group = true
+		_renderer._pending_surface_keys = {Vector3i(1, 0, 0): PackedInt64Array([1])}
+	)
+	step("Then only a surface on the shared face waits", func():
+		expect(_renderer._group_ready(Vector3i.ZERO, 0), "a surface away from every seam installs at once")
+		expect(_renderer._group_ready(Vector3i.ZERO, 1), "a low face away from the pending neighbour installs")
+		expect(not _renderer._group_ready(Vector3i.ZERO, 2), "a high face waits for the pending neighbour")
+	)
+	step("Then the gate and the pending requests return", func():
+		_renderer._gate_group = _saved_gate
+		_renderer._pending_surface_keys = _saved_pending
+		expect(_renderer._pending_surface_keys.size() == _saved_pending.size(), "the pending request map returns")
+	)
+
+
+func _seam_mask() -> void:
+	var material := VoxelFrame.material(Color.WHITE)
+	var renderer: VoxelRenderer = editor_viewport().get_node("ViewportScene/VoxelRenderer")
+	var pair := VoxelFrame.new()
+	var paired := {}
+	paired[Vector3i(15, 8, 8)] = material
+	paired[Vector3i(16, 8, 8)] = material
+	pair.set_cells(paired)
+	var truncated := VoxelFrame.new()
+	var inner := {}
+	for z in range(6, 11):
+		for x in range(16):
+			inner[Vector3i(x, 8, z)] = material
+	truncated.set_cells(inner)
+	var spanning := VoxelFrame.new()
+	var across := {}
+	for z in range(6, 11):
+		for x in range(-16, 32):
+			across[Vector3i(x, 8, z)] = material
+	spanning.set_cells(across)
+	step("Given two voxels on both sides of a chunk boundary", func():
+		expect(_face_mask(pair, Vector3i.ZERO, renderer) == 2, "a surface on the shared plane marks the high face")
+	)
+	step("Given a plate that stops one cell inside the chunk", func():
+		expect(_face_mask(truncated, Vector3i.ZERO, renderer) == 1, "the inner plate marks only its low face")
+	)
+	step("Given a plate that spans the boundary", func():
+		expect(_face_mask(spanning, Vector3i.ZERO, renderer) == 2, "the lower chunk marks the plane it crosses")
+		expect(_face_mask(spanning, Vector3i(1, 0, 0), renderer) == 0, "the upper chunk has no surface on a seam")
+	)
+
+
+func _face_mask(frame: VoxelFrame, location: Vector3i, renderer: VoxelRenderer) -> int:
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.smooth_normals = true
+	builder.source_frame = frame
+	builder.chunk_location = location
+	builder.run()
+	var vertices: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_VERTEX]
+	return renderer._surface_faces(vertices)
 
 
 func _stale_inflight() -> void:

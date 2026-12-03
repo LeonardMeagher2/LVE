@@ -94,7 +94,7 @@ func _marching_triangles(source: VoxelFrame) -> int:
 		builder.source_frame = source
 		builder.chunk_location = location
 		builder.skip_atlas = true
-		builder.ignore_materials = true
+		builder.uniform_material = true
 		builder.run()
 		triangles += builder.surface_arrays[Mesh.ARRAY_INDEX].size() / 3
 	return triangles
@@ -195,8 +195,8 @@ func _chunk_geometry_vertices(source: VoxelFrame) -> int:
 		builder.chunk_location = location
 		builder.smooth_normals = true
 		builder.skip_atlas = true
-		builder.dissolve_limited = false
-		builder.ignore_materials = true
+		builder.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
+		builder.uniform_material = true
 		builder.run()
 		vertices += builder.surface_arrays[Mesh.ARRAY_VERTEX].size()
 	return vertices
@@ -210,8 +210,8 @@ func _chunk_triangles(source: VoxelFrame, dissolve := false) -> int:
 		builder.chunk_location = location
 		builder.smooth_normals = true
 		builder.skip_atlas = true
-		builder.dissolve_limited = dissolve
-		builder.ignore_materials = true
+		builder.dissolve = VoxelMarchingMeshBuilder.Dissolve.LIMITED if dissolve else VoxelMarchingMeshBuilder.Dissolve.OFF
+		builder.uniform_material = true
 		builder.run()
 		triangles += builder.surface_arrays[Mesh.ARRAY_INDEX].size() / 3
 	return triangles

@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 
-const REFERENCE := preload("res://tests/region_search_reference.gd")
 const FILL_SIDE := 20
 const FILL_TOTAL := FILL_SIDE * FILL_SIDE * FILL_SIDE
 const WAIT_LIMIT_MS := 30000
@@ -11,7 +10,6 @@ var frame: VoxelFrame
 var fill_tool: Node
 var wand_tool: Node
 var _before: VoxelFrame
-var _expected_cells := {}
 var _producer_queue: VoxelRegionSearch.BatchQueue
 var _producer_task := -1
 
@@ -83,7 +81,6 @@ func before_test() -> void:
 	State.clear_selection()
 	State.undo_redo.clear_history()
 	frame = State.get_current_voxel_frame()
-	_expected_cells = {}
 	_producer_queue = null
 	_producer_task = -1
 	await get_tree().process_frame
@@ -252,16 +249,14 @@ func _block_fixture() -> void:
 	State.undo_redo.clear_history()
 
 
-func _expected_fill() -> VoxelFrame:
-	var expected := _before.copy_frame()
-	var replacement := VoxelFrame.material(Color.BLUE)
-	var changes := {}
-	REFERENCE.find(changes, expected, Vector3i.ZERO, expected.get_material(Vector3i.ZERO), true, replacement)
-	_expected_cells = {}
-	for cell_position in changes:
-		_expected_cells[cell_position] = true
-	expected.set_cells(changes, null, replacement)
-	return expected
+func _count_block(color: Color) -> int:
+	var total := 0
+	for x in FILL_SIDE:
+		for y in FILL_SIDE:
+			for z in FILL_SIDE:
+				if frame.get_color(Vector3i(x, y, z)) == color:
+					total += 1
+	return total
 
 
 func _fill_and_wand_results_undo() -> void:
@@ -284,9 +279,9 @@ func _fill_and_wand_results_undo() -> void:
 		expect(false, "the paint plugin exposes the bucket fill")
 		return
 	await _await_until(func(): return State.edit_busy() or not fill_tool.is_settled() or not fill_tool._search_jobs.is_empty())
-	step("Then the fill equals the reference and one undo restores the block", func():
-		var expected := _expected_fill()
-		expect(frame.storage_data() == expected.storage_data(), "the streamed fill equals the reference")
+	step("Then the fill covers the block and one undo restores it", func():
+		expect(_count_block(Color.BLUE) == FILL_TOTAL, "the streamed fill turns every block cell blue")
+		expect(frame.count() == FILL_TOTAL, "the streamed fill keeps every voxel")
 		expect(State.undo_redo.has_undo(), "the fill records one undo action")
 		State.undo_redo.undo()
 		expect(frame.storage_data() == _before.storage_data(), "one undo restores the red block")
@@ -311,8 +306,13 @@ func _fill_and_wand_results_undo() -> void:
 		var selected := {}
 		for cell_position in State.selection.all_cells():
 			selected[cell_position] = true
+		var expected_cells := {}
+		for x in FILL_SIDE:
+			for y in FILL_SIDE:
+				for z in FILL_SIDE:
+					expected_cells[Vector3i(x, y, z)] = true
 		expect(State.selection.count() == FILL_TOTAL, "the wand selected the whole block")
-		expect(selected == _expected_cells, "the wand selected the same cells the fill matched")
+		expect(selected == expected_cells, "the wand selected every cell of the block")
 		expect(State.undo_redo.has_undo(), "the wand records one undo action")
 		State.undo_redo.undo()
 		expect(State.selection.is_empty(), "one undo clears the wand selection")

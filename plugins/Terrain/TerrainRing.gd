@@ -46,7 +46,6 @@ static func surface_ring_data(frame: VoxelFrame, surface_frame: TerrainFrame, ce
 	var completed := 0
 	var cancelled := false
 	var masks := TerrainPreview.masks_for(context)
-	var no_changes := {}
 	for mask: int in masks:
 		var axis_frame := surface_frame
 		var center := center_point
@@ -68,7 +67,7 @@ static func surface_ring_data(frame: VoxelFrame, surface_frame: TerrainFrame, ce
 		for index in sample_count:
 			var angle := TAU * float(index) / float(sample_count)
 			var rim := _rim_point(local_center, radius, angle, first, second)
-			var cell := _probe(frame, rim, normal, depth, query, tester, no_changes)
+			var cell := _probe(frame, rim, normal, depth, query, tester)
 			queries += 1
 			completed += 1
 			cells[index] = cell
@@ -78,7 +77,7 @@ static func surface_ring_data(frame: VoxelFrame, surface_frame: TerrainFrame, ce
 				break
 		if cancelled:
 			break
-		var traced := _trace(frame, vertices, cells, faces, sample_count, local_center, radius, first, second, normal, depth, query, tester, no_changes, lift)
+		var traced := _trace(frame, vertices, cells, faces, sample_count, local_center, radius, first, second, normal, depth, query, tester, lift)
 		vertices = traced["vertices"]
 		breaks += int(traced["breaks"])
 	result["samples"] = sample_count
@@ -125,7 +124,7 @@ static func plane_ring(surface_frame: TerrainFrame, center_point: Vector3, size:
 	return vertices
 
 
-static func _trace(frame: VoxelFrame, vertices: PackedVector3Array, cells: Array, faces: Array, sample_count: int, local_center: Vector3, radius: float, first: Vector3, second: Vector3, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable, no_changes: Dictionary, lift: float) -> Dictionary:
+static func _trace(frame: VoxelFrame, vertices: PackedVector3Array, cells: Array, faces: Array, sample_count: int, local_center: Vector3, radius: float, first: Vector3, second: Vector3, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable, lift: float) -> Dictionary:
 	var run := PackedVector3Array()
 	var breaks := 0
 	var previous_cell := VoxelPicking.NONE
@@ -156,7 +155,7 @@ static func _trace(frame: VoxelFrame, vertices: PackedVector3Array, cells: Array
 			previous_face = face
 			previous_angle = angle
 			continue
-		var step := _resolve_step(frame, local_center, radius, first, second, previous_angle, angle, previous_face, face, normal, depth, query, tester, no_changes)
+		var step := _resolve_step(frame, local_center, radius, first, second, previous_angle, angle, previous_face, face, normal, depth, query, tester)
 		if step.is_empty():
 			if run.size() > 1:
 				_emit_run(vertices, run)
@@ -176,7 +175,7 @@ static func _trace(frame: VoxelFrame, vertices: PackedVector3Array, cells: Array
 	return {"vertices": vertices, "breaks": breaks}
 
 
-static func _resolve_step(frame: VoxelFrame, local_center: Vector3, radius: float, first: Vector3, second: Vector3, low_angle: float, high_angle: float, low_face: Dictionary, high_face: Dictionary, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable, no_changes: Dictionary) -> Dictionary:
+static func _resolve_step(frame: VoxelFrame, local_center: Vector3, radius: float, first: Vector3, second: Vector3, low_angle: float, high_angle: float, low_face: Dictionary, high_face: Dictionary, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable) -> Dictionary:
 	var lo_angle := low_angle
 	var hi_angle := high_angle
 	var lo_face := low_face
@@ -186,7 +185,7 @@ static func _resolve_step(frame: VoxelFrame, local_center: Vector3, radius: floa
 			break
 		var mid_angle := (lo_angle + hi_angle) * 0.5
 		var mid_rim := _rim_point(local_center, radius, mid_angle, first, second)
-		var mid_cell := _probe(frame, mid_rim, normal, depth, query, tester, no_changes)
+		var mid_cell := _probe(frame, mid_rim, normal, depth, query, tester)
 		if mid_cell == VoxelPicking.NONE:
 			return {}
 		var mid_face := _front_face(mid_cell, mid_rim, normal)
@@ -217,8 +216,8 @@ static func _same_plane(one: Dictionary, other: Dictionary) -> bool:
 	)
 
 
-static func _probe(frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable, no_changes: Dictionary) -> Vector3i:
-	var cell := TerrainGeometry.surface_along(frame, point, normal, depth, no_changes, query)
+static func _probe(frame: VoxelFrame, point: Vector3, normal: Vector3, depth: int, query: TerrainQueryContext, tester: Callable) -> Vector3i:
+	var cell := TerrainGeometry.surface_along(frame, point, normal, depth, query)
 	if cell == VoxelPicking.NONE:
 		return cell
 	if tester.is_valid() and not bool(tester.call(cell, normal, point)):

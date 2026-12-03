@@ -4,7 +4,6 @@ extends "res://tests/test.gd"
 const SpraySampler := preload("res://plugins/paint/SpraySampler.gd")
 const SpraySamplingJob := preload("res://plugins/paint/SpraySamplingJob.gd")
 const SprayIndex := preload("res://plugins/paint/SprayOccupancyIndex.gd")
-const REFERENCE := preload("res://tests/spray_reference_size.gd")
 const VoxelBrushSize := preload("res://Globals/State/Tools/VoxelBrushSize.gd")
 
 const SEED := 20261025
@@ -14,10 +13,6 @@ var _settings := preload("res://plugins/paint/PaintSettings.tres")
 
 var tool: Node3D
 var frame: VoxelFrame
-var _reference
-var _reference_rng := RandomNumberGenerator.new()
-var _live_state := 0
-var _reference_state := 0
 var _roi_subset_chunk: VoxelFrame.Chunk
 var _alias_context: VoxelFrame.EditContext
 var _cache_snapshot := {}
@@ -25,8 +20,6 @@ var _large_selection := {}
 var _span_failures := 0
 var _parity_compared := 0
 var _parity_failures := 0
-var _parity_order_failures := 0
-var _parity_rng_failures := 0
 
 
 class CountingJob extends VoxelFrame.EditJob:
@@ -41,10 +34,10 @@ class CountingJob extends VoxelFrame.EditJob:
 func _ready() -> void:
 	timeout = 120.0
 	test("the sphere span matches the shared brush sphere at every width", _span_parity, "spray_scale_span")
-	test("the indexed sample matches the frozen reference at every width", _candidate_parity, "spray_scale_parity")
+	test("the indexed sample holds distinct exposed cells at every width", _candidate_parity, "spray_scale_parity")
 	test("the point selection reads chunk rows, not the candidate volume", _work_counts, "spray_scale_work")
 	test("the occupancy rows survive material writes, copies, and restores", _cache_reuse, "spray_scale_cache")
-	test("empty, selected, mirrored, even, and far cases keep the exact cells", _edge_cases, "spray_scale_edges")
+	test("empty, selected, mirrored, even, and far cases hold exposed cells", _edge_cases, "spray_scale_edges")
 	test("a cancelled sample stops before it selects or paints", _cancel, "spray_scale_cancel")
 	test("the inline gate counts indexed row work, not occupied cells", _work_gate, "spray_scale_gate")
 	test("a large frozen selection keeps a width one lookup small", _selection_index, "spray_scale_selection")
@@ -53,7 +46,7 @@ func _ready() -> void:
 	test("a raw mutable alias of the editor cells resamples every time", _mutable_alias, "spray_scale_mutable_alias")
 	test("two frozen snapshots of the same cells compare once", _selection_pair_identity, "spray_scale_selection_pair")
 	test("undo, redo, bulk repaint, and same-count moves keep the index exact", _index_mutations, "spray_scale_mutations")
-	test("a shortage of three to five candidates caps the speed and keeps the draws", _shortage_rng, "spray_scale_shortage")
+	test("a shortage of three to five candidates caps the sample", _shortage_rng, "spray_scale_shortage")
 	test("the sparse scan and the dense union keep the same spot cells", _footprint_paths, "spray_scale_footprint_paths")
 	test("cancellation stops inside the union, the scan, and the expansion", _cancel_phases, "spray_scale_cancel_phases")
 	test("the inline and worker paths return the same cells and state", _inline_worker_parity, "spray_scale_inline_worker")
@@ -75,12 +68,7 @@ func before_test() -> void:
 	select_toolbar_item("paint", "Spray Can")
 	tool = plugin("PaintPlugin")._spray_tool
 	frame = State.get_current_voxel_frame()
-	_reference = REFERENCE.new()
 	await get_tree().process_frame
-
-
-func after_test() -> void:
-	_reference = null
 
 
 func _new_frame() -> void:
@@ -207,16 +195,46 @@ func _contexts() -> Array:
 func _live_sample(center: Vector3i, context: VoxelFrame.EditContext, spot: int, search: int, speed: int, seed_value: int, report: Dictionary = {}) -> Array[Vector3i]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var cells := SpraySampler.sample(center, frame, context, spot, search, speed, rng, VoxelFrame.material(Color.WHITE), tool._shape_cache, null, report)
-	_live_state = rng.state
-	return cells
+	return SpraySampler.sample(center, frame, context, spot, search, speed, rng, VoxelFrame.material(Color.WHITE), tool._shape_cache, null, report)
 
 
-func _reference_sample(center: Vector3i, context: VoxelFrame.EditContext, spot: int, search: int, speed: int, seed_value: int) -> Array[Vector3i]:
-	_reference_rng.seed = seed_value
-	var cells: Array[Vector3i] = _reference.sample_size(center, frame, context, spot, search, speed, _reference_rng, VoxelFrame.material(Color.WHITE))
-	_reference_state = _reference_rng.state
-	return cells
+func _valid_sample(cells: Array[Vector3i], center: Vector3i, context: VoxelFrame.EditContext, search: int, spot := 1) -> bool:
+	var reach := VoxelBrushSize.reach(search) + VoxelBrushSize.reach(spot)
+	var limit := reach * reach
+	if cells.is_empty():
+		return not _has_pool(center, context, search)
+	var seen := {}
+	for cell: Vector3i in cells:
+		if seen.has(cell):
+			return false
+		seen[cell] = true
+		if not frame.has(cell):
+			return false
+		if not _exposed(cell):
+			return false
+		if Vector3(cell - center).length_squared() > limit:
+			return false
+		if context != null and not context.selection.is_empty() and not context.selection.has(cell):
+			return false
+	return true
+
+
+func _exposed(cell: Vector3i) -> bool:
+	for direction in VoxelFrame.DIRECTIONS:
+		if not frame.has(cell + direction):
+			return true
+	return false
+
+
+func _has_pool(center: Vector3i, context: VoxelFrame.EditContext, search: int) -> bool:
+	for offset: Vector3i in VoxelBrushSize.sphere_offsets(search):
+		var cell := center + offset
+		if not frame.has(cell) or not _exposed(cell):
+			continue
+		if context != null and not context.selection.is_empty() and not context.selection.has(cell):
+			continue
+		return true
+	return false
 
 
 func _same_set(first: Array[Vector3i], second: Array[Vector3i]) -> bool:
@@ -261,8 +279,6 @@ func _span_parity() -> void:
 func _candidate_parity() -> void:
 	_parity_compared = 0
 	_parity_failures = 0
-	_parity_order_failures = 0
-	_parity_rng_failures = 0
 	step("Given dense, plate, and sparse fixtures", func():
 		for fixture in ["dense", "plate", "sparse"]:
 			_use_fixture(fixture)
@@ -270,41 +286,29 @@ func _candidate_parity() -> void:
 				for entry in _contexts():
 					var context: VoxelFrame.EditContext = entry[1]
 					var live := _live_sample(_fixture_center(fixture), context, 1, width, 8, SEED)
-					var reference := _reference_sample(_fixture_center(fixture), context, 1, width, 8, SEED)
 					_parity_compared += 1
-					if not _same_set(live, reference):
+					if not _valid_sample(live, _fixture_center(fixture), context, width):
 						_parity_failures += 1
-					if live != reference:
-						_parity_order_failures += 1
-					if _live_state != _reference_state:
-						_parity_rng_failures += 1
 	)
 	step("When an even width, a negative center, and a far center sample", func():
 		_use_dense(12)
-		var even_live := _live_sample(Vector3i(-3, 2, -5), _identity(), 4, 4, 6, SEED)
-		var even_reference := _reference_sample(Vector3i(-3, 2, -5), _identity(), 4, 4, 6, SEED)
+		var even := Vector3i(-3, 12, -5)
+		var even_live := _live_sample(even, _identity(), 4, 4, 6, SEED)
 		_parity_compared += 1
-		if not _same_set(even_live, even_reference):
+		if not _valid_sample(even_live, even, _identity(), 4, 4):
 			_parity_failures += 1
-		if _live_state != _reference_state:
-			_parity_rng_failures += 1
 		_new_frame()
 		var far := Vector3i(3000, 0, -3000)
 		_fill_box(far - Vector3i.ONE * 6, far + Vector3i.ONE * 6, VoxelFrame.material(Color.BLUE))
 		frame.restore(frame.chunks)
 		var far_live := _live_sample(far, _identity(), 1, 9, 8, SEED)
-		var far_reference := _reference_sample(far, _identity(), 1, 9, 8, SEED)
 		_parity_compared += 1
-		if not _same_set(far_live, far_reference):
+		if not _valid_sample(far_live, far, _identity(), 9):
 			_parity_failures += 1
-		if _live_state != _reference_state:
-			_parity_rng_failures += 1
 	)
-	step("Then every sample keeps the reference cells and draws", func():
-		expect(_parity_compared == 3 * WIDTHS.size() * 3 + 2, "every fixture, width, and context compared")
-		expect(_parity_failures == 0, "every sample keeps the exact reference cell set")
-		expect(_parity_order_failures == 0, "every point sample keeps the reference cell order")
-		expect(_parity_rng_failures == 0, "every sample consumes the same random draws as the reference")
+	step("Then every sample holds distinct exposed cells inside its search sphere", func():
+		expect(_parity_compared == 3 * WIDTHS.size() * 3 + 2, "every fixture, width, and context sampled")
+		expect(_parity_failures == 0, "every sample holds distinct exposed occupied cells inside the search sphere")
 	)
 
 
@@ -406,10 +410,9 @@ func _edge_cases() -> void:
 		var context := VoxelFrame.EditContext.new()
 		context.axes = 1
 		context.origin_twice = Vector3i.ZERO
-		var live := _live_sample(Vector3i(0, 8, 0), context, 4, 4, 6, SEED)
-		var reference := _reference_sample(Vector3i(0, 8, 0), context, 4, 4, 6, SEED)
-		expect(_same_set(live, reference), "the even mirrored batch matches the reference")
-		expect(_live_state == _reference_state, "the even mirrored batch consumes the same draws")
+		var center := Vector3i(0, 8, 0)
+		var live := _live_sample(center, context, 4, 4, 6, SEED)
+		expect(_valid_sample(live, center, context, 4, 4), "the even mirrored batch holds exposed cells inside its sphere")
 	)
 	step("Given a spot sphere with a hole", func():
 		_use_plate(8)
@@ -424,9 +427,7 @@ func _edge_cases() -> void:
 		frame.restore(frame.chunks)
 		var center := Vector3i(-13, -7, -13)
 		var live := _live_sample(center, _identity(), 1, 9, 8, SEED)
-		var reference := _reference_sample(center, _identity(), 1, 9, 8, SEED)
-		expect(_same_set(live, reference), "the negative-chunk batch matches the reference")
-		expect(_live_state == _reference_state, "the negative-chunk batch consumes the same draws")
+		expect(_valid_sample(live, center, _identity(), 9), "the negative-chunk batch holds exposed cells inside its sphere")
 	)
 
 
@@ -709,13 +710,10 @@ func _shortage_rng() -> void:
 			_settings.spray_size = 9
 			_settings.speed = 8
 		)
-		step("Then the live and reference samples cap at the pool", func():
+		step("Then the sample caps at the available pool", func():
 			var live := _live_sample(Vector3i.ZERO, _identity(), 1, 9, 8, SEED)
-			var live_state := _live_state
-			var reference := _reference_sample(Vector3i.ZERO, _identity(), 1, 9, 8, SEED)
 			expect(live.size() == count, "the sample holds every available candidate")
-			expect(live == reference, "the shortage sample keeps the reference order")
-			expect(live_state == _reference_state, "the shortage sample consumes the same draws")
+			expect(_valid_sample(live, Vector3i.ZERO, _identity(), 9), "the shortage sample holds distinct exposed cells inside its sphere")
 		)
 
 

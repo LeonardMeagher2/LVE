@@ -1,0 +1,76 @@
+# Native extension
+
+The hot kernels run in a C++ GDExtension. The bindings come from godot-cpp. GDScript keeps orchestration, UI, document state, and history.
+
+## Layout
+
+- `godot-cpp/` is a submodule pinned to a commit. It holds the C++ bindings.
+- `native/SConstruct` builds the extension.
+- `native/src/lve_native.cpp` binds the methods of `LVENative`.
+- `native/src/core/` holds the kernels. The kernels must not include Godot headers.
+- `bin/lve_native.gdextension` names the library for each platform and target.
+- `Globals/Native/Kernels.gd` is the GDScript door. It checks the library version at the first call. The project quits at startup when the check fails.
+
+The built libraries are not tracked. Build them before you open the project or run tests.
+
+## Build
+
+Run the command for your platform from the `native/` folder.
+
+| Platform | Command |
+| --- | --- |
+| Windows editor | `scons platform=windows arch=x86_64 target=template_debug -j8` |
+| Windows export | `scons platform=windows arch=x86_64 target=template_release -j8` |
+| Linux editor | `scons platform=linux arch=x86_64 target=template_debug -j8` |
+| Linux export | `scons platform=linux arch=x86_64 target=template_release -j8` |
+| macOS editor | `scons platform=macos arch=universal target=template_debug -j8` |
+| macOS export | `scons platform=macos arch=universal target=template_release -j8` |
+| Android debug APK | `scons platform=android arch=arm64 target=template_debug ndk_version=<version> -j8` |
+| Android release APK | `scons platform=android arch=arm64 target=template_release ndk_version=<version> -j8` |
+
+Set `ANDROID_HOME` to the Android SDK folder before an Android build. Set `ndk_version` to the folder name of an installed NDK under `ANDROID_HOME/ndk`. godot-cpp ignores `ANDROID_NDK_ROOT` when `ANDROID_HOME` is set.
+
+The first build compiles the bindings. It takes several minutes. Later builds compile only the changed files.
+
+Close every Godot process before you run `scons`. The link replaces `bin/lve_native.windows.template_debug.x86_64.dll` while the editor holds it. Windows allows a rename of the loaded file, and a rebuild after that rename leaves the running editor with a mapped image the linker no longer knows about. On 2026-12-01 an editor that stayed open through that sequence crashed with an access violation at address zero 3 minutes later. Renaming the loaded file to `*.stale` is not a workaround: it hides the lock and leaves the process running on a file that no longer exists at its path.
+
+## Boundary rules
+
+1. Register one class, `LVENative`. Give it no state that outlives a call.
+2. Pass packed arrays, integers, booleans, and `Vector3i`. Do not pass a `Dictionary` of per-cell data.
+3. Read an input array with `ptr()`. Write an output array with `resize()` and `ptrw()`.
+4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`, and `VoxelPlanarRegion._triangles` and `VoxelChartUVBake` call `Geometry2D` from group tasks too. In Godot 4.7 those methods are pure functions of their arguments and keep no state, but the documentation does not promise that. `register_types.cpp` calls `Geometry2D::get_singleton()` once on the main thread, so no worker task can race the lazy singleton binding.
+5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
+6. Keep no GDScript twin of a kernel. A kernel is held by the behavioural scenes in [DEPENDENCIES.md](DEPENDENCIES.md). Give each new kernel a scene that checks the result a user sees.
+7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 5 now. A stale library then fails the version check instead of reading a wrong result.
+8. An exception must not cross the binding. Open each bound method with `LVE_GUARD_BEGIN` and close it with `LVE_GUARD_END` before the last brace. A caught exception pushes one error that names the method, and the method returns its failure shape.
+
+## Load check
+
+The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 5. The editor needs version 5 or newer.
+
+The probe is not a startup test. A missing or old library stops the run in `State._ready` with exit code 1, before any scene runs. `tests/native_probe.gd` checks the version of a built library:
+
+```text
+godot --path . res://tests/native_probe.test.tscn
+```
+
+It passes when the library reports version 5 or newer.
+
+## Verifying a kernel
+
+There is no golden set and no capture step. Verify a kernel with the behavioural scene that holds it. Section 3 of [DEPENDENCIES.md](DEPENDENCIES.md) maps each kernel to its scene.
+
+Run one scene:
+
+```text
+godot --path . res://tests/outline_parity.test.tscn
+```
+
+Run the full suite:
+
+```text
+godot --path . -s res://addons/test_kit/run.gd
+```
+
+A scene checks a property of the result, such as the surviving cells or the exact cell coverage. It does not compare bytes with a stored file. A case that records no check fails.

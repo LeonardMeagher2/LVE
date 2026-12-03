@@ -1,0 +1,55 @@
+#!/usr/bin/env python
+
+import os
+
+libname = "lve_native"
+
+env = SConscript("../godot-cpp/SConstruct", {"api_version": "4.7"})
+
+env.Append(CPPPATH=["src/"])
+sources = Glob("src/*.cpp") + Glob("src/core/*.cpp")
+
+extra_cxxflags = []
+extra_defines = []
+if env["platform"] in ("linux", "macos", "android"):
+    extra_cxxflags += ["-fexceptions", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+
+if env["platform"] == "windows":
+    extra_cxxflags += ["/EHsc"]
+
+if os.environ.get("LVE_SANITIZE", "") != "":
+    sanitize = os.environ["LVE_SANITIZE"]
+    extra_cxxflags += ["-fsanitize=" + sanitize, "-fno-omit-frame-pointer", "-g"]
+    if "address" in sanitize:
+        extra_defines += ["ASAN_ENABLED"]
+    if "undefined" in sanitize:
+        extra_defines += ["UBSAN_ENABLED"]
+    env.Append(LINKFLAGS=["-fsanitize=" + sanitize])
+
+if extra_cxxflags or extra_defines:
+    compile_env = env.Clone()
+    compile_env.Append(CXXFLAGS=extra_cxxflags)
+    compile_env.Append(CPPDEFINES=extra_defines)
+    objects = [compile_env.SharedObject(source) for source in sources]
+else:
+    objects = sources
+
+suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
+
+prefix = env.subst("$SHLIBPREFIX")
+if env["platform"] == "android":
+    prefix = "lib"
+
+if env["platform"] == "macos":
+    env["SHLIBPREFIX"] = ""
+    target = "../bin/{}{}.framework/{}{}".format(libname, suffix, libname, suffix)
+else:
+    target = "../bin/{}{}{}".format(
+        prefix + libname,
+        suffix,
+        env.subst("$SHLIBSUFFIX"),
+    )
+
+library = env.SharedLibrary(target, source=objects)
+
+Default(library)

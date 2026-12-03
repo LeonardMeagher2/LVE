@@ -13,6 +13,8 @@ var _flat_normals := PackedVector3Array()
 var _flat_indices := PackedInt32Array()
 var _smooth_vertices := 0
 var _smooth_normals := PackedVector3Array()
+var _raw_normals := PackedVector3Array()
+var _raw_indices := PackedInt32Array()
 
 
 func _ready() -> void:
@@ -21,6 +23,7 @@ func _ready() -> void:
 	test("the low-poly mesh keeps one normal per triangle in flat mode", _flat_normals_test, "march_flat_normals")
 	test("the low-poly mesh blends shared normals in smooth mode", _smooth_normals_test, "march_smooth_normals")
 	test("the renderer passes the smooth normal setting", _smooth_renderer_test, "march_smooth_renderer")
+	test("raw normals keep one surface normal per triangle in smooth mode", _raw_normals_test, "march_raw_normals")
 
 
 func _atlas() -> void:
@@ -144,6 +147,53 @@ func _smooth_renderer_test() -> void:
 				blended += 1
 		expect(blended > 0, "the rendered mesh has a blended normal")
 	)
+
+
+func _raw_normals_test() -> void:
+	step("Given a two-cube block with smooth normals and raw normals on", func():
+		var builder := _normals_builder(true)
+		_raw_normals = builder.surface_arrays[Mesh.ARRAY_NORMAL]
+		_raw_indices = builder.surface_arrays[Mesh.ARRAY_INDEX]
+	)
+	step("Then each triangle keeps one surface normal", func():
+		expect(_raw_indices.size() > 0, "the block builds a surface")
+		var averaged := 0
+		var other_faces := 0
+		var first := Vector3.ZERO
+		for triangle in range(0, _raw_indices.size(), 3):
+			var one := _raw_normals[_raw_indices[triangle]]
+			var two := _raw_normals[_raw_indices[triangle + 1]]
+			var three := _raw_normals[_raw_indices[triangle + 2]]
+			if not one.is_equal_approx(two) or not one.is_equal_approx(three):
+				averaged += 1
+			if triangle == 0:
+				first = one
+			elif absf(first.dot(one)) < 0.99:
+				other_faces += 1
+		expect(averaged == 0, "no triangle corner blends a shared normal")
+		expect(other_faces > 0, "the block keeps a normal for each face direction")
+	)
+	step("Then raw normals replace the blended corner normal", func():
+		var smooth: PackedVector3Array = _normals_builder(false).surface_arrays[Mesh.ARRAY_NORMAL]
+		var changed := 0
+		for index in mini(smooth.size(), _raw_normals.size()):
+			if not smooth[index].is_equal_approx(_raw_normals[index]):
+				changed += 1
+		expect(changed > 0, "raw mode drops the blended corner normal")
+	)
+
+
+func _normals_builder(raw: bool) -> VoxelMarchingMeshBuilder:
+	var frame := VoxelFrame.new()
+	frame.set_cells(_block_cells())
+	var builder := VoxelMarchingMeshBuilder.new()
+	builder.smooth_normals = true
+	builder.raw_normals = raw
+	builder.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
+	builder.source_frame = frame
+	builder.chunk_location = Vector3i.ZERO
+	builder.run()
+	return builder
 
 
 func _builder(smooth: bool) -> VoxelMarchingMeshBuilder:

@@ -63,16 +63,16 @@ class EraseJob extends VoxelFrame.EditJob:
 
 	func run() -> void:
 		stage("Preparing erase", selection_mask.size())
-		var changes := {}
+		var changes := VoxelChangeSet.new()
 		var erased_material := VoxelFrame.material(Color.TRANSPARENT)
 		var completed := 0
 		for cell_position in selection_mask:
-			changes[cell_position] = erased_material
+			changes.add(cell_position, erased_material)
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
 				return
-		stage("Erasing selection", changes.size())
-		changed_chunks = edited_frame.set_cells(changes, self, erased_material)
+		stage("Erasing selection", changes.write_count)
+		changed_chunks = edited_frame.set_change_set(changes, self, erased_material)
 
 
 var session := DocumentSession.new()
@@ -332,6 +332,10 @@ func _init() -> void:
 	edits.edit_state_changed.connect(edit_state_changed.emit)
 
 func _ready() -> void:
+	if not LVENativeKernels.available():
+		push_error("The LVENative extension is missing or older than version %d. Build it with `scons` in native/ and reopen the project. The project cannot run without it." % LVENativeKernels.REQUIRED_VERSION)
+		get_tree().quit(1)
+		return
 	operations.tree = get_tree()
 	settings.tree = get_tree()
 	migrate_settings()
@@ -522,7 +526,7 @@ func paint(position: Vector3i, cell_material: PackedFloat32Array) -> void:
 	else:
 		var context := drawing_context()
 		var changes := context.expand({position: cell_material}, get_current_voxel_frame(), false, null)
-		get_current_voxel_frame().set_cells(changes)
+		get_current_voxel_frame().set_change_set(VoxelChangeSet.from_dictionary(changes))
 		document._bounds_dirty = true
 		painted.assign(changes.keys())
 	if not painted.is_empty():
