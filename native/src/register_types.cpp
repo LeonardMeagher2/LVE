@@ -3,6 +3,7 @@
 #include "lve_native.h"
 
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/geometry2d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/memory.hpp>
 #include <godot_cpp/godot.hpp>
@@ -18,6 +19,7 @@ void initialize_lve_native(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(LVENative);
 	lve_native_singleton = memnew(LVENative);
 	Engine::get_singleton()->register_singleton("LVENative", lve_native_singleton);
+	Geometry2D::get_singleton();
 }
 
 void uninitialize_lve_native(ModuleInitializationLevel p_level) {

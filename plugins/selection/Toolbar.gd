@@ -12,7 +12,9 @@ func _ready() -> void:
 func _on_index_pressed(index: int) -> void:
 	var item_text = get_popup().get_item_text(index).to_upper()
 	var item_icon = get_popup().get_item_icon(index)
-	assert(_settings.Tools.has(item_text))
+	if not _settings.Tools.has(item_text):
+		push_error("The toolbar item '%s' has no matching tool" % item_text)
+		return
 	_settings.tool = _settings.Tools[item_text]
 	icon = item_icon
 	button_pressed = true

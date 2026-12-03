@@ -9,6 +9,24 @@ env = SConscript("../godot-cpp/SConstruct", {"api_version": "4.7"})
 env.Append(CPPPATH=["src/"])
 sources = Glob("src/*.cpp") + Glob("src/core/*.cpp")
 
+extra_cxxflags = []
+if env["platform"] in ("linux", "macos", "android"):
+    extra_cxxflags += ["-Wall", "-Wextra", "-Wno-unused-parameter"]
+
+if env["platform"] == "windows":
+    extra_cxxflags += ["/EHsc"]
+
+if ARGUMENTS.get("sanitize", "0") != "0":
+    extra_cxxflags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g"]
+    env.Append(LINKFLAGS=["-fsanitize=address,undefined"])
+
+if extra_cxxflags:
+    compile_env = env.Clone()
+    compile_env.Append(CXXFLAGS=extra_cxxflags)
+    objects = [compile_env.SharedObject(source) for source in sources]
+else:
+    objects = sources
+
 suffix = env["suffix"].replace(".dev", "").replace(".universal", "")
 
 prefix = env.subst("$SHLIBPREFIX")
@@ -24,6 +42,6 @@ else:
         env.subst("$SHLIBSUFFIX"),
     )
 
-library = env.SharedLibrary(target, source=sources)
+library = env.SharedLibrary(target, source=objects)
 
 Default(library)

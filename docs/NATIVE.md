@@ -39,10 +39,11 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 1. Register one class, `LVENative`. Give it no state that outlives a call.
 2. Pass packed arrays, integers, booleans, and `Vector3i`. Do not pass a `Dictionary` of per-cell data.
 3. Read an input array with `ptr()`. Write an output array with `resize()` and `ptrw()`.
-4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`. It runs inside `WorkerThreadPool` tasks, through `build_surface` and `region_polygons`. The call is safe because `triangulate_polygon` keeps no state between calls.
+4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`, and `VoxelPlanarRegion._triangles` and `VoxelChartUVBake` call `Geometry2D` from group tasks too. In Godot 4.7 those methods are pure functions of their arguments and keep no state, but the documentation does not promise that. `register_types.cpp` calls `Geometry2D::get_singleton()` once on the main thread, so no worker task can race the lazy singleton binding.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
 6. Keep no GDScript twin of a kernel. A kernel is held by the behavioural scenes in [DEPENDENCIES.md](DEPENDENCIES.md). Give each new kernel a scene that checks the result a user sees.
 7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 5 now. A stale library then fails the version check instead of reading a wrong result.
+8. An exception must not cross the binding. Open each bound method with `LVE_GUARD_BEGIN` and close it with `LVE_GUARD_END` before the last brace. A caught exception pushes one error that names the method, and the method returns its failure shape.
 
 ## Load check
 

@@ -13,14 +13,17 @@ static var _available := false
 static func available() -> bool:
 	if _availability_checked:
 		return _available
-	_availability_checked = true
 	if not Engine.has_singleton(NATIVE_SINGLETON):
+		_available = false
+		_availability_checked = true
 		return false
 	var version := int(Engine.get_singleton(NATIVE_SINGLETON).call("native_version"))
-	_available = version >= REQUIRED_VERSION
-	if not _available:
+	var ok := version >= REQUIRED_VERSION
+	if not ok:
 		push_error("The LVENative extension reports version %d. Version %d or newer is required. Build it in native/ with `scons` and reopen the project." % [version, REQUIRED_VERSION])
-	return _available
+	_available = ok
+	_availability_checked = true
+	return ok
 
 
 static func _native() -> Object:

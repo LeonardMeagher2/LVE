@@ -53,7 +53,10 @@ func add_frame(image: Image, delay_ms: int) -> Error:
 		return ERR_INVALID_DATA
 	rgba.convert(Image.FORMAT_RGBA8)
 	var indices := _index_image(rgba)
-	_write_frame(delay_ms, indices)
+	if indices.is_empty():
+		return ERR_UNAVAILABLE
+	if not _write_frame(delay_ms, indices):
+		return ERR_UNAVAILABLE
 	return OK
 
 
@@ -99,7 +102,10 @@ func _write_loop() -> void:
 	_bytes.append(0x00)
 
 
-func _write_frame(delay_ms: int, indices: PackedByteArray) -> void:
+func _write_frame(delay_ms: int, indices: PackedByteArray) -> bool:
+	var compressed := lzw_encode(indices, 8)
+	if compressed.is_empty():
+		return false
 	var delay := clampi(roundi(delay_ms / 10.0), 1, 65535)
 	_bytes.append(0x21)
 	_bytes.append(0xF9)
@@ -117,7 +123,6 @@ func _write_frame(delay_ms: int, indices: PackedByteArray) -> void:
 	_bytes.append(0x00)
 	_bytes.append(8)
 
-	var compressed := lzw_encode(indices, 8)
 	var offset := 0
 	while offset < compressed.size():
 		var size := mini(255, compressed.size() - offset)
@@ -125,6 +130,7 @@ func _write_frame(delay_ms: int, indices: PackedByteArray) -> void:
 		_bytes.append_array(compressed.slice(offset, offset + size))
 		offset += size
 	_bytes.append(0x00)
+	return true
 
 
 func _append_u16(value: int) -> void:

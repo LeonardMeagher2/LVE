@@ -19,14 +19,45 @@
 #include <godot_cpp/classes/geometry2d.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <cstring>
+#include <exception>
+#include <string>
 #include <vector>
 
 using namespace godot;
 
 constexpr int LVE_NATIVE_VERSION = 5;
+
+namespace {
+
+void report_native_failure(const char *p_method, const char *p_what) {
+	std::string message = "LVENative::";
+	message += p_method;
+	message += " failed";
+	if (p_what != nullptr && p_what[0] != '\0') {
+		message += ": ";
+		message += p_what;
+	}
+	UtilityFunctions::push_error(String::utf8(message.c_str()));
+}
+
+} // namespace
+
+// An exception must not cross the Godot binding boundary. Open each bound method
+// with LVE_GUARD_BEGIN after the function brace, and close it with LVE_GUARD_END
+// just before that brace. The body keeps its normal indentation.
+#define LVE_GUARD_BEGIN(method) try {
+#define LVE_GUARD_END(method, fallback) \
+	} catch (const std::exception &error) { \
+		report_native_failure(method, error.what()); \
+		return fallback; \
+	} catch (...) { \
+		report_native_failure(method, nullptr); \
+		return fallback; \
+	}
 
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
@@ -63,6 +94,7 @@ int LVENative::native_version() const {
 }
 
 int LVENative::count_values(const PackedInt32Array &p_values) const {
+	LVE_GUARD_BEGIN("count_values")
 	const int32_t *values = p_values.ptr();
 	const int64_t size = p_values.size();
 	int64_t total = 0;
@@ -70,9 +102,11 @@ int LVENative::count_values(const PackedInt32Array &p_values) const {
 		total += values[index];
 	}
 	return static_cast<int>(total & 0x7fffffff);
+	LVE_GUARD_END("count_values", 0)
 }
 
 Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+	LVE_GUARD_BEGIN("build_greedy")
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
 
@@ -128,9 +162,11 @@ Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const Pac
 	result.append(colors);
 	result.append(indices);
 	return result;
+	LVE_GUARD_END("build_greedy", Array())
 }
 
 Array LVENative::build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const {
+	LVE_GUARD_BEGIN("build_snapshot")
 	Array result;
 	if (p_offsets.size() % 3 != 0 || p_slice_axis < -1 || p_slice_axis > 2) {
 		return result;
@@ -231,9 +267,11 @@ Array LVENative::build_snapshot(const PackedInt32Array &p_offsets, const Array &
 	result.append(occupied_planes);
 	result.append(reads);
 	return result;
+	LVE_GUARD_END("build_snapshot", Array())
 }
 
 PackedVector2Array LVENative::assign_uvs(const PackedInt32Array &p_patch_ids, const PackedInt32Array &p_patch_data, int p_atlas_width, int p_atlas_height) const {
+	LVE_GUARD_BEGIN("assign_uvs")
 	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
 
 	PackedVector2Array uvs;
@@ -251,9 +289,11 @@ PackedVector2Array LVENative::assign_uvs(const PackedInt32Array &p_patch_ids, co
 			(float)p_atlas_height,
 			reinterpret_cast<float *>(uvs.ptrw()));
 	return uvs;
+	LVE_GUARD_END("assign_uvs", PackedVector2Array())
 }
 
 Array LVENative::planar_loops(const PackedInt32Array &p_points) const {
+	LVE_GUARD_BEGIN("planar_loops")
 	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
 
 	Array result;
@@ -295,6 +335,7 @@ Array LVENative::planar_loops(const PackedInt32Array &p_points) const {
 	result.append(points);
 	result.append(counts);
 	return result;
+	LVE_GUARD_END("planar_loops", Array())
 }
 
 namespace {
@@ -322,6 +363,7 @@ void triangulate_polygon_engine(const lve::Vec2 *p_points, int32_t p_point_count
 } // namespace
 
 Array LVENative::region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const {
+	LVE_GUARD_BEGIN("region_polygons")
 	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
 
 	Array result;
@@ -399,9 +441,11 @@ Array LVENative::region_polygons(const PackedInt32Array &p_cells, const PackedIn
 	result.append(index_offsets);
 	result.append(index_counts);
 	return result;
+	LVE_GUARD_END("region_polygons", Array())
 }
 
 Array LVENative::build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_raw_normals, bool p_collect_dissolve_edges) const {
+	LVE_GUARD_BEGIN("build_marching")
 	Array result;
 	if (p_occupancy.size() != lve::MARCH_SAMPLE_CELLS ||
 			p_material_ids.size() != lve::MARCH_SAMPLE_CELLS ||
@@ -479,6 +523,7 @@ Array LVENative::build_marching(const PackedByteArray &p_occupancy, const Packed
 	result.append(material_table);
 	result.append(dissolve_edges);
 	return result;
+	LVE_GUARD_END("build_marching", Array())
 }
 
 namespace {
@@ -486,18 +531,20 @@ namespace {
 constexpr int64_t OUTLINE_MASK_SIZE = 16 * 16;
 constexpr int64_t PICK_GRID_CELLS = 16 * 16 * 16;
 
-bool outline_cancel(void *p_user, int64_t p_completed) {
+bool outline_should_stop(void *p_user, int64_t p_completed) {
 	const Callable *cancel = static_cast<const Callable *>(p_user);
 	if (cancel == nullptr || !cancel->is_valid()) {
 		return false;
 	}
 	const Variant value = cancel->call(p_completed);
+	// The kernel stops on true. The GDScript checkpoint is true for keep going, so invert it.
 	return !(bool)value;
 }
 
 } // namespace
 
 Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array &p_grids, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("build_outline")
 	Array result;
 	if (p_locations.size() % 3 != 0) {
 		return result;
@@ -532,7 +579,7 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	}
 
 	std::vector<float> positions;
-	const bool completed = lve::build_outline(chunks.data(), chunk_count, outline_cancel, (void *)&p_cancel, positions);
+	const bool completed = lve::build_outline(chunks.data(), chunk_count, outline_should_stop, (void *)&p_cancel, positions);
 	PackedVector3Array vertices;
 	vertices.resize((int64_t)positions.size() / 3);
 	if (!positions.empty()) {
@@ -544,9 +591,11 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	result.append(completed ? 1 : 0);
 	result.append(vertices);
 	return result;
+	LVE_GUARD_END("build_outline", Array())
 }
 
 Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const {
+	LVE_GUARD_BEGIN("ray_voxel")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_slice_axis < -1 || p_slice_axis > 2) {
 		return result;
@@ -604,6 +653,7 @@ Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, 
 	result.append(Vector3i(hit.cell[0], hit.cell[1], hit.cell[2]));
 	result.append(Vector3i(hit.entry[0], hit.entry[1], hit.entry[2]));
 	return result;
+	LVE_GUARD_END("ray_voxel", Array())
 }
 
 namespace {
@@ -620,6 +670,7 @@ bool region_cancel(void *p_user, int64_t p_completed) {
 } // namespace
 
 Array LVENative::search_region(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_seed, const PackedFloat32Array &p_target, bool p_connected, int p_slice_axis, int p_slice_first, int p_slice_count, const PackedInt32Array &p_mask, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("search_region")
 	Array result;
 	if (p_locations.size() % 3 != 0 ||
 			p_target.size() != lve::REGION_MATERIAL_STRIDE ||
@@ -711,6 +762,7 @@ Array LVENative::search_region(const PackedInt32Array &p_locations, const Array 
 	result.append(done ? 1 : 0);
 	result.append(cell_values);
 	return result;
+	LVE_GUARD_END("search_region", Array())
 }
 
 namespace {
@@ -727,6 +779,7 @@ bool spray_cancel(void *p_user, int64_t p_completed) {
 } // namespace
 
 Array LVENative::spray_candidates(const Vector3i &p_center, int p_size, const Vector3i &p_min_chunk, const Vector3i &p_max_chunk, const Array &p_row_masks, const Array &p_selection_masks, bool p_use_selection, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("spray_candidates")
 	Array result;
 	if (p_size < 1 || p_size > 64 || p_row_masks.size() != p_selection_masks.size()) {
 		return result;
@@ -813,9 +866,11 @@ Array LVENative::spray_candidates(const Vector3i &p_center, int p_size, const Ve
 	result.append(cell_values);
 	result.append(stat_values);
 	return result;
+	LVE_GUARD_END("spray_candidates", Array())
 }
 
 Array LVENative::terrain_surface_along(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_point, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const {
+	LVE_GUARD_BEGIN("terrain_surface_along")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_depth < 0 || p_depth > 4096) {
 		return result;
@@ -886,9 +941,11 @@ Array LVENative::terrain_surface_along(const PackedInt32Array &p_locations, cons
 	result.append(found ? 1 : 0);
 	result.append(Vector3i(cell[0], cell[1], cell[2]));
 	return result;
+	LVE_GUARD_END("terrain_surface_along", Array())
 }
 
 Array LVENative::terrain_surface_batch(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedVector3Array &p_points, const Vector3 &p_normal, const Vector3 &p_direction, int p_depth) const {
+	LVE_GUARD_BEGIN("terrain_surface_batch")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_depth < 0 || p_depth > 4096) {
 		return result;
@@ -974,9 +1031,11 @@ Array LVENative::terrain_surface_batch(const PackedInt32Array &p_locations, cons
 	}
 	result.append(records);
 	return result;
+	LVE_GUARD_END("terrain_surface_batch", Array())
 }
 
 Array LVENative::terrain_smooth_fields(const PackedInt32Array &p_offsets, const PackedFloat64Array &p_weights, const PackedInt32Array &p_bases, const PackedInt32Array &p_selection, int p_slice_axis, int p_slice_index, int p_slice_count, int p_bounded_axes, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("terrain_smooth_fields")
 	Array result;
 	if (p_offsets.size() % 3 != 0 ||
 			p_bases.size() % 3 != 0 ||
@@ -1054,9 +1113,11 @@ Array LVENative::terrain_smooth_fields(const PackedInt32Array &p_offsets, const 
 	result.append(cells_array);
 	result.append(weights_array);
 	return result;
+	LVE_GUARD_END("terrain_smooth_fields", Array())
 }
 
 Array LVENative::terrain_sample_map(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Vector3 &p_center_point, const Vector3 &p_base_tangent_u, const Vector3 &p_base_tangent_v, const PackedFloat32Array &p_fields, const PackedInt32Array &p_field_masks, const PackedInt32Array &p_disk_u, const PackedInt32Array &p_disk_v, const PackedFloat64Array &p_disk_weights, const PackedInt32Array &p_known, const PackedInt32Array &p_known_keys, const PackedInt32Array &p_bases, const Vector3i &p_none_cell, const Vector3i &p_origin_twice, int p_floor_axis, int p_floor_cell, int p_depth, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("terrain_sample_map")
 	Array result;
 	if (p_locations.size() % 3 != 0 ||
 			p_field_masks.size() <= 0 ||
@@ -1237,9 +1298,11 @@ Array LVENative::terrain_sample_map(const PackedInt32Array &p_locations, const A
 	result.append(tracked);
 	result.append(new_base_values);
 	return result;
+	LVE_GUARD_END("terrain_sample_map", Array())
 }
 
 Array LVENative::terrain_collect_steps(const PackedInt32Array &p_anchors, const PackedInt32Array &p_surfaces, const PackedFloat32Array &p_points, const PackedFloat32Array &p_normals, const PackedFloat32Array &p_planes, const PackedInt32Array &p_seeds, const PackedFloat64Array &p_weights, bool p_group_by_column, int p_strength, const Vector3i &p_none_cell) const {
+	LVE_GUARD_BEGIN("terrain_collect_steps")
 	Array result;
 	if (p_anchors.size() % 3 != 0 ||
 			p_surfaces.size() != p_anchors.size() ||
@@ -1323,9 +1386,11 @@ Array LVENative::terrain_collect_steps(const PackedInt32Array &p_anchors, const 
 	result.append(seeds);
 	result.append(steps);
 	return result;
+	LVE_GUARD_END("terrain_collect_steps", Array())
 }
 
 Array LVENative::terrain_build_steps(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedInt32Array &p_anchors, const PackedInt32Array &p_surfaces, const PackedInt32Array &p_seeds, const PackedFloat32Array &p_normals, const PackedInt32Array &p_steps, const PackedInt32Array &p_selection, int p_slice_axis, int p_slice_index, int p_slice_count, int p_bounded_axes, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_add, const Vector3i &p_none_cell, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("terrain_build_steps")
 	Array result;
 	if (p_locations.size() % 3 != 0 ||
 			p_anchors.size() % 3 != 0 ||
@@ -1446,9 +1511,11 @@ Array LVENative::terrain_build_steps(const PackedInt32Array &p_locations, const 
 	result.append(write_values);
 	result.append(result_values);
 	return result;
+	LVE_GUARD_END("terrain_build_steps", Array())
 }
 
 Array LVENative::apply_change_set(const PackedInt32Array &p_grid, const PackedInt32Array &p_sparse_slots, const PackedInt32Array &p_sparse_values, const PackedFloat32Array &p_materials, int p_occupied, bool p_shared, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_bounds_dirty, const PackedInt32Array &p_incoming_slots, const PackedInt32Array &p_incoming_ids, const PackedFloat32Array &p_set_materials, const PackedFloat32Array &p_uniform_material) const {
+	LVE_GUARD_BEGIN("apply_change_set")
 	Array result;
 	const int64_t grid_size = p_grid.size();
 	const int64_t sparse_size = p_sparse_slots.size();
@@ -1525,9 +1592,11 @@ Array LVENative::apply_change_set(const PackedInt32Array &p_grid, const PackedIn
 	result.append(applied.shared);
 	result.append(applied.bulk);
 	return result;
+	LVE_GUARD_END("apply_change_set", Array())
 }
 
 Array LVENative::dissolve_surface(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_link_limit, double p_crease_cosine, double p_normal_cosine) const {
+	LVE_GUARD_BEGIN("dissolve_surface")
 	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 
@@ -1586,9 +1655,11 @@ Array LVENative::dissolve_surface(const PackedVector3Array &p_positions, const P
 	result.append(out_indices);
 	result.append(out_materials);
 	return result;
+	LVE_GUARD_END("dissolve_surface", Array())
 }
 
 Array LVENative::merge_planar_regions(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, double p_plane_limit) const {
+	LVE_GUARD_BEGIN("merge_planar_regions")
 	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 
@@ -1644,6 +1715,7 @@ Array LVENative::merge_planar_regions(const PackedVector3Array &p_positions, con
 	result.append(out_indices);
 	result.append(out_materials);
 	return result;
+	LVE_GUARD_END("merge_planar_regions", Array())
 }
 
 static Array simplify_output(const lve::SimplifyMesh &p_mesh) {
@@ -1685,6 +1757,7 @@ static Array simplify_output(const lve::SimplifyMesh &p_mesh) {
 }
 
 Array LVENative::dissolve_collinear(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_iterations, double p_crease_cosine) const {
+	LVE_GUARD_BEGIN("dissolve_collinear")
 	Array result;
 	const int64_t vertex_count = p_positions.size();
 	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
@@ -1703,9 +1776,11 @@ Array LVENative::dissolve_collinear(const PackedVector3Array &p_positions, const
 		return result;
 	}
 	return simplify_output(simplified);
+	LVE_GUARD_END("dissolve_collinear", Array())
 }
 
 Array LVENative::dissolve_coplanar(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, int p_iterations) const {
+	LVE_GUARD_BEGIN("dissolve_coplanar")
 	Array result;
 	const int64_t vertex_count = p_positions.size();
 	if (p_normals.size() != vertex_count || p_colors.size() != vertex_count || p_materials.size() != vertex_count) {
@@ -1724,9 +1799,11 @@ Array LVENative::dissolve_coplanar(const PackedVector3Array &p_positions, const 
 		return result;
 	}
 	return simplify_output(simplified);
+	LVE_GUARD_END("dissolve_coplanar", Array())
 }
 
 PackedByteArray LVENative::gif_lzw_encode(const PackedByteArray &p_indices, int p_min_code_size) const {
+	LVE_GUARD_BEGIN("gif_lzw_encode")
 	PackedByteArray result;
 	std::vector<uint8_t> encoded;
 	if (!lve::gif_lzw_encode(p_indices.size() > 0 ? p_indices.ptr() : nullptr, p_indices.size(), p_min_code_size, encoded)) {
@@ -1737,9 +1814,11 @@ PackedByteArray LVENative::gif_lzw_encode(const PackedByteArray &p_indices, int 
 		std::memcpy(result.ptrw(), encoded.data(), encoded.size() * sizeof(uint8_t));
 	}
 	return result;
+	LVE_GUARD_END("gif_lzw_encode", PackedByteArray())
 }
 
 PackedByteArray LVENative::gif_index_image(const PackedByteArray &p_rgba, int p_width, int p_height, const PackedInt32Array &p_palette, int p_alpha_threshold) const {
+	LVE_GUARD_BEGIN("gif_index_image")
 	PackedByteArray result;
 	if (p_width <= 0 || p_height <= 0) {
 		return result;
@@ -1757,8 +1836,10 @@ PackedByteArray LVENative::gif_index_image(const PackedByteArray &p_rgba, int p_
 		std::memcpy(result.ptrw(), indices.data(), indices.size() * sizeof(uint8_t));
 	}
 	return result;
+	LVE_GUARD_END("gif_index_image", PackedByteArray())
 }
 Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+	LVE_GUARD_BEGIN("build_surface")
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
 
@@ -1858,6 +1939,7 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 	result.append(patch_materials);
 	result.append(stats);
 	return result;
+	LVE_GUARD_END("build_surface", Array())
 }
 
 namespace {
@@ -1874,6 +1956,7 @@ bool expand_cancel(void *p_user, int64_t p_completed) {
 } // namespace
 
 Array LVENative::expand_offsets(const PackedInt32Array &p_offsets, const PackedInt32Array &p_centers, const PackedInt32Array &p_offset_ids, int p_uniform_id, const PackedFloat32Array &p_materials, bool p_existing_only, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Callable &p_cancel) const {
+	LVE_GUARD_BEGIN("expand_offsets")
 	Array result;
 	if (p_offsets.size() % 3 != 0 || p_centers.size() % 3 != 0) {
 		return result;
@@ -1996,4 +2079,5 @@ Array LVENative::expand_offsets(const PackedInt32Array &p_offsets, const PackedI
 	result.append(ids);
 	result.append((int)output.cell_count);
 	return result;
+	LVE_GUARD_END("expand_offsets", Array())
 }
