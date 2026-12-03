@@ -272,7 +272,7 @@ func _exit_tree() -> void:
 	_cancel_requested = true
 	_preview_revision += 1
 	if _gltf:
-		_gltf.cancel()
+		_gltf.abandon()
 	_finish_export()
 	if is_instance_valid(_preview_viewport):
 		_preview_viewport.free()

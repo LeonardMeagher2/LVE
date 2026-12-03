@@ -894,7 +894,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if not checkpoint(0):
 			return []
 		if locations.size() > 1:
-			var task_group := WorkerThreadPool.add_group_task(_build_blocky_chunk_task, locations.size(), -1, false, "export blocky chunks")
+			var task_group := WorkerThreadPool.add_group_task(_build_blocky_chunk_task, locations.size(), -1, true, "export blocky chunks")
 			WorkerThreadPool.wait_for_group_task_completion(task_group)
 		else:
 			for index in locations.size():
@@ -1180,6 +1180,12 @@ func cancel() -> void:
 	if _export_job and _export_job.worker_task_id >= 0:
 		_export_job.cancel()
 		_export_job.wait_for_worker()
+	_finish_export()
+
+
+func abandon() -> void:
+	if _export_job:
+		_export_job.cancel()
 	_finish_export()
 
 

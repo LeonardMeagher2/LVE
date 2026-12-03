@@ -5,6 +5,8 @@ const FINAL_PATH := "user://export_restarted_test.glb"
 var exporter: RefCounted
 var canceled_result := ERR_BUSY
 var final_result := ERR_BUSY
+var canceled_done := false
+var final_done := false
 
 
 func _ready() -> void:
@@ -24,7 +26,7 @@ func _run() -> void:
 				DirAccess.remove_absolute(path)
 	)
 	_start_canceled_export()
-	while exporter._export_root == null and canceled_result == ERR_BUSY:
+	while exporter._export_root == null and not canceled_done:
 		await get_tree().process_frame
 	step("When the user cancels during scene preparation and starts another export", func():
 		expect(exporter._export_root != null, "the first export yields while preparing its scene")
@@ -33,7 +35,7 @@ func _run() -> void:
 		State.get_current_voxel_frame().set_cell(Vector3i.RIGHT, VoxelFrame.material(Color.BLUE))
 	)
 	_start_final_export()
-	while canceled_result == ERR_BUSY or final_result == ERR_BUSY:
+	while not canceled_done or not final_done:
 		await get_tree().process_frame
 	step("Then only the replacement export writes a complete asset", func():
 		expect(canceled_result == ERR_UNAVAILABLE, "the old coroutine returns cancellation")
@@ -52,7 +54,9 @@ func _run() -> void:
 
 func _start_canceled_export() -> void:
 	canceled_result = await exporter.export_gltf(CANCELED_PATH)
+	canceled_done = true
 
 
 func _start_final_export() -> void:
 	final_result = await exporter.export_gltf(FINAL_PATH)
+	final_done = true

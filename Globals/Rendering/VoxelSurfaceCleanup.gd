@@ -176,7 +176,7 @@ static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel :
 	if not checkpoint.call(0):
 		return {}
 	if work.size() > 1 and not profile and parallel:
-		var task_group := WorkerThreadPool.add_group_task(_protect_task.bind(context), work.size(), -1, false, "protect planes")
+		var task_group := WorkerThreadPool.add_group_task(_protect_task.bind(context), work.size(), -1, true, "protect planes")
 		WorkerThreadPool.wait_for_group_task_completion(task_group)
 	else:
 		for index in work.size():
@@ -212,7 +212,7 @@ static func _triangulate_groups(groups: Dictionary, protected: Dictionary, check
 			work_protected.append(protected_planes[group.plane])
 		var context := {"work": work, "protected": work_protected, "raw": raw, "results": {}, "lock": Mutex.new()}
 		if work.size() > 1 and not profile and parallel:
-			var task_group := WorkerThreadPool.add_group_task(_triangulate_task.bind(context), work.size(), -1, false, "triangulate planes")
+			var task_group := WorkerThreadPool.add_group_task(_triangulate_task.bind(context), work.size(), -1, true, "triangulate planes")
 			WorkerThreadPool.wait_for_group_task_completion(task_group)
 		else:
 			for index in work.size():
