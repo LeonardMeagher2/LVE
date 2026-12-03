@@ -890,12 +890,6 @@ func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_m
 	_bounds_dirty = true
 	var location_count := changes.chunk_count()
 	var completed := 0
-	if edit_job != null and changes.cell_count >= 4096:
-		var checkpoint_step := 4096
-		while checkpoint_step <= changes.cell_count:
-			if not edit_job.checkpoint(0):
-				return []
-			checkpoint_step += 4096
 	var changed_chunks: Array[Vector3i] = []
 	for index in location_count:
 		if edit_job != null and not edit_job.checkpoint(completed):

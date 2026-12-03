@@ -31,7 +31,8 @@ func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, m
 	checkpoint = _latched_checkpoint(checkpoint)
 	atlas = ATLAS.new()
 	for offset in range(0, patch_materials.size(), VoxelFrame.MATERIAL_STRIDE):
-		if atlas.add_patch(patch_materials.slice(offset, offset + VoxelFrame.MATERIAL_STRIDE), Vector2i.ONE, checkpoint) < 0:
+		var patch_index: int = atlas.add_patch(patch_materials.slice(offset, offset + VoxelFrame.MATERIAL_STRIDE), Vector2i.ONE, checkpoint)
+		if patch_index * VoxelFrame.MATERIAL_STRIDE != offset:
 			error = ERR_UNAVAILABLE
 			return
 	arrays.resize(Mesh.ARRAY_MAX)

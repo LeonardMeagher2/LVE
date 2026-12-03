@@ -208,11 +208,11 @@ func _expect_cancellation() -> void:
 	expect(prep_job.edited_frame.count() == source.count(), "the prep job leaves its frame untouched")
 
 	var write_job: Variant = CANCEL_JOB.new()
-	write_job.cancel_after = 5
+	write_job.cancel_after = 3
 	write_job.edited_frame = source.copy_frame()
 	write_job.selection_mask = mask
 	write_job.run()
-	expect(write_job.checks == 6, "the write job stopped at the second chunk checkpoint")
+	expect(write_job.checks == 4, "the write job stopped at the second chunk checkpoint")
 	expect(write_job.changed_chunks.is_empty(), "the write job publishes no changed chunks")
 	expect(write_job.edited_frame.count() < source.count(), "the write job stopped partway through its copy")
 	expect(source.count() == cells.size(), "the cancelled jobs leave the source frame untouched")

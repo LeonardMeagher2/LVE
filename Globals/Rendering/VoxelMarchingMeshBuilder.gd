@@ -48,7 +48,6 @@ const CORNER_STEPS := [
 ]
 const PRESENT_SELF := 13
 const FIELD_RADIUS := 2
-const DEGENERATE_NORMAL_KEY := -999999
 const DISSOLVE_LINK_LIMIT := 9
 const FIELD_SIZE := SAMPLE_SIZE + FIELD_RADIUS * 2
 const FIELD_PADDING := SAMPLE_PADDING + FIELD_RADIUS
@@ -98,11 +97,7 @@ var slice_index := 0
 var slice_count := 1
 var uniform_material := false
 var trace_native_edges := false
-var _pinned_seams: Dictionary = {}
 var _dissolve_edge_set: Dictionary = {}
-var _triangle_spread := 0.0
-var _triangle_quality := 0.0
-var _triangle_covers := false
 
 
 func run() -> void:
@@ -218,7 +213,6 @@ func _build(occupancy: PackedByteArray, material_ids: PackedInt32Array, material
 		_set_empty()
 		return
 	enclosed_culled = false
-	_pinned_seams.clear()
 	if not _native_surface(occupancy, material_ids, materials, present, occupied):
 		push_error("The native marching kernel returned no surface")
 		_set_empty()
