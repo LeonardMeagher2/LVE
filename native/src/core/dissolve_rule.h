@@ -231,6 +231,10 @@ inline bool fan_triangle(const Fan &p_fan, int p_first, int p_middle, int p_last
 
 namespace detail {
 
+// Assumes a counter-clockwise loop. With a clockwise loop every point tests
+// as clear and the ear can cross the loop. fan_triangulate reaches this only
+// after a turn is not positive, and both callers normalise the loop area
+// before they triangulate, so the loops that arrive here are counter-clockwise.
 inline bool ear_clear(const Fan &p_fan, int p_position, const std::vector<int32_t> &p_remaining) {
 	const int size = (int)p_remaining.size();
 	const Vec2 a = p_fan.flat[(size_t)p_remaining[(size_t)((p_position + size - 1) % size)]];
