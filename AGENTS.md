@@ -34,7 +34,6 @@ The hot kernels run in a C++ GDExtension. GDScript keeps orchestration and UI.
 - Build the libraries before you open the project or run tests. Run `scons` in `native/`.
 - Keep kernels in `native/src/core`. They must not include Godot headers or keep Godot objects.
 - Bind native methods on `LVENative` in `native/src/lve_native.cpp`. Call them through `Globals/Native/Kernels.gd`.
-- Keep the GDScript path until a parity test covers the native kernel.
 - Read [docs/NATIVE.md](docs/NATIVE.md) for the build matrix and the boundary rules.
 
 Build the editor library on Windows:
