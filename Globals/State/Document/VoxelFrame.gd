@@ -770,19 +770,24 @@ static func chunk_position(cell_position: Vector3i) -> Vector3i:
 
 
 static func pack_chunks(chunk_locations: Array, chunks: Array) -> Array:
+	var count := chunk_locations.size()
 	var locations := PackedInt32Array()
+	locations.resize(count * 3)
 	var grids: Array = []
+	grids.resize(count)
 	var sparse_slots: Array = []
+	sparse_slots.resize(count)
 	var sparse_values: Array = []
-	for index in chunk_locations.size():
+	sparse_values.resize(count)
+	for index in count:
 		var location: Vector3i = chunk_locations[index]
 		var chunk: Chunk = chunks[index]
-		locations.append(location.x)
-		locations.append(location.y)
-		locations.append(location.z)
-		grids.append(chunk.grid)
-		sparse_slots.append(chunk._sparse_slots)
-		sparse_values.append(chunk._sparse_values)
+		locations[index * 3] = location.x
+		locations[index * 3 + 1] = location.y
+		locations[index * 3 + 2] = location.z
+		grids[index] = chunk.grid
+		sparse_slots[index] = chunk._sparse_slots
+		sparse_values[index] = chunk._sparse_values
 	return [locations, grids, sparse_slots, sparse_values]
 
 
