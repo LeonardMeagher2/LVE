@@ -10,7 +10,7 @@ const TOOL_ID := "symmetry"
 
 func _ready() -> void:
 	name = "SymmetryPlugin"
-	add_tool_bar_item(_toolbar, null, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 	add_editor_node(_tool)
 
 

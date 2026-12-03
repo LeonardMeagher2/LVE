@@ -222,6 +222,7 @@ func _tab_state() -> void:
 		var index := State.add_tab(second)
 		State.activate_tab(index)
 		expect(settings.stamp_pattern.is_empty(), "the new tab starts without a stamp")
+		expect(settings.shape == settings.BrushShape.CUBE, "the new tab falls back to the cube shape")
 		expect(panel.get_parent() == null, "the new tab hides the frame panel")
 		expect(not plugin_node._options.get_node("Center").button_pressed, "the new tab starts with center off")
 	)

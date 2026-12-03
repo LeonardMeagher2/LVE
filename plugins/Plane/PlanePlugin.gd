@@ -9,7 +9,7 @@ const TOOL_ID := "plane"
 
 func _ready() -> void:
 	name = "PlanePlugin"
-	add_tool_bar_item(_toolbar, null, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 
 
 func _notification(what: int) -> void:

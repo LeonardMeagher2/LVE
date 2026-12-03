@@ -18,7 +18,7 @@ func _ready() -> void:
 	name = "DeformPlugin"
 	_settings.tool_changed.connect(_on_tool_changed)
 	_options.bind(_settings)
-	add_tool_bar_item(_toolbar, _settings, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 	_select_tool(_settings.tool)
 
 

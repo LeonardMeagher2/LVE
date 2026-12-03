@@ -54,11 +54,13 @@ func use_stamp(copied_pattern: Dictionary, copied_material_pattern: Dictionary =
 
 
 func clear_stamp() -> void:
-	if stamp_pattern.is_empty() and stamp_material_pattern.is_empty():
+	if stamp_pattern.is_empty() and stamp_material_pattern.is_empty() and shape != BrushShape.STAMP:
 		return
 	stamp_pattern = {}
 	stamp_offsets = []
 	stamp_material_pattern = {}
+	if shape == BrushShape.STAMP:
+		shape = BrushShape.CUBE
 	emit_changed()
 
 

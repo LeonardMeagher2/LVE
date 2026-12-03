@@ -39,12 +39,8 @@ func _run() -> void:
 		source.size = Vector3i(5, 6, 7)
 		source.edit_frame = 1
 		source.edit_tag = 2
-		source.tool_settings = {
-			"active": "BrushPlugin/Toolbar",
-			"material": VoxelFrame.material(Color(0.4, 0.5, 0.6, 1.0)),
-			"BrushPlugin": {"mode": 2, "shape": 1, "diameter": 7, "pixel_perfect": true},
-			"editing": {"symmetry_axes": 5, "symmetry_origin": Vector3(0.5, -0.5, 0.5), "floor_axis": 2, "floor_index": -3, "slice_layers": 2},
-		}
+		source.edit_material = VoxelFrame.material(Color(0.4, 0.5, 0.6, 1.0))
+		source.edit_aids = {"symmetry_axes": 5, "symmetry_origin": Vector3(0.5, -0.5, 0.5), "floor_axis": 2, "floor_index": -3, "slice_layers": 2}
 		source.view_settings = {"grid": false, "wireframe": true, "orthographic": true, "view_mode": 2, "environment_open": true}
 		source.edit_camera = {"yaw": 0.25, "pitch": 0.5, "distance": 18.0, "initial_distance": 24.0, "target": Vector3(1, 2, 3), "fov": 60.0}
 		source.lighting_settings = {"basis": Basis(Vector3.UP, 0.5), "color": Color(1, 0.5, 0.25, 0.75), "ambient_color": Color(0.2, 0.3, 0.4, 0.5)}
@@ -58,6 +54,9 @@ func _run() -> void:
 		expect(not encoded.is_empty(), "the animation has a data-only encoding")
 		expect(encoded.decode_u32(4) == 4, "material palettes use document version 4")
 		expect(encoded.size() < 8192, "uniform voxel regions keep the document compact")
+		var fields: Dictionary = bytes_to_var(encoded.slice(16))
+		expect(not fields.has("tools"), "the document stores no tool state")
+		expect(fields.has("material") and fields.has("editing"), "the document stores the material and editing aids")
 	)
 	step("When the user saves both document formats", func():
 		expect(source.save_file(_path(".lve")) == OK, "the binary document saves")
@@ -79,7 +78,8 @@ func _run() -> void:
 				expect(loaded.size == source.size, "the file preserves the centered document size")
 				expect(loaded.mesh_style == 1, "the file preserves the low-poly mesh style")
 				expect(loaded.edit_frame == 1 and loaded.edit_tag == 2, "the file preserves the frame and tag")
-				expect(loaded.tool_settings == source.tool_settings, "the file preserves the editor tools")
+				expect(loaded.edit_material == source.edit_material, "the file preserves the active material")
+				expect(loaded.edit_aids == source.edit_aids, "the file preserves the editing aids")
 				expect(loaded.view_settings == source.view_settings, "the file preserves the editor view")
 				expect(loaded.edit_camera == source.edit_camera, "the file preserves the editor camera")
 				expect(not loaded.export_settings.sprite_center, "the file preserves the sprite Center choice")
@@ -95,6 +95,24 @@ func _run() -> void:
 		expect(visible.load_png_from_buffer(FileAccess.get_file_as_bytes(prefix + ".lve.png")) == OK, "standard PNG decoding reads the preview")
 		expect(visible.get_data() == preview.get_data(), "the PNG chunk preserves every preview pixel")
 		expect(menu.document_basename("Leonard.lve.png") == "Leonard", "Save As removes the complete document suffix")
+	)
+	step("When an older document keeps its settings under the tool key", func():
+		var fields := source.document_data().duplicate(true)
+		fields["tools"] = {
+			"material": source.edit_material.duplicate(),
+			"editing": source.edit_aids.duplicate(true),
+			"active": "BrushPlugin/Toolbar",
+			"BrushPlugin": {"diameter": 7},
+		}
+		fields.erase("material")
+		fields.erase("editing")
+		_write(_path("_legacy.lve"), _wrap(var_to_bytes(fields)))
+		var loaded := VoxelDocument.load_file(prefix + "_legacy.lve")
+		expect(loaded != null, "the legacy document loads")
+		if loaded != null:
+			expect(loaded.edit_material == source.edit_material, "the legacy material migrates")
+			expect(loaded.edit_aids == source.edit_aids, "the legacy editing aids migrate")
+			expect(not loaded.document_data().has("tools"), "the legacy tool options are dropped")
 	)
 	step("When the user opens a document PNG renamed to a plain PNG", func():
 		_write(_path("_renamed.png"), FileAccess.get_file_as_bytes(prefix + ".lve.png"))
@@ -232,11 +250,20 @@ func _check_invalid_documents() -> void:
 	fields.tools = []
 	_reject(_wrap(var_to_bytes(fields)), "a non-dictionary tool state is rejected")
 	fields = source.document_data().duplicate(true)
-	fields.tools.BrushPlugin.diameter = "wide"
-	_reject(_wrap(var_to_bytes(fields)), "a non-scalar tool value is rejected")
+	fields.tools = {"BrushPlugin": {"diameter": "wide"}}
+	_reject(_wrap(var_to_bytes(fields)), "a non-scalar legacy tool value is rejected")
 	fields = source.document_data().duplicate(true)
-	fields.tools.editing.symmetry_axes = 8
+	fields.tools = {"editing": {"symmetry_axes": 8}}
+	_reject(_wrap(var_to_bytes(fields)), "an out-of-range legacy editing aid is rejected")
+	fields = source.document_data().duplicate(true)
+	fields.material = []
+	_reject(_wrap(var_to_bytes(fields)), "a non-material active material is rejected")
+	fields = source.document_data().duplicate(true)
+	fields.editing = {"slice_layers": 9}
 	_reject(_wrap(var_to_bytes(fields)), "an out-of-range editing aid is rejected")
+	fields = source.document_data().duplicate(true)
+	fields.editing = {"symmetry_origin": Vector3(INF, 0.0, 0.0)}
+	_reject(_wrap(var_to_bytes(fields)), "a non-finite symmetry origin is rejected")
 	fields = source.document_data().duplicate(true)
 	fields.view.grid = "on"
 	_reject(_wrap(var_to_bytes(fields)), "a non-boolean view flag is rejected")

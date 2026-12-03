@@ -26,7 +26,8 @@ static var _profile_rescan_us := 0
 @export_range(0, 1, 1) var mesh_style := 0
 @export var lighting_settings: Dictionary = {}
 @export var export_settings: Dictionary = {}
-@export var tool_settings: Dictionary = {}
+@export var edit_material := PackedFloat32Array()
+@export var edit_aids: Dictionary = {}
 @export var view_settings: Dictionary = {}
 @export var size := Vector3i.ZERO
 
@@ -77,7 +78,12 @@ func document_data() -> Dictionary:
 	var tag_data := []
 	for tag in tags:
 		tag_data.append({"name": tag.name, "from": tag.from, "to": tag.to, "loop_mode": tag.loop_mode, "repeats": tag.repeats})
-	return {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "mesh_style": mesh_style, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "tools": _storage_settings(tool_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
+	var data := {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "mesh_style": mesh_style, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
+	if not edit_material.is_empty():
+		data["material"] = edit_material.duplicate()
+	if not edit_aids.is_empty():
+		data["editing"] = _storage_settings(edit_aids)
+	return data
 
 
 static func _storage_settings(settings: Dictionary) -> Dictionary:
@@ -189,8 +195,16 @@ static func decode_document(data: PackedByteArray) -> VoxelDocument:
 	document.mesh_style = int(stored_style) if stored_style is int else 0
 	document.lighting_settings = fields.lighting
 	document.export_settings = fields.export
-	var stored_tools: Variant = fields.get("tools", {})
-	document.tool_settings = stored_tools if stored_tools is Dictionary else {}
+	var legacy_tools: Variant = fields.get("tools", {})
+	var stored_material: Variant = fields.get("material")
+	if stored_material == null and legacy_tools is Dictionary:
+		stored_material = legacy_tools.get("material")
+	if stored_material is PackedFloat32Array:
+		document.edit_material = stored_material.duplicate()
+	var stored_editing: Variant = fields.get("editing")
+	if stored_editing == null and legacy_tools is Dictionary:
+		stored_editing = legacy_tools.get("editing")
+	document.edit_aids = stored_editing if stored_editing is Dictionary else {}
 	var stored_view: Variant = fields.get("view", {})
 	document.view_settings = stored_view if stored_view is Dictionary else {}
 	var stored_camera: Variant = fields.get("camera", {})
@@ -368,7 +382,7 @@ static func _valid_document_data(data: Variant) -> bool:
 		return false
 	if not data.get("edit_playing", false) is bool:
 		return false
-	return data.get("smooth_normals") is bool and _integer_in(data.get("mesh_style", 0), 0, 1) and _valid_document_size(data.get("size")) and _valid_lighting(data.get("lighting"), false) and _valid_export(data.get("export"), data.tags.size()) and _valid_tool_settings(data.get("tools", {})) and _valid_view_settings(data.get("view", {})) and _valid_camera(data.get("camera", {}))
+	return data.get("smooth_normals") is bool and _integer_in(data.get("mesh_style", 0), 0, 1) and _valid_document_size(data.get("size")) and _valid_lighting(data.get("lighting"), false) and _valid_export(data.get("export"), data.tags.size()) and _valid_material_setting(data.get("material")) and _valid_edit_aids(data.get("editing", {})) and _valid_tool_settings(data.get("tools", {})) and _valid_view_settings(data.get("view", {})) and _valid_camera(data.get("camera", {}))
 
 
 static func _valid_tool_settings(data: Variant) -> bool:
@@ -385,7 +399,7 @@ static func _valid_tool_settings(data: Variant) -> bool:
 				if not valid_material(data[key]):
 					return false
 			"editing":
-				if not _valid_editing_state(data[key]):
+				if not _valid_edit_aids(data[key]):
 					return false
 			_:
 				var entry: Variant = data[key]
@@ -402,7 +416,11 @@ static func _valid_tool_settings(data: Variant) -> bool:
 	return true
 
 
-static func _valid_editing_state(data: Variant) -> bool:
+static func _valid_material_setting(value: Variant) -> bool:
+	return value == null or valid_material(value)
+
+
+static func _valid_edit_aids(data: Variant) -> bool:
 	if not data is Dictionary:
 		return false
 	for key in data:

@@ -117,7 +117,7 @@ func remove_control_bar_item(control:Control) -> void:
 		return
 	_safe_remove(context.control_bar, control)
 
-func add_tool_bar_item(control:Control, settings: Resource = null, tool_id := "") -> void:
+func add_tool_bar_item(control:Control, tool_id := "") -> void:
 	if control == null:
 		return
 	var id := tool_id if not tool_id.is_empty() else String(control.name)
@@ -128,8 +128,6 @@ func add_tool_bar_item(control:Control, settings: Resource = null, tool_id := ""
 	if control is BaseButton:
 		_set_tool_button(control)
 		_tool_button_ids[control] = id
-	if context.workspace != null and control is BaseButton:
-		context.workspace.call("register_tool", "%s/%s" % [name, id], control, settings)
 
 func remove_tool_bar_item(control:Control) -> void:
 	if control == null:
@@ -140,8 +138,6 @@ func remove_tool_bar_item(control:Control) -> void:
 	_tool_button_ids.erase(control)
 	if context != null and context.tool_bar != null:
 		_safe_remove(context.tool_bar, control)
-	if context != null and context.workspace != null and control is BaseButton and not id.is_empty():
-		context.workspace.call("unregister_tool", "%s/%s" % [name, id])
 	if not is_instance_valid(_tool_button) or control != _tool_button:
 		return
 	if _tool_button.toggled.is_connected(_on_tool_button_toggled):

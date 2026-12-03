@@ -25,7 +25,7 @@ func _ready() -> void:
 		State.edit_context_changing.connect(_on_edit_context_changing)
 	if not _settings.tool_changed.is_connected(_on_tool_changed):
 		_settings.tool_changed.connect(_on_tool_changed)
-	add_tool_bar_item(_toolbar, _settings, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 
 
 func _exit_tree() -> void:

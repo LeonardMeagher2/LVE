@@ -17,7 +17,7 @@ func _ready() -> void:
 	_tool = _brush_tool
 	_active_mode = _settings.mode
 	_settings.changed.connect(_on_settings_changed)
-	add_tool_bar_item(_toolbar, _settings, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 	add_option_bar_item(_options)
 	activate_tool()
 

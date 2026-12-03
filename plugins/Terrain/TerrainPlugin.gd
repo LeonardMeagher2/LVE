@@ -17,7 +17,7 @@ func _ready() -> void:
 	name = "TerrainPlugin"
 	_tool = _terrain_tool
 	_options.bind(_settings)
-	add_tool_bar_item(_toolbar, _settings, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 
 
 func _notification(what: int) -> void:

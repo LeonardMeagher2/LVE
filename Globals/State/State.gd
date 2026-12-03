@@ -330,6 +330,8 @@ func _init() -> void:
 	edits.cells_changed = _emit_cells_changed
 	edits.history_restore_chunks = _restore_history_chunks
 	edits.edit_state_changed.connect(edit_state_changed.emit)
+	aids.install()
+	material_editing.install()
 
 func _ready() -> void:
 	if not LVENativeKernels.available():

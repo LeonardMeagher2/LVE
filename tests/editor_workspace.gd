@@ -13,7 +13,8 @@ var _play_events: Array[bool] = []
 
 func _ready() -> void:
 	timeout = 30.0
-	test("tool settings and the active color follow the document", _tools_run, "tools")
+	test("tool settings stay shared across documents", _tools_run, "tools")
+	test("the active material and editing aids follow the document", _editing_run, "editing")
 	test("view, environment, and camera settings follow the document", _view_run, "view")
 	test("a saved document restores its workspace", _file_run, "file")
 	test("a save captures the active workspace", _save_capture_run, "save_capture")
@@ -23,8 +24,6 @@ func _ready() -> void:
 	test("the document stores its playback state", _playback_run, "playback")
 	test("a cancelled edit reports the stopped playback state", _play_cancel_run, "play_cancel")
 	test("a new-version startup restores each saved workspace after the splash", _startup_workspace_run, "startup_workspace")
-	test("an old brush tool id restores the brush", _legacy_tool_id_run, "legacy_tool_id")
-	test("an old stamp shape without a pattern falls back to the cube", _old_stamp_shape_run, "old_stamp_shape")
 
 
 func before_test() -> void:
@@ -36,33 +35,6 @@ func before_test() -> void:
 	_deform = load("res://plugins/Deform/DeformSettings.tres")
 	_terrain = load("res://plugins/Terrain/TerrainSettings.tres")
 	_reset_workspace()
-
-
-func _legacy_tool_id_run() -> void:
-	var workspace := main.get_node("%EditorWorkspace")
-	step("Given the brush button released and the old saved active id", func():
-		var button := _tool_button("brush")
-		expect(button != null, "the brush tool button is registered")
-		if button != null:
-			button.set_pressed_no_signal(false)
-		workspace.call("_apply_active_tool", "BrushPlugin/Toolbar")
-	)
-	step("Then the old brush id selects the brush", func():
-		var button := _tool_button("brush")
-		expect(button != null and button.button_pressed, "the old brush id selects the brush")
-	)
-	step("Then the old symmetry id maps to the stable id", func():
-		var constants: Dictionary = load("res://Globals/State/EditorWorkspace.gd").get_script_constant_map()
-		var aliases: Dictionary = constants.get("LEGACY_TOOL_IDS", {})
-		expect(aliases.get("SymmetryPlugin/Symmetry", "") == "SymmetryPlugin/symmetry", "the old symmetry id maps")
-	)
-
-
-func _tool_button(tool_id: String) -> BaseButton:
-	for control in main.get_node("%ToolBar").get_children():
-		if control is BaseButton and str(control.get_meta("tool_id", control.name)) == tool_id:
-			return control
-	return null
 
 
 func _on_test_play_toggled(on: bool) -> void:
@@ -111,7 +83,6 @@ func _reset_workspace() -> void:
 
 
 func _tools_run() -> void:
-	var blue := VoxelFrame.material(Color(0.2, 0.4, 0.8))
 	step("Given two documents and a distinctive tool setup", func():
 		var first := State.new_document()
 		var second := State.new_document()
@@ -144,70 +115,77 @@ func _tools_run() -> void:
 		_terrain.strength = 3
 		_terrain.falloff = 0.75
 		_terrain.build_mode = TerrainToolSettings.BuildMode.REMOVE
+		activate_tool("paint")
+		select_toolbar_item("paint", "Dither Brush")
+	)
+	step("When the user opens the second document", func():
+		State.activate_tab(1)
+	)
+	step("Then the tool setup stays", func():
+		expect(_brush.diameter == 7, "the brush diameter stays")
+		expect(_brush.shape == StampToolSettings.BrushShape.SPHERE, "the brush shape stays")
+		expect(_brush.pixel_perfect, "the pixel-perfect flag stays")
+		expect(_brush.mode == BrushToolSettings.BrushMode.ERASER, "the brush mode stays")
+		expect(_paint.tool == PaintToolSettings.Tools.DITHER, "the paint tool stays")
+		expect(not _paint.connected, "the fill connection stays")
+		expect(_paint.spot_diameter == 3, "the spray spot stays")
+		expect(_paint.spray_size == 11, "the spray size stays")
+		expect(_paint.speed == 4, "the spray speed stays")
+		expect(is_equal_approx(_paint.dither_density, 0.75), "the dither density stays")
+		expect(_selection.tool == 2, "the selection tool stays")
+		expect(_selection.mode == 1, "the selection mode stays")
+		expect(_selection.include_empty, "the include-empty flag stays")
+		expect(not _selection.depth_test, "the depth-test flag stays")
+		expect(_transform.tool == 1, "the transform tool stays")
+		expect(_transform.snap, "the transform snap stays")
+		expect(not _transform.uniform, "the uniform scale flag stays")
+		expect(_deform.tool == DeformToolSettings.Tools.GRAB, "the deform tool stays")
+		expect(_deform.size == 6, "the deform size stays")
+		expect(_deform.snap, "the deform snap stays")
+		expect(is_equal_approx(_deform.falloff, 0.25), "the deform falloff stays")
+		expect(_deform.connected, "the deform connection stays")
+		expect(_terrain.tool == TerrainToolSettings.Tools.SMOOTH, "the terrain tool stays")
+		expect(_terrain.radius == 7, "the terrain radius stays")
+		expect(_terrain.strength == 3, "the terrain strength stays")
+		expect(is_equal_approx(_terrain.falloff, 0.75), "the terrain falloff stays")
+		expect(_terrain.build_mode == TerrainToolSettings.BuildMode.REMOVE, "the build mode stays")
+		var paint_button: BaseButton = plugin("PaintPlugin")._toolbar
+		expect(paint_button.button_pressed, "the paint toolbar stays pressed")
+		expect(plugin("PaintPlugin")._tool.name == "DitherTool", "the paint plugin keeps the dither tool")
+	)
+
+
+func _editing_run() -> void:
+	var blue := VoxelFrame.material(Color(0.2, 0.4, 0.8))
+	step("Given two documents with distinctive editing aids and materials", func():
+		var first := State.new_document()
+		var second := State.new_document()
+		var documents: Array[VoxelDocument] = [first, second]
+		State.set_tabs(documents, 0)
 		State.symmetry_axes = 3
 		State.symmetry_origin = Vector3(1.5, -0.5, 0.5)
 		State.floor_axis = Vector3.Axis.AXIS_Z
 		State.floor_index = 4
 		State.slice_layers = 2
 		State.edit_material(blue)
-		activate_tool("paint")
-		select_toolbar_item("paint", "Dither Brush")
 	)
-	step("When the user changes the setup on the second document", func():
+	step("When the user changes the second document and returns", func():
 		State.activate_tab(1)
-		_brush.diameter = 3
-		_brush.shape = StampToolSettings.BrushShape.CUBE
-		_brush.pixel_perfect = false
-		_brush.mode = BrushToolSettings.BrushMode.PENCIL
-		_paint.tool = PaintToolSettings.Tools.PAINTBRUSH
-		_paint.dither_density = 0.5
-		State.edit_material(VoxelFrame.material(Color.RED))
 		State.symmetry_axes = 0
 		State.symmetry_origin = State.DEFAULT_SYMMETRY_ORIGIN
 		State.floor_axis = Vector3.Axis.AXIS_Y
 		State.floor_index = 0
 		State.slice_layers = 0
-		activate_tool("Toolbar")
+		State.edit_material(VoxelFrame.material(Color.RED))
+		State.activate_tab(0)
 	)
-	step("Then the first document restores its setup", func():
-		expect(State.activate_tab(0), "the first tab activates")
-		expect(_brush.diameter == 7, "the brush diameter returns")
-		expect(_brush.shape == StampToolSettings.BrushShape.SPHERE, "the brush shape returns")
-		expect(_brush.pixel_perfect, "the pixel-perfect flag returns")
-		expect(_brush.mode == BrushToolSettings.BrushMode.ERASER, "the brush mode returns")
-		expect(_paint.tool == PaintToolSettings.Tools.DITHER, "the paint tool returns")
-		expect(not _paint.connected, "the fill connection returns")
-		expect(_paint.spot_diameter == 3, "the spray spot returns")
-		expect(_paint.spray_size == 11, "the spray size returns")
-		expect(_paint.speed == 4, "the spray speed returns")
-		expect(is_equal_approx(_paint.dither_density, 0.75), "the dither density returns")
-		expect(_selection.tool == 2, "the selection tool returns")
-		expect(_selection.mode == 1, "the selection mode returns")
-		expect(_selection.include_empty, "the include-empty flag returns")
-		expect(not _selection.depth_test, "the depth-test flag returns")
-		expect(_transform.tool == 1, "the transform tool returns")
-		expect(_transform.snap, "the transform snap returns")
-		expect(not _transform.uniform, "the uniform scale flag returns")
-		expect(_deform.tool == DeformToolSettings.Tools.GRAB, "the deform tool returns")
-		expect(_deform.size == 6, "the deform size returns")
-		expect(_deform.snap, "the deform snap returns")
-		expect(is_equal_approx(_deform.falloff, 0.25), "the deform falloff returns")
-		expect(_deform.connected, "the deform connection returns")
-		expect(_terrain.tool == TerrainToolSettings.Tools.SMOOTH, "the terrain tool returns")
-		expect(_terrain.radius == 7, "the terrain radius returns")
-		expect(_terrain.strength == 3, "the terrain strength returns")
-		expect(is_equal_approx(_terrain.falloff, 0.75), "the terrain falloff returns")
-		expect(_terrain.build_mode == TerrainToolSettings.BuildMode.REMOVE, "the build mode returns")
+	step("Then the first document restores its editing aids and material", func():
 		expect(State.symmetry_axes == 3, "the symmetry axes return")
 		expect(State.symmetry_origin.is_equal_approx(Vector3(1.5, -0.5, 0.5)), "the symmetry origin returns")
 		expect(State.floor_axis == Vector3.Axis.AXIS_Z, "the floor axis returns")
 		expect(State.floor_index == 4, "the floor index returns")
 		expect(State.slice_layers == 2, "the slice count returns")
 		expect(State.current_material == blue, "the active material returns")
-		var paint_button: BaseButton = plugin("PaintPlugin")._toolbar
-		expect(paint_button.button_pressed, "the paint toolbar is pressed")
-		expect(plugin("PaintPlugin")._tool.name == "DitherTool", "the paint plugin mounts the restored tool")
-		expect(paint_button.icon == paint_button.get_popup().get_item_icon(3), "the paint icon shows the restored tool")
 	)
 
 
@@ -283,21 +261,12 @@ func _file_run() -> void:
 		State.add_frame()
 		State.add_tag("Walk", 0, 1)
 		State.select_tag(0)
-		_brush.diameter = 9
-		_brush.shape = StampToolSettings.BrushShape.SPHERE
-		_brush.pixel_perfect = true
-		_paint.tool = PaintToolSettings.Tools.SPRAY
-		_paint.spot_diameter = 4
-		_terrain.radius = 8
-		_terrain.build_mode = TerrainToolSettings.BuildMode.REMOVE
 		State.symmetry_axes = 1
 		State.symmetry_origin = Vector3(0.5, 0.5, 0.5)
 		State.floor_axis = Vector3.Axis.AXIS_X
 		State.floor_index = 3
 		State.slice_layers = 1
 		State.edit_material(green)
-		activate_tool("paint")
-		select_toolbar_item("paint", "Spray Can")
 		viewport_scene()._set_grid_visible(false)
 		viewport_scene()._set_wireframe(true)
 		viewport_scene().set_field_of_view(60.0)
@@ -313,21 +282,15 @@ func _file_run() -> void:
 	)
 	step("When the workspace changes and the file opens", func():
 		_brush.diameter = 2
-		_paint.tool = PaintToolSettings.Tools.PAINTBRUSH
+		_brush.shape = StampToolSettings.BrushShape.CUBE
 		State.symmetry_axes = 0
 		State.edit_material(VoxelFrame.material(Color.BLACK))
 		viewport_scene()._set_grid_visible(true)
-		activate_tool("Toolbar")
 		_menu._on_file_opened(path)
 	)
 	step("Then the saved workspace returns", func():
-		expect(_brush.diameter == 9, "the brush diameter returns")
-		expect(_brush.shape == StampToolSettings.BrushShape.SPHERE, "the brush shape returns")
-		expect(_brush.pixel_perfect, "the pixel-perfect flag returns")
-		expect(_paint.tool == PaintToolSettings.Tools.SPRAY, "the paint tool returns")
-		expect(_paint.spot_diameter == 4, "the spray spot returns")
-		expect(_terrain.radius == 8, "the terrain radius returns")
-		expect(_terrain.build_mode == TerrainToolSettings.BuildMode.REMOVE, "the build mode returns")
+		expect(_brush.diameter == 2, "the brush diameter stays")
+		expect(_brush.shape == StampToolSettings.BrushShape.CUBE, "the brush shape stays")
 		expect(State.symmetry_axes == 1, "the symmetry axes return")
 		expect(State.symmetry_origin.is_equal_approx(Vector3(0.5, 0.5, 0.5)), "the symmetry origin returns")
 		expect(State.floor_axis == Vector3.Axis.AXIS_X, "the floor axis returns")
@@ -341,7 +304,6 @@ func _file_run() -> void:
 		expect(not viewport_scene().get_node("%Shadows").button_pressed, "the shadow choice returns")
 		expect(State.current_frame == 1, "the frame returns")
 		expect(State.active_tag == 0, "the active tag returns")
-		expect(plugin("PaintPlugin")._tool.name == "SprayTool", "the paint plugin mounts the restored tool")
 		expect(is_equal_approx(camera_rig()._dist, pose[0].dist), "the camera distance returns")
 		expect(is_equal_approx(camera_rig()._init_dist, pose[0].init), "the initial camera distance returns")
 		expect(camera_rig()._target.is_equal_approx(pose[0].target), "the camera target returns")
@@ -353,7 +315,7 @@ func _save_capture_run() -> void:
 	var path := "user://editor_workspace_save_%s.lve" % Time.get_ticks_usec()
 	var saved_material := VoxelFrame.material(Color(0.3, 0.7, 0.4))
 	var pose := []
-	step("Given a document with a workspace, a new document resets it", func():
+	step("Given a document with a workspace, a new document resets the view", func():
 		var first := State.new_document()
 		var second := State.new_document()
 		State.set_tabs([first], 0)
@@ -363,9 +325,9 @@ func _save_capture_run() -> void:
 		viewport_scene()._set_grid_visible(false)
 		viewport_scene()._set_wireframe(true)
 		State.open_tab(second)
-		expect(second.tool_settings.is_empty(), "the new document starts without tool state")
+		expect(second.edit_material.is_empty() and second.edit_aids.is_empty(), "the new document starts without material or editing state")
 		expect(second.view_settings.is_empty(), "the new document starts without view state")
-		expect(_brush.diameter == 1, "the new document resets the brush diameter")
+		expect(_brush.diameter == 6, "the new document keeps the brush diameter")
 		expect(viewport_scene().get_node("%Grid").visible, "the new document resets the grid")
 		expect(editor_viewport().debug_draw == Viewport.DEBUG_DRAW_DISABLED, "the new document resets the wireframe")
 	)
@@ -378,8 +340,9 @@ func _save_capture_run() -> void:
 		camera_rig().orbit(Vector2(20, 5))
 		pose.append({"yaw": camera_rig()._yaw, "pitch": camera_rig()._pitch, "dist": camera_rig()._dist, "target": camera_rig()._target})
 		expect(_menu.save_doc(path) == OK, "the new workspace saves")
-		expect(State.document.tool_settings.get("BrushPlugin", {}).get("diameter", 0) == 5, "the save captures the tools")
-		expect(State.document.tool_settings.has("material"), "the save captures the material")
+		expect(State.document.edit_material == saved_material, "the save captures the material")
+		expect(State.document.edit_aids.has("floor_axis"), "the save captures the editing aids")
+		expect(not State.document.document_data().has("tools"), "the save stores no tool state")
 		expect(State.document.view_settings.get("grid", true) == false, "the save captures the view")
 		expect(State.document.lighting_settings.has("shadows"), "the save captures the lighting")
 		expect(not State.document.edit_camera.is_empty(), "the save captures the camera")
@@ -394,8 +357,8 @@ func _save_capture_run() -> void:
 		_menu._on_file_opened(path)
 	)
 	step("Then the saved workspace returns", func():
-		expect(_brush.diameter == 5, "the saved brush diameter returns")
-		expect(_brush.shape == StampToolSettings.BrushShape.SPHERE, "the saved brush shape returns")
+		expect(_brush.diameter == 2, "the brush diameter stays")
+		expect(_brush.shape == StampToolSettings.BrushShape.CUBE, "the brush shape stays")
 		expect(State.current_material == saved_material, "the saved material returns")
 		expect(not viewport_scene().get_node("%Grid").visible, "the saved grid choice returns")
 		expect(editor_viewport().debug_draw == Viewport.DEBUG_DRAW_WIREFRAME, "the saved wireframe returns")
@@ -420,7 +383,7 @@ func _legacy_run() -> void:
 	step("When a document without workspace state opens", func():
 		var legacy := VoxelDocument.new()
 		State.document = legacy
-		expect(legacy.tool_settings.is_empty(), "the replacement has no tool state")
+		expect(legacy.edit_material.is_empty() and legacy.edit_aids.is_empty(), "the replacement has no material or editing state")
 		expect(legacy.view_settings.is_empty(), "the replacement has no view state")
 	)
 	step("Then the current workspace stays", func():
@@ -428,20 +391,6 @@ func _legacy_run() -> void:
 		expect(State.current_material == green, "the active material stays")
 		expect(not viewport_scene().get_node("%Grid").visible, "the grid stays off")
 		expect(plugin("BrushPlugin")._toolbar.button_pressed, "the active tool stays")
-	)
-
-
-func _old_stamp_shape_run() -> void:
-	step("Given a document saved with the old stamp shape and no pattern", func():
-		var document := State.new_document()
-		document.tool_settings = {"BrushPlugin": {"shape": int(StampToolSettings.BrushShape.STAMP), "diameter": 4}}
-		State.set_tabs([document], 0)
-	)
-	step("Then the brush shape falls back to the cube", func():
-		expect(_brush.shape == StampToolSettings.BrushShape.CUBE, "the brush uses the cube shape")
-		expect(_brush.diameter == 4, "the brush keeps its saved diameter")
-		var stored: Dictionary = State.document.tool_settings.get("BrushPlugin", {})
-		expect(int(stored.get("shape", -1)) == int(StampToolSettings.BrushShape.CUBE), "the stored shape records the fallback")
 	)
 
 
@@ -568,10 +517,12 @@ func _startup_workspace_run() -> void:
 	var previous_settings := str(main.get("settings_path"))
 	var first := VoxelDocument.new()
 	first.add_frame()
-	first.tool_settings = {"BrushPlugin": {"diameter": 7}, "PaintPlugin": {"diameter": 5}, "active": "BrushPlugin/Toolbar"}
+	first.edit_material = VoxelFrame.material(Color.RED)
+	first.edit_aids = {"symmetry_axes": 1}
 	var second := VoxelDocument.new()
 	second.add_frame()
-	second.tool_settings = {"BrushPlugin": {"diameter": 9}, "PaintPlugin": {"diameter": 11}, "active": "PaintPlugin/Toolbar"}
+	second.edit_material = VoxelFrame.material(Color.BLUE)
+	second.edit_aids = {"symmetry_axes": 2}
 	step("Given two saved documents with different workspaces and a new version", func():
 		expect(first.save_file(first_path, null, first.encode_document()) == OK, "the first copy saves")
 		expect(second.save_file(second_path, null, second.encode_document()) == OK, "the second copy saves")
@@ -583,29 +534,27 @@ func _startup_workspace_run() -> void:
 		main.set("settings_path", config_path)
 	)
 	step("When the editor starts with a new version", func():
+		_brush.diameter = 4
 		main._restore_startup_document(true, config_path)
 	)
-	step("Then the splash is active and restores its own saved setup", func():
+	step("Then the splash is active and the tool setup stays", func():
 		expect(State.active_tab == 0, "the splash is the active tab")
 		expect(State.document.file_path == "res://splash.lve", "the splash is the active document")
-		var sample := VoxelDocument.load_file("res://splash.lve")
-		var sample_tools: Variant = sample.tool_settings.get("BrushPlugin", {}) if sample else {}
-		var sample_diameter := int(sample_tools.get("diameter", _brush.diameter)) if sample_tools is Dictionary else _brush.diameter
-		expect(_brush.diameter == sample_diameter, "the splash restores its own saved brush diameter")
+		expect(_brush.diameter == 4, "the splash keeps the tool setup")
 	)
 	step("When the user opens the first saved tab", func():
 		expect(State.activate_tab(1), "the first saved tab activates")
 	)
 	step("Then the first saved workspace restores", func():
-		expect(_brush.diameter == 7, "the first brush diameter returns")
-		expect(_paint.diameter == 5, "the first paint diameter returns")
+		expect(State.current_material == VoxelFrame.material(Color.RED), "the first material returns")
+		expect(State.symmetry_axes == 1, "the first symmetry axes return")
 	)
 	step("When the user opens the second saved tab", func():
 		expect(State.activate_tab(2), "the second saved tab activates")
 	)
 	step("Then the second saved workspace restores", func():
-		expect(_brush.diameter == 9, "the second brush diameter returns")
-		expect(_paint.diameter == 11, "the second paint diameter returns")
+		expect(State.current_material == VoxelFrame.material(Color.BLUE), "the second material returns")
+		expect(State.symmetry_axes == 2, "the second symmetry axes return")
 	)
 	step("Then the temporary files are removed", func():
 		main.set("settings_path", previous_settings)

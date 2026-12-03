@@ -11,4 +11,3 @@ var option_bar: Control
 var control_bar: Control
 var viewport: Control
 var viewport_scene: Node3D
-var workspace: Node

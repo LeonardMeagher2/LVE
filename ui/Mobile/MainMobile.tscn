@@ -1,11 +1,10 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="PackedScene" path="res://ui/MenuBar/MenuBar.tscn" id="1_menu"]
 [ext_resource type="PackedScene" path="res://ui/PalettePanel/PalettePanel.tscn" id="2_palette"]
 [ext_resource type="PackedScene" path="res://ui/Viewport/Viewport.tscn" id="3_viewport"]
 [ext_resource type="PackedScene" path="res://ui/AnimationTimeline/AnimationTimeline.tscn" id="4_dock"]
 [ext_resource type="PackedScene" path="res://ui/StatusBar/StatusBar.tscn" id="5_status"]
-[ext_resource type="Script" path="res://Globals/State/EditorWorkspace.gd" id="6_workspace"]
 [ext_resource type="Script" path="res://ui/Mobile/MainMobile.gd" id="7_mobile"]
 [ext_resource type="Texture2D" path="res://icons/paint.svg" id="8_paint"]
 [ext_resource type="Texture2D" path="res://icons/play.svg" id="9_play"]
@@ -25,10 +24,6 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("7_mobile")
 
-
-[node name="EditorWorkspace" type="Node" parent="."]
-unique_name_in_owner = true
-script = ExtResource("6_workspace")
 
 [node name="Content" type="MarginContainer" parent="."]
 layout_mode = 1

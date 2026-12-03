@@ -59,6 +59,56 @@ var symmetry_origin := DEFAULT_SYMMETRY_ORIGIN:
 		symmetry_changed.emit()
 
 
+func install() -> void:
+	session.document_deactivating.connect(_capture_workspace_aids)
+	session.document_changed.connect(_restore_workspace_aids)
+	session.workspace_capture_requested.connect(_capture_workspace_aids)
+
+
+func _capture_workspace_aids() -> void:
+	var document := session.document
+	if document == null:
+		return
+	document.edit_aids = {
+		"symmetry_axes": symmetry_axes,
+		"symmetry_origin": symmetry_origin,
+		"floor_axis": int(floor_axis),
+		"floor_index": floor_index,
+		"slice_layers": slice_layers,
+	}
+
+
+func _restore_workspace_aids() -> void:
+	var document := session.document
+	if document == null:
+		return
+	var stored: Dictionary = document.edit_aids
+	if not stored.is_empty():
+		_apply_workspace_aids(stored)
+	elif document.reset_workspace:
+		_apply_workspace_aids({})
+
+
+func _apply_workspace_aids(data: Dictionary) -> void:
+	var axes: Variant = data.get("symmetry_axes", 0)
+	symmetry_axes = int(axes) if axes is int else 0
+	var origin: Variant = data.get("symmetry_origin", DEFAULT_SYMMETRY_ORIGIN)
+	symmetry_origin = origin if origin is Vector3 else DEFAULT_SYMMETRY_ORIGIN
+	var axis: Variant = data.get("floor_axis", int(Vector3.Axis.AXIS_Y))
+	var axis_index := int(axis) if axis is int else int(Vector3.Axis.AXIS_Y)
+	match axis_index:
+		0:
+			floor_axis = Vector3.Axis.AXIS_X
+		2:
+			floor_axis = Vector3.Axis.AXIS_Z
+		_:
+			floor_axis = Vector3.Axis.AXIS_Y
+	var index: Variant = data.get("floor_index", 0)
+	floor_index = int(index) if index is int else 0
+	var layers: Variant = data.get("slice_layers", 0)
+	slice_layers = int(layers) if layers is int else 0
+
+
 func slice_first() -> int:
 	return floor_index - slice_layers
 

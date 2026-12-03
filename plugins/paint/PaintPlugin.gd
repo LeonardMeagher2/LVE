@@ -19,7 +19,7 @@ var _active := false
 func _ready() -> void:
 	name = "PaintPlugin"
 	_settings.tool_changed.connect(_on_tool_changed)
-	add_tool_bar_item(_toolbar, _settings, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 	_set_tool(_settings.tool)
 
 

@@ -109,7 +109,6 @@ func _ready() -> void:
 	context.viewport = %Viewport as Control
 	context.viewport_scene = %Viewport.get_node("%ViewportScene") as Node3D
 	context.control_bar = %Viewport.get_node("%ControlBar") as Control
-	context.workspace = %EditorWorkspace
 	State.set_context(context)
 	State.reset_plugins()
 	Input.use_accumulated_input = false

@@ -46,7 +46,8 @@ A missing `size` means no document bound.
 | `mesh_style` | Integer | Surface style. `0` uses axis-aligned blocks. `1` uses a low-poly marching-cubes surface. Optional. Older files use `0`. |
 | `lighting` | Untyped dictionary | Editor lighting settings |
 | `export` | Untyped dictionary | Export workspace settings |
-| `tools` | Untyped dictionary | Editor tool state. Optional. |
+| `material` | `PackedFloat32Array` | Active nine-float material. Optional. |
+| `editing` | Untyped dictionary | Floor, slice, and symmetry setup. Optional. |
 | `view` | Untyped dictionary | Editor view state. Optional. |
 | `camera` | Untyped dictionary | Editor camera pose. Optional. |
 | `edit_frame` | Integer | The frame that the editor shows. Optional. |
@@ -111,22 +112,12 @@ A missing workspace field keeps the current editor setup.
 Missing lighting uses the default lighting.
 A missing camera frames the document content.
 
-### `tools`
+### `material`
 
-`tools` holds one dictionary per plugin, keyed by the plugin name.
-A plugin entry holds its exported option values.
-The values must be booleans, integers, or finite floats.
-Any other value rejects the document.
-A new option type requires a new format version.
-The stamp source and pattern are not stored. They follow the document tab in memory.
+`material` holds the active nine-float material.
+A missing key keeps the current material.
 
-`tools` also holds these keys.
-
-| Key | Type | Contents |
-| --- | --- | --- |
-| `active` | String | The active toolbar id, `PluginName/ToolbarName` |
-| `material` | `PackedFloat32Array` | The active nine-float material |
-| `editing` | Untyped dictionary | The floor, slice, and symmetry setup |
+### `editing`
 
 `editing` supports these keys.
 
@@ -137,6 +128,18 @@ The stamp source and pattern are not stored. They follow the document tab in mem
 | `floor_axis` | Integer | 0 for X, 1 for Y, or 2 for Z |
 | `floor_index` | Integer | Cell index along the floor axis |
 | `slice_layers` | Integer | 0 to 8 layers on each side of the floor |
+
+A missing key keeps the current editing setup.
+
+### Legacy `tools`
+
+Older files hold the material and the editing setup under `tools`.
+The loader reads `tools.material` and `tools.editing` when the new keys are absent.
+The loader ignores `tools.active` and the plugin option entries.
+Tool options are session state.
+The file does not store them.
+They start from the defaults in the plugin `.tres` files at every application start.
+The stamp source and pattern are also not stored. They follow the document tab in memory.
 
 ### `view`
 

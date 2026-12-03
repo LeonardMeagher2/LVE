@@ -95,6 +95,28 @@ func apply_workspace_material(material: PackedFloat32Array) -> void:
 		_apply_material(material)
 
 
+func install() -> void:
+	session.document_deactivating.connect(_capture_workspace_material)
+	session.document_changed.connect(_restore_workspace_material)
+	session.workspace_capture_requested.connect(_capture_workspace_material)
+
+
+func _capture_workspace_material() -> void:
+	var document := session.document
+	if document != null:
+		document.edit_material = _current_material.duplicate()
+
+
+func _restore_workspace_material() -> void:
+	var document := session.document
+	if document == null:
+		return
+	if not document.edit_material.is_empty():
+		_apply_material(document.edit_material)
+	elif document.reset_workspace:
+		select_palette_entry(0)
+
+
 func add_material() -> void:
 	if operations.edit_busy():
 		return

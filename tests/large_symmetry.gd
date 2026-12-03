@@ -71,9 +71,7 @@ func _run() -> void:
 
 
 func _empty() -> void:
-	var previous := State.document
 	var next := VoxelDocument.new()
-	next.tool_settings = previous.tool_settings.duplicate(true)
 	State.document = next
 	frame = State.get_current_voxel_frame()
 

@@ -35,7 +35,7 @@ func _ready() -> void:
 	_state_document = State.document
 	State.document_deactivating.connect(_save_state)
 	State.document_changed.connect(_restore_state)
-	add_tool_bar_item(_toolbar, null, TOOL_ID)
+	add_tool_bar_item(_toolbar, TOOL_ID)
 	add_option_bar_item(_options)
 	activate_tool()
 
