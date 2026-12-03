@@ -29,9 +29,10 @@ jobs:
       - name: Build the native extension
         run: |
           set -e
-          python3 -m pip install --quiet --upgrade pip scons
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
           cd native
-          scons platform=linux arch=x86_64 target=template_debug -j"$(nproc)"
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=linux arch=x86_64 target=template_debug -j"$(nproc)"
 
       - name: Install Godot
         run: |
@@ -61,9 +62,10 @@ jobs:
       - name: Build the native extension
         run: |
           set -e
-          python3 -m pip install --quiet --upgrade pip scons
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
           cd native
-          scons platform=macos arch=arm64 target=template_debug -j"$(sysctl -n hw.ncpu)"
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=macos arch=arm64 target=template_debug -j"$(sysctl -n hw.ncpu)"
 
       - name: Install Godot
         run: |
@@ -93,9 +95,10 @@ jobs:
       - name: Build the native extension with sanitizers
         run: |
           set -e
-          python3 -m pip install --quiet --upgrade pip scons
+          python3 -m venv "$RUNNER_TEMP/scons-venv"
+          "$RUNNER_TEMP/scons-venv/bin/python" -m pip install --quiet --upgrade pip scons
           cd native
-          scons platform=linux arch=x86_64 target=template_debug sanitize=1 -j"$(nproc)"
+          "$RUNNER_TEMP/scons-venv/bin/scons" platform=linux arch=x86_64 target=template_debug sanitize=1 -j"$(nproc)"
 
       - name: Install Godot
         run: |
