@@ -498,6 +498,9 @@ const CaseTable &case_table() {
 			for (int index = 0; index < 4; index++) {
 				built.edge_faces[FACE_EDGES[face][index]] |= edge_faces_bits(FACE_EDGES[face][index], face);
 			}
+			// Entries 12-23 are the six face diagonals. case_loops_for emits only
+			// FACE_EDGES ids, so no loop reaches them. They stay for the diagonal
+			// branches in triangulate_loop, edge_sample and vertex_key.
 			built.edge_faces[EDGE_COUNT + face * 2] |= edge_faces_bits(0, face);
 			built.edge_faces[EDGE_COUNT + face * 2 + 1] |= edge_faces_bits(1, face);
 		}
@@ -2152,6 +2155,18 @@ private:
 	}
 
 	std::vector<int32_t> drop_opposite_duplicate_triangles(const std::vector<Vec3> &p_positions, const std::vector<int32_t> &p_ids, const std::vector<int32_t> &p_indices) const {
+		// The group key packs three ids into 21 bits each. A larger mesh would
+		// collide, so keep its triangles rather than drop the wrong pair.
+		// Ids are unique positions, so a smaller vertex array cannot overflow.
+		if (p_ids.size() >= (1 << 21)) {
+			int32_t max_id = 0;
+			for (int32_t id : p_ids) {
+				max_id = std::max(max_id, id);
+			}
+			if (max_id >= (1 << 21)) {
+				return p_indices;
+			}
+		}
 		std::unordered_map<int64_t, std::vector<int32_t>> groups;
 		const size_t triangle_count = p_indices.size() / 3;
 		for (size_t triangle = 0; triangle < triangle_count; triangle++) {
