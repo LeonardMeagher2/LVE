@@ -408,32 +408,13 @@ void box_loops(const Box &p_box, std::vector<Loop> &r_out) {
 }
 
 void ordered_cells(const std::vector<Point> &p_cells, std::vector<Point> &r_out) {
-	r_out.clear();
-	if (p_cells.empty()) {
-		return;
-	}
-	int64_t min_x = 1 << 30;
-	int64_t max_x = -(1 << 30);
-	int64_t min_y = 1 << 30;
-	for (size_t index = 0; index < p_cells.size(); index++) {
-		min_x = std::min<int64_t>(min_x, p_cells[index].x);
-		max_x = std::max<int64_t>(max_x, p_cells[index].x);
-		min_y = std::min<int64_t>(min_y, p_cells[index].y);
-	}
-	const int64_t span = max_x - min_x + 1;
-	std::vector<int64_t> keys;
-	keys.reserve(p_cells.size());
-	for (size_t index = 0; index < p_cells.size(); index++) {
-		const uint64_t row = (uint64_t)((int64_t)p_cells[index].y - min_y);
-		const uint64_t column = (uint64_t)((int64_t)p_cells[index].x - min_x);
-		keys.push_back((int64_t)(row * (uint64_t)span + column));
-	}
-	std::sort(keys.begin(), keys.end());
-	r_out.resize(keys.size());
-	for (size_t index = 0; index < keys.size(); index++) {
-		const int64_t key = keys[index];
-		r_out[index] = { (int32_t)(key % span + min_x), (int32_t)(key / span + min_y) };
-	}
+	r_out = p_cells;
+	std::sort(r_out.begin(), r_out.end(), [](const Point &p_first, const Point &p_second) {
+		if (p_first.y != p_second.y) {
+			return p_first.y < p_second.y;
+		}
+		return p_first.x < p_second.x;
+	});
 }
 
 void contour_loops(const CellSet &p_cells, const std::vector<Point> &p_order, std::vector<Loop> &r_out) {
@@ -738,6 +719,8 @@ bool triangles(const Loop &p_points, TriangulateFn p_triangulate, std::vector<in
 			boundary.insert(pair_key(x, y));
 		}
 	}
+	// The points are integer cell corners, so both float sums are exact.
+	// Fractional points would fail here and fall back to unit faces.
 	if (area != twice_area(p_points) || (int64_t)boundary.size() != (int64_t)p_points.size()) {
 		r_indices.clear();
 		return false;
