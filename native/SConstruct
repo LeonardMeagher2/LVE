@@ -17,10 +17,14 @@ if env["platform"] in ("linux", "macos", "android"):
 if env["platform"] == "windows":
     extra_cxxflags += ["/EHsc"]
 
-if os.environ.get("LVE_SANITIZE", "0") not in ("", "0"):
-    extra_cxxflags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g"]
-    extra_defines += ["ASAN_ENABLED", "UBSAN_ENABLED"]
-    env.Append(LINKFLAGS=["-fsanitize=address,undefined"])
+if os.environ.get("LVE_SANITIZE", "") != "":
+    sanitize = os.environ["LVE_SANITIZE"]
+    extra_cxxflags += ["-fsanitize=" + sanitize, "-fno-omit-frame-pointer", "-g"]
+    if "address" in sanitize:
+        extra_defines += ["ASAN_ENABLED"]
+    if "undefined" in sanitize:
+        extra_defines += ["UBSAN_ENABLED"]
+    env.Append(LINKFLAGS=["-fsanitize=" + sanitize])
 
 if extra_cxxflags or extra_defines:
     compile_env = env.Clone()
@@ -37,6 +41,7 @@ if env["platform"] == "android":
     prefix = "lib"
 
 if env["platform"] == "macos":
+    env["SHLIBPREFIX"] = ""
     target = "../bin/{}{}.framework/{}{}".format(libname, suffix, libname, suffix)
 else:
     target = "../bin/{}{}{}".format(

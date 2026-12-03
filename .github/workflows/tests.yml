@@ -82,8 +82,10 @@ jobs:
       - name: Run the native scenes
         run: '"$GODOT" --headless --path . -s res://addons/test_kit/run.gd -- $NATIVE_SCENES'
 
+  # UBSan only. Godot dlopens GDExtensions with RTLD_DEEPBIND, and the ASan
+  # runtime refuses that load. ASan needs a standalone harness around the core.
   sanitizers:
-    name: Linux sanitizers
+    name: Linux UBSan
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -94,7 +96,7 @@ jobs:
 
       - name: Build the native extension with sanitizers
         env:
-          LVE_SANITIZE: "1"
+          LVE_SANITIZE: "undefined"
         run: |
           set -e
           python3 -m venv "$RUNNER_TEMP/scons-venv"
@@ -110,15 +112,11 @@ jobs:
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64"
           echo "GODOT=$RUNNER_TEMP/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
-          echo "LD_PRELOAD=$(gcc -print-file-name=libasan.so)" >> "$GITHUB_ENV"
 
       - name: Import the project
-        env:
-          ASAN_OPTIONS: detect_leaks=0
         run: '"$GODOT" --headless --path . --import'
 
-      - name: Run the native scenes under ASan and UBSan
+      - name: Run the native scenes under UBSan
         env:
-          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: '"$GODOT" --headless --path . -s res://addons/test_kit/run.gd -- $NATIVE_SCENES'
