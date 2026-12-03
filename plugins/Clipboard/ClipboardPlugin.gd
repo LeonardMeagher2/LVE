@@ -58,7 +58,7 @@ class ClipboardCopyJob extends StampCopyJob:
 			var erased := VoxelFrame.material(Color.TRANSPARENT)
 			for cell_position in _colors:
 				changes.add(cell_position, erased)
-				if changes.cell_count % 4096 == 0 and not checkpoint(changes.cell_count):
+				if changes.write_count % 4096 == 0 and not checkpoint(changes.write_count):
 					return
 			changed_chunks = source_frame.set_change_set(changes, self)
 

@@ -11,7 +11,7 @@ var materials := PackedFloat32Array()
 var locations := PackedInt32Array()
 var slots: Array[PackedInt32Array] = []
 var ids: Array[PackedInt32Array] = []
-var cell_count := 0
+var write_count := 0
 
 var _chunk_index := {}
 var _material_index := {}
@@ -23,7 +23,7 @@ func _init() -> void:
 
 
 func is_empty() -> bool:
-	return cell_count == 0
+	return write_count == 0
 
 
 func chunk_count() -> int:
@@ -146,7 +146,7 @@ func _merge_offsets(result_locations: PackedInt32Array, result_slots: Array, res
 		else:
 			slots[existing].append_array(chunk_slots)
 			ids[existing].append_array(chunk_ids)
-	cell_count += count
+	write_count += count
 
 
 func _occupancy_arrays(frame: VoxelFrame) -> Array:
@@ -171,7 +171,7 @@ func _append(cell_position: Vector3i, material_id_value: int) -> void:
 	var local_z := cell_position.z - (chunk.z << CHUNK_SHIFT)
 	slots[index].append(local_x + (local_y << CHUNK_SHIFT) + (local_z << (CHUNK_SHIFT * 2)))
 	ids[index].append(material_id_value)
-	cell_count += 1
+	write_count += 1
 
 
 func _material_id(cell_material: PackedFloat32Array) -> int:

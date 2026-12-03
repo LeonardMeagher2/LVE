@@ -946,7 +946,7 @@ func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_m
 		edit_job.checkpoint(completed)
 	_profile_set_cells_calls += 1
 	_profile_set_cells_us += Time.get_ticks_usec() - started
-	_profile_cell_writes += changes.cell_count
+	_profile_cell_writes += changes.write_count
 	return changed_chunks
 
 

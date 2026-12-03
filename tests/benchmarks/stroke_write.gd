@@ -57,7 +57,7 @@ func _measure() -> void:
 		samples.sort()
 		applied_us = samples[samples.size() / 2]
 		print("MEASURE stroke_write shape: diameter %d offsets %d cells %d centers %d build %d us" % [
-			DIAMETER, _offsets.size(), changes.cell_count, CENTERS, build_us,
+			DIAMETER, _offsets.size(), changes.write_count, CENTERS, build_us,
 		])
 		print("MEASURE stroke_write native=%s apply: min %d us median %d us max %d us" % [
 			str(LVENativeKernels.available()), samples[0], applied_us, samples[samples.size() - 1],
@@ -129,7 +129,7 @@ func _measure_brush_job() -> void:
 		var started := Time.get_ticks_usec()
 		job.run()
 		samples.append(Time.get_ticks_usec() - started)
-		cell_count = job.cell_changes.cell_count
+		cell_count = job.cell_changes.write_count
 	samples.sort()
 	print("MEASURE stroke_write brushjob: cells %d min %d us median %d us max %d us" % [
 		cell_count, samples[0], samples[samples.size() / 2], samples[samples.size() - 1],

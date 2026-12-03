@@ -154,7 +154,7 @@ class PreviewJob extends VoxelFrame.EditJob:
 						else:
 							uniform_holds = false
 				changes.add(cell_position, cell_material)
-			if changes.cell_count % 4096 == 0 and not checkpoint(changes.cell_count):
+			if changes.write_count % 4096 == 0 and not checkpoint(changes.write_count):
 				return
 		var frame := VoxelFrame.new()
 		frame.set_change_set(changes, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)

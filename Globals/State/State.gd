@@ -71,7 +71,7 @@ class EraseJob extends VoxelFrame.EditJob:
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
 				return
-		stage("Erasing selection", changes.cell_count)
+		stage("Erasing selection", changes.write_count)
 		changed_chunks = edited_frame.set_change_set(changes, self, erased_material)
 
 

@@ -150,7 +150,7 @@ class BrushJob extends VoxelFrame.EditJob:
 				built = change_set.add_offset_ids(offset_triples, center_triples, offset_ids, existing_frame, checkpoint_callable)
 			if not built:
 				return
-			stage("Applying brush", change_set.cell_count)
+			stage("Applying brush", change_set.write_count)
 			if checkpoint(0):
 				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
 			return
@@ -186,7 +186,7 @@ class BrushJob extends VoxelFrame.EditJob:
 					until_checkpoint = 4096
 					if not checkpoint(completed):
 						return
-		stage("Applying brush", change_set.cell_count)
+		stage("Applying brush", change_set.write_count)
 		if centers_are_final:
 			if surface_only and edit_context != null:
 				var expanded := edit_context.expand(change_set.to_dictionary(), edited_frame, paint_existing, null, self, true)
