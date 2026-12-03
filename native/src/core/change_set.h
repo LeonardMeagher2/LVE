@@ -44,10 +44,7 @@ struct ChangeSetResult {
 	int32_t changed_min[3] = { 0, 0, 0 };
 	int32_t changed_max[3] = { 0, 0, 0 };
 	bool shared = false;
-	bool dense = false;
 	std::vector<int32_t> grid;
-	std::vector<int32_t> sparse_slots;
-	std::vector<int32_t> sparse_values;
 	std::vector<float> materials;
 };
 

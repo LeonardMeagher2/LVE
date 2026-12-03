@@ -47,7 +47,7 @@ bool grid_has(const std::unordered_map<LocationKey, int, LocationKeyHash> &p_chu
 	const int32_t local_y = p_cell[1] - chunk_y * CHUNK_SIZE;
 	const int32_t local_z = p_cell[2] - chunk_z * CHUNK_SIZE;
 	const int32_t slot = local_x + CHUNK_SIZE * (local_y + CHUNK_SIZE * local_z);
-	if (chunk.grid != nullptr) {
+	if (chunk.grid != nullptr && chunk.grid_size > 0) {
 		return chunk.grid[slot] > 0;
 	}
 	int64_t low = 0;

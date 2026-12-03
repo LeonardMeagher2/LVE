@@ -867,6 +867,9 @@ Mesh merge_planar(const Mesh &p_mesh, double p_cosine, double p_plane_limit) {
 			const int32_t triangle = region[index];
 			const Vec3i key = triangle_key(welded.indices[(size_t)triangle * 3], welded.indices[(size_t)triangle * 3 + 1], welded.indices[(size_t)triangle * 3 + 2]);
 			auto found = live_keys.find(key);
+			if (found == live_keys.end()) {
+				continue;
+			}
 			found->second -= 1;
 			if (found->second <= 0) {
 				live_keys.erase(found);

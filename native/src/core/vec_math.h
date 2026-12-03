@@ -14,22 +14,22 @@ struct Vec2 {
 };
 
 struct Vec3 {
-	float x;
-	float y;
-	float z;
+	float x = 0.0f;
+	float y = 0.0f;
+	float z = 0.0f;
 };
 
 struct Vec3i {
-	int32_t x;
-	int32_t y;
-	int32_t z;
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t z = 0;
 };
 
 struct Col {
-	float r;
-	float g;
-	float b;
-	float a;
+	float r = 0.0f;
+	float g = 0.0f;
+	float b = 0.0f;
+	float a = 0.0f;
 };
 
 inline Vec2 vec2(float p_x, float p_y) {

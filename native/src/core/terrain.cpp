@@ -399,7 +399,7 @@ bool terrain_smooth_fields(
 	if (p_offsets == nullptr || p_weights == nullptr || p_bases == nullptr || p_field_count < 0 || p_offset_count < 0) {
 		return false;
 	}
-	if (p_selection_count > 0 && p_selection == nullptr) {
+	if (p_selection_count < 0 || p_selection_count % 3 != 0 || (p_selection_count > 0 && p_selection == nullptr)) {
 		return false;
 	}
 	if (p_bounded_axes != 0 && (p_bounds_min == nullptr || p_bounds_max == nullptr)) {
@@ -484,7 +484,10 @@ bool terrain_sample_map(const TerrainSampleArgs &p_args) {
 			p_args.fields == nullptr || p_args.field_masks == nullptr ||
 			p_args.disk_u == nullptr || p_args.disk_v == nullptr || p_args.disk_weights == nullptr ||
 			p_args.none_cell == nullptr || p_args.origin_twice == nullptr ||
-			p_args.rows == nullptr || p_args.new_bases == nullptr || p_args.done == nullptr) {
+			p_args.rows == nullptr || p_args.new_bases == nullptr || p_args.done == nullptr ||
+			(p_args.known_count > 0 && p_args.known == nullptr) ||
+			(p_args.known_key_count > 0 && p_args.known_keys == nullptr) ||
+			(p_args.base_count > 0 && p_args.bases == nullptr)) {
 		return false;
 	}
 	if (p_args.field_count < 0 || p_args.field_count > 64 || p_args.disk_count < 0 ||
@@ -825,7 +828,7 @@ bool terrain_build_steps(
 	if (p_anchors == nullptr || p_surfaces == nullptr || p_seeds == nullptr || p_normals == nullptr || p_steps == nullptr || p_none == nullptr) {
 		return false;
 	}
-	if (p_selection_count > 0 && p_selection == nullptr) {
+	if (p_selection_count < 0 || p_selection_count % 3 != 0 || (p_selection_count > 0 && p_selection == nullptr)) {
 		return false;
 	}
 	if (p_bounded_axes != 0 && (p_bounds_min == nullptr || p_bounds_max == nullptr)) {

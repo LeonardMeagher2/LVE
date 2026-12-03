@@ -282,7 +282,6 @@ bool apply_change_set(const ChangeSetChunk &p_chunk, ChangeSetResult &r_result) 
 		r_result.face_bits = extent_bits(min_cell, max_cell);
 		r_result.occupancy_increments = p_chunk.occupied == CHANGESET_CELLS ? 0 : 1;
 		r_result.shared = true;
-		r_result.dense = true;
 		return true;
 	}
 
@@ -402,7 +401,6 @@ bool apply_change_set(const ChangeSetChunk &p_chunk, ChangeSetResult &r_result) 
 		}
 	}
 	r_result.shared = p_chunk.shared || uniform_partial;
-	r_result.dense = true;
 	r_result.grid = std::move(grid);
 	r_result.materials = std::move(out_materials);
 	return true;

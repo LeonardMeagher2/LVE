@@ -314,7 +314,10 @@ inline std::vector<int32_t> ear_triangulation(const Fan &p_fan, int p_count, Fan
 }  // namespace detail
 
 inline std::vector<int32_t> fan_triangulate(const Fan &p_fan, int p_count, FanVerdict &r_verdict) {
-	if (p_count <= 3) {
+	if (p_count < 3) {
+		return {};
+	}
+	if (p_count == 3) {
 		if (!fan_cut(p_fan, 0, 1, 2, r_verdict)) {
 			return {};
 		}
