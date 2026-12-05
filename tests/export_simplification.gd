@@ -79,10 +79,10 @@ func _run() -> void:
 		if imported_scene == null:
 			return
 		var mesh := _mesh(1)
-		expect(_index_count(mesh) == 36, "the two-color cube merges each face across its color border")
+		expect(_index_count(mesh) == 60, "the two-color cube splits each face at its color border")
 		print("MEASURE export_simplification: two_color_uv_vertices=%d two_color_geometry_vertices=%d" % [_uv_vertex_count(mesh), _geometry_vertex_count(mesh)])
-		expect(_uv_vertex_count(mesh) == 24, "the two-color cube keeps one UV vertex per face corner")
-		expect(_geometry_vertex_count(mesh) == 8, "the two-color cube keeps eight geometry positions")
+		expect(_uv_vertex_count(mesh) == 32, "the two-color cube keeps one UV vertex per split face corner")
+		expect(_geometry_vertex_count(mesh) == 12, "the two-color cube keeps one position per split face corner")
 		expect(raw_meshes.size() == 4, "all frames retain their raw import meshes")
 		if raw_meshes.size() != 4:
 			return

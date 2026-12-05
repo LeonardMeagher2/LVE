@@ -2113,7 +2113,7 @@ func _export_model(args: Dictionary) -> Dictionary:
 		for tag_data in State.document.tags:
 			names.append(tag_data.name)
 	var settings := {"tag": tag}
-	for key in ["center", "smooth_normals", "unlit"]:
+	for key in ["center", "smooth_normals", "unlit", "textured"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
 	_ensure_output_folder(path)

@@ -25,6 +25,13 @@ struct Vec3i {
 	int32_t z = 0;
 };
 
+struct Vec4i {
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t z = 0;
+	int32_t w = 0;
+};
+
 struct Col {
 	float r = 0.0f;
 	float g = 0.0f;
@@ -44,6 +51,11 @@ inline Vec3 vec3(float p_x, float p_y, float p_z) {
 
 inline Vec3i vec3i(int32_t p_x, int32_t p_y, int32_t p_z) {
 	Vec3i value = { p_x, p_y, p_z };
+	return value;
+}
+
+inline Vec4i vec4i(int32_t p_x, int32_t p_y, int32_t p_z, int32_t p_w) {
+	Vec4i value = { p_x, p_y, p_z, p_w };
 	return value;
 }
 
@@ -67,6 +79,7 @@ inline Vec3i operator+(Vec3i p_a, Vec3i p_b) { return vec3i(p_a.x + p_b.x, p_a.y
 inline Vec3i operator-(Vec3i p_a, Vec3i p_b) { return vec3i(p_a.x - p_b.x, p_a.y - p_b.y, p_a.z - p_b.z); }
 inline Vec3i operator*(Vec3i p_a, int32_t p_b) { return vec3i(p_a.x * p_b, p_a.y * p_b, p_a.z * p_b); }
 inline bool operator==(Vec3i p_a, Vec3i p_b) { return p_a.x == p_b.x && p_a.y == p_b.y && p_a.z == p_b.z; }
+inline bool operator==(Vec4i p_a, Vec4i p_b) { return p_a.x == p_b.x && p_a.y == p_b.y && p_a.z == p_b.z && p_a.w == p_b.w; }
 
 inline Col operator+(Col p_a, Col p_b) { return col4(p_a.r + p_b.r, p_a.g + p_b.g, p_a.b + p_b.b, p_a.a + p_b.a); }
 inline Col operator*(Col p_a, float p_b) { return col4(p_a.r * p_b, p_a.g * p_b, p_a.b * p_b, p_a.a * p_b); }
@@ -160,6 +173,23 @@ struct Vec3iHash {
 
 struct Vec3iEqual {
 	bool operator()(const Vec3i &p_first, const Vec3i &p_second) const {
+		return p_first == p_second;
+	}
+};
+
+struct Vec4iHash {
+	size_t operator()(const Vec4i &p_key) const {
+		uint64_t hash = 1469598103934665603ull;
+		hash = (hash ^ (uint32_t)p_key.x) * 1099511628211ull;
+		hash = (hash ^ (uint32_t)p_key.y) * 1099511628211ull;
+		hash = (hash ^ (uint32_t)p_key.z) * 1099511628211ull;
+		hash = (hash ^ (uint32_t)p_key.w) * 1099511628211ull;
+		return (size_t)hash;
+	}
+};
+
+struct Vec4iEqual {
+	bool operator()(const Vec4i &p_first, const Vec4i &p_second) const {
 		return p_first == p_second;
 	}
 };

@@ -318,7 +318,7 @@ flowchart TD
 
 ## 5. Export
 
-Three exporters share the kernels. The GLTF path meshes each frame in C++ and then simplifies it. It has two mesh styles, and `State.document.mesh_style` selects one. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
+Three exporters share the kernels. The GLTF path meshes each frame in C++ and then simplifies it. It has two mesh styles, and `State.document.mesh_style` selects one. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
 
 The turntable count comes from the sheet settings. With the turntable off, `ExportPlugin._view_count` returns 1. With it on, `_view_count` clamps the count to `MIN_VIEWS` 2 through `MAX_VIEWS` 64. The sprite sheet and the GIF read `views` from the settings dictionary and reject only a count below 1.
 
@@ -375,7 +375,9 @@ Only the blocky style passes through `_finish`. Its groups come from the pressed
 
 The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. Both styles reach that pass.
 
-`_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass.
+`_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass. `simplify.cpp` welds by position and material id, so the planar merge never joins two materials.
+
+When `textured` is false, both styles use one atlas texel per material. The blocky path projects each plane by full material and adds a one-texel patch for each material. The marching path maps each chunk material to the same shared atlas. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
 ### 5.2 GIF
 

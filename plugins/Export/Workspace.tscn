@@ -17,6 +17,7 @@
 [ext_resource type="Texture2D" uid="uid://daustgyl361sn" path="res://icons/metallic.svg" id="32_specular"]
 [ext_resource type="PackedScene" uid="uid://kxi223occ3vl" path="res://ui/ValueButton/ValueButton.tscn" id="33_value"]
 [ext_resource type="Texture2D" uid="uid://xdayct6rqacj" path="res://icons/view.svg" id="34_eye"]
+[ext_resource type="Texture2D" uid="uid://cu3f44nmx6uym" path="res://icons/texture.svg" id="35_texture"]
 
 [sub_resource type="Gradient" id="Gradient_light"]
 offsets = PackedFloat32Array(0, 1)
@@ -88,10 +89,22 @@ button_pressed = false
 icon = ExtResource("5_center")
 icon_alignment = 1
 
-[node name="Export" type="Button" parent="Panels/ModelPanel/Margin/Model" unique_id=825351864]
+[node name="ExportRow" type="HBoxContainer" parent="Panels/ModelPanel/Margin/Model"]
 layout_mode = 2
+
+[node name="Export" type="Button" parent="Panels/ModelPanel/Margin/Model/ExportRow" unique_id=825351864]
+layout_mode = 2
+size_flags_horizontal = 3
 tooltip_text = "Export the model and animation as glTF or GLB"
 text = "glTF / GLB"
+
+[node name="Texture" type="Button" parent="Panels/ModelPanel/Margin/Model/ExportRow"]
+layout_mode = 2
+tooltip_text = "Bake the full chart atlas. Turn this off to use one atlas texel per material with split geometry."
+toggle_mode = true
+button_pressed = true
+icon = ExtResource("35_texture")
+icon_alignment = 1
 
 [node name="SheetPanel" type="PanelContainer" parent="Panels" unique_id=1049554079]
 layout_mode = 2
