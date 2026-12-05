@@ -203,7 +203,7 @@ func _restore_export_settings() -> void:
 	_maps_button.set_pressed_no_signal(false)
 	_specular_intensity.set_value_no_signal(saved.get("specular_intensity", 1.0))
 	_model.get_node("AnimationRow/Center").set_pressed_no_signal(saved.get("center", false))
-	_texture_button.set_pressed_no_signal(saved.get("textured", true))
+	_texture_button.set_pressed_no_signal(saved.get("textured", false))
 	var lighting: Dictionary = saved.get("lighting", _default_lighting)
 	_model_scene.set_lighting_settings(lighting)
 	_pending_export_camera = saved.get("camera", {}).duplicate()

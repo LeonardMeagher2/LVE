@@ -377,7 +377,7 @@ The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs
 
 `_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass. `simplify.cpp` welds by position and material id, so the planar merge never joins two materials.
 
-When `textured` is false, both styles use one atlas texel per material. The blocky path projects each plane by full material and adds a one-texel patch for each material. The marching path maps each chunk material to the same shared atlas. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
+When `textured` is false, which is the default, both styles use one atlas texel per material. The blocky path projects each plane by full material and adds a one-texel patch for each material. The marching path maps each chunk material to the same shared atlas. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
 ### 5.2 GIF
 

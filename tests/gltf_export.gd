@@ -57,9 +57,10 @@ func _run() -> void:
 		expect(not exporter._dialog.visible, "opening the workspace starts with previews and settings")
 		var texture_toggle: Button = exporter._model.get_node("ExportRow/Texture")
 		expect(texture_toggle.icon != null and texture_toggle.toggle_mode, "the model row has an icon texture toggle")
-		expect(texture_toggle.button_pressed, "the textured export is on by default")
+		expect(not texture_toggle.button_pressed, "the baked atlas is off by default")
 		expect(texture_toggle.get_parent() == exporter._model.get_node("ExportRow/Export").get_parent(), "the texture toggle sits beside the glTF button")
 		expect(texture_toggle.get_index() < exporter._model.get_node("ExportRow/Export").get_index(), "the texture toggle sits left of the glTF button")
+		texture_toggle.button_pressed = true
 		exporter._model.get_node("ExportRow/Export").pressed.emit()
 		var dialog: FileDialog = exporter._dialog
 		expect(dialog.visible, "the export button opens the export dialog")

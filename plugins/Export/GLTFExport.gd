@@ -1360,7 +1360,7 @@ func export_gltf(path: String, center_origin := true, tag_index := -1, overrides
 	job.center_origin = center_origin
 	job.smooth_normals = bool(overrides.get("smooth_normals", State.document.smooth_normals))
 	job.unlit = bool(overrides.get("unlit", false))
-	job.textured = bool(overrides.get("textured", State.document.export_settings.get("textured", true)))
+	job.textured = bool(overrides.get("textured", State.document.export_settings.get("textured", false)))
 	job.mesh_style = State.document.mesh_style
 	var selected_tag := State.document.get_tag(tag_index)
 	var first := selected_tag.from if selected_tag else 0

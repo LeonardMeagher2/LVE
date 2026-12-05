@@ -39,7 +39,7 @@ func _run() -> void:
 	)
 	var started := Time.get_ticks_msec()
 	var exporter := plugin("ExportPlugin")
-	export_error = await exporter.export_gltf(OUTPUT)
+	export_error = await exporter.export_gltf_settings(OUTPUT, {"textured": true})
 	step("When the final asset is imported", func():
 		expect(export_error == OK, "the simplified asset exports successfully")
 		var document := GLTFDocument.new()

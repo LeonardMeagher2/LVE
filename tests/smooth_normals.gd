@@ -152,7 +152,7 @@ func _run() -> void:
 		_expect_source_colors()
 	)
 	exporter._model.get_node("AnimationRow/Center").button_pressed = true
-	export_error = await exporter.export_gltf(MODEL_PATH)
+	export_error = await exporter.export_gltf_settings(MODEL_PATH, {"center": true, "textured": true})
 	step("Then glTF preserves smooth normals and valid geometry", func():
 		expect(export_error == OK, "the smooth model exports successfully")
 		var document := GLTFDocument.new()
