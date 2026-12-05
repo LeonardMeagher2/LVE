@@ -412,13 +412,14 @@ Vec3i triangle_key(int32_t p_first, int32_t p_second, int32_t p_third) {
 }
 
 Mesh weld_positions(const Mesh &p_mesh) {
-	std::unordered_map<Vec3i, int32_t, Vec3iHash, Vec3iEqual> lookup;
+	std::unordered_map<Vec4i, int32_t, Vec4iHash, Vec4iEqual> lookup;
 	std::vector<int32_t> counts;
 	std::vector<int32_t> canonical(p_mesh.positions.size(), 0);
 	Mesh out;
 	const bool wants_colors = p_mesh.colors.size() == p_mesh.positions.size();
 	for (size_t vertex = 0; vertex < p_mesh.positions.size(); vertex++) {
-		const Vec3i key = position_key(p_mesh.positions[vertex]);
+		const Vec3i position = position_key(p_mesh.positions[vertex]);
+		const Vec4i key = vec4i(position.x, position.y, position.z, p_mesh.materials[vertex]);
 		auto found = lookup.find(key);
 		if (found == lookup.end()) {
 			const int32_t target = (int32_t)out.positions.size();

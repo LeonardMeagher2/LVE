@@ -190,7 +190,8 @@ static func _protect_groups(groups: Dictionary, checkpoint: Callable, parallel :
 			return {}
 		group.raw_loops = result[0]
 		group.unit_loops = int(result[1]) == group.cells.size() * 4
-		protected_planes[group.plane] = {}
+		if not protected_planes.has(group.plane):
+			protected_planes[group.plane] = {}
 		var positions: Dictionary = result[2]
 		for dbl: Vector3i in positions:
 			protected_positions[dbl] = true

@@ -33,6 +33,7 @@ class ExportJob extends VoxelFrame.EditJob:
 	var center_origin := true
 	var smooth_normals := false
 	var unlit := false
+	var textured := true
 	var mesh_style := 0
 	var frame_diff: VoxelFrameDiff
 	var static_cache := {}
@@ -64,7 +65,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		for frame in frames:
 			total += frame.chunks.size()
 		stage("Building export meshes", total)
-		if frames.size() > 1:
+		if textured and frames.size() > 1:
 			stage("Comparing animation frames", -1)
 			var diff_started := Time.get_ticks_usec()
 			frame_diff = FRAME_DIFF.new()
@@ -75,12 +76,16 @@ class ExportJob extends VoxelFrame.EditJob:
 		shared_atlas = ATLAS.new()
 		shared_atlas.profile = profile
 		shared_atlas.thread_budget = thread_budget
-		shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
-		shared_atlas.compress_uniform = mesh_style == 0
+		if textured:
+			shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
+			shared_atlas.compress_uniform = mesh_style == 0
+		else:
+			shared_atlas.padding = 1
+			shared_atlas.compress_uniform = true
 		var completed := 0
 		var min_position := Vector3(INF, INF, INF)
 		var max_position := Vector3(-INF, -INF, -INF)
-		var uv_vertex_count := 0
+		var vertex_count := 0
 		var pending: Array = []
 		for frame_index in frames.size():
 			var frame := frames[frame_index]
@@ -88,7 +93,7 @@ class ExportJob extends VoxelFrame.EditJob:
 				pending.append({"frame": frame, "frame_index": frame_index, "entries": _marching_entries(frame, frame_index == 0)})
 				completed += frame.chunks.size()
 				continue
-			if frame_diff != null:
+			if textured and frame_diff != null:
 				if blocky_stable_mesh.is_empty():
 					var stable_started := Time.get_ticks_usec()
 					var stable_mesh := _build_blocky_mesh(_stable_blocky_frame(frame))
@@ -132,79 +137,126 @@ class ExportJob extends VoxelFrame.EditJob:
 			_simplify_pending_frames(pending)
 			for payload: Dictionary in pending:
 				_merge_marching_frame(payload)
-				_prepare_chart_frame(payload)
 				if error != OK:
 					return
-			_bake_chart_frames(pending)
-			for payload: Dictionary in pending:
-				var bounds := _commit_chart_frame(payload)
-				if error != OK:
-					return
-				min_position = min_position.min(bounds[0])
-				max_position = max_position.max(bounds[1])
-				uv_vertex_count += bounds[2]
-			pending = []
-		checkpoint(completed)
-		for frame_index in frame_surfaces.size():
-			if mesh_style == 1:
-				continue
-			stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
-			var chart_started := Time.get_ticks_usec()
-			var baked: Array
-			if frame_diff != null:
-				var static_key := _stable_key(blocky_stable_mesh[Mesh.ARRAY_VERTEX], blocky_stable_mesh[Mesh.ARRAY_INDEX])
-				var use_cached: bool = not blocky_chart_cache.is_empty() and blocky_chart_cache.get("key") == static_key
-				if use_cached:
-					blocky_chart_reuses += 1
-				else:
-					if not blocky_chart_cache.is_empty():
-						push_warning("LVE: the static blocky surface changed at frame %d" % frame_index)
-					blocky_chart_builds += 1
-					var stable_welded := _weld_frame(blocky_stable_mesh, frame_index)
-					var static_baked := _blocky_charts(stable_welded, frames[frame_index])
+			if textured:
+				for payload: Dictionary in pending:
+					_prepare_chart_frame(payload)
 					if error != OK:
 						return
-					_cache_chart_block(static_baked, static_key)
-				var dynamic_welded := _weld_frame(frame_surfaces[frame_index], frame_index)
-				var dynamic_baked := _blocky_charts(dynamic_welded, frames[frame_index])
+				_bake_chart_frames(pending)
+				for payload: Dictionary in pending:
+					var bounds := _commit_chart_frame(payload)
+					if error != OK:
+						return
+					min_position = min_position.min(bounds[0])
+					max_position = max_position.max(bounds[1])
+					vertex_count += bounds[2]
+			else:
+				for payload: Dictionary in pending:
+					var arrays := _palette_marching_arrays(payload)
+					for position: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+						min_position = min_position.min(position)
+						max_position = max_position.max(position)
+					frame_surfaces.append(arrays)
+					vertex_count += arrays[Mesh.ARRAY_VERTEX].size()
+			pending = []
+		checkpoint(completed)
+		if textured:
+			for frame_index in frame_surfaces.size():
+				if mesh_style == 1:
+					continue
+				stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
+				var chart_started := Time.get_ticks_usec()
+				var baked: Array
+				if frame_diff != null:
+					var static_key := _stable_key(blocky_stable_mesh[Mesh.ARRAY_VERTEX], blocky_stable_mesh[Mesh.ARRAY_INDEX])
+					var use_cached: bool = not blocky_chart_cache.is_empty() and blocky_chart_cache.get("key") == static_key
+					if use_cached:
+						blocky_chart_reuses += 1
+					else:
+						if not blocky_chart_cache.is_empty():
+							push_warning("LVE: the static blocky surface changed at frame %d" % frame_index)
+						blocky_chart_builds += 1
+						var stable_welded := _weld_frame(blocky_stable_mesh, frame_index)
+						var static_baked := _blocky_charts(stable_welded, frames[frame_index])
+						if error != OK:
+							return
+						_cache_chart_block(static_baked, static_key)
+					var dynamic_welded := _weld_frame(frame_surfaces[frame_index], frame_index)
+					var dynamic_baked := _blocky_charts(dynamic_welded, frames[frame_index])
+					if error != OK:
+						return
+					baked = _combine_chart_arrays(blocky_chart_cache, dynamic_baked)
+				else:
+					var weld_started := Time.get_ticks_usec()
+					var welded := _weld_frame(frame_surfaces[frame_index], frame_index)
+					_profile_add("blocky_weld", weld_started)
+					if welded.is_empty():
+						return
+					baked = _blocky_charts(welded, frames[frame_index])
+					if error != OK:
+						return
+				if frame_diff != null and smooth_normals:
+					_apply_blocky_normals(baked, frames[frame_index])
+				frame_surfaces[frame_index] = baked
+				_profile_add("chart", chart_started)
+				vertex_count += baked[Mesh.ARRAY_VERTEX].size()
+			if not frame_surfaces.is_empty():
+				stage("Baking export atlas", -1)
+				var bake_started := Time.get_ticks_usec()
+				error = shared_atlas.bake(checkpoint)
+				_profile_add("bake", bake_started)
 				if error != OK:
 					return
-				baked = _combine_chart_arrays(blocky_chart_cache, dynamic_baked)
-			else:
+				for arrays in frame_surfaces:
+					var uv_started := Time.get_ticks_usec()
+					var uvs_finished := SURFACE.finish_shared_uvs(arrays, shared_atlas, checkpoint)
+					_profile_add("uv", uv_started)
+					if not uvs_finished:
+						error = ERR_UNAVAILABLE
+						return
+				shared_material = _create_export_material(shared_atlas, BaseMaterial3D.TEXTURE_FILTER_LINEAR if mesh_style == 1 and smooth_normals else BaseMaterial3D.TEXTURE_FILTER_NEAREST)
+		else:
+			for frame_index in frame_surfaces.size():
+				if mesh_style == 1:
+					continue
+				stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
 				var weld_started := Time.get_ticks_usec()
 				var welded := _weld_frame(frame_surfaces[frame_index], frame_index)
 				_profile_add("blocky_weld", weld_started)
 				if welded.is_empty():
 					return
-				baked = _blocky_charts(welded, frames[frame_index])
+				var surface := SURFACE.new()
+				var palette_started := Time.get_ticks_usec()
+				surface.build_palette(welded, frames[frame_index], shared_atlas, checkpoint, smooth_normals)
+				_profile_add("blocky_project", palette_started)
+				error = surface.error
 				if error != OK:
 					return
-			if frame_diff != null and smooth_normals:
-				_apply_blocky_normals(baked, frames[frame_index])
-			frame_surfaces[frame_index] = baked
-			_profile_add("chart", chart_started)
-			uv_vertex_count += baked[Mesh.ARRAY_VERTEX].size()
-		if not frame_surfaces.is_empty():
-			stage("Baking export atlas", -1)
-			var bake_started := Time.get_ticks_usec()
-			error = shared_atlas.bake(checkpoint)
-			_profile_add("bake", bake_started)
-			if error != OK:
-				return
-			for arrays in frame_surfaces:
-				var uv_started := Time.get_ticks_usec()
-				var uvs_finished := SURFACE.finish_shared_uvs(arrays, shared_atlas, checkpoint)
-				_profile_add("uv", uv_started)
-				if not uvs_finished:
-					error = ERR_UNAVAILABLE
+				frame_surfaces[frame_index] = surface.arrays
+				vertex_count += surface.arrays[Mesh.ARRAY_VERTEX].size()
+			if not frame_surfaces.is_empty():
+				stage("Baking export atlas", -1)
+				var bake_started := Time.get_ticks_usec()
+				error = shared_atlas.bake(checkpoint)
+				_profile_add("bake", bake_started)
+				if error != OK:
 					return
-			shared_material = _create_export_material(shared_atlas, BaseMaterial3D.TEXTURE_FILTER_LINEAR if mesh_style == 1 and smooth_normals else BaseMaterial3D.TEXTURE_FILTER_NEAREST)
-		if uv_vertex_count == 0:
+				for arrays in frame_surfaces:
+					var uv_started := Time.get_ticks_usec()
+					var uvs_finished := SURFACE.finish_shared_uvs(arrays, shared_atlas, checkpoint)
+					_profile_add("uv", uv_started)
+					if not uvs_finished:
+						error = ERR_UNAVAILABLE
+						return
+				shared_material = _create_export_material(shared_atlas, BaseMaterial3D.TEXTURE_FILTER_NEAREST)
+		if vertex_count == 0:
 			return
 		var center := (min_position + max_position) * 0.5
 		if not center_origin:
 			center = Vector3.ZERO
-		stage("Centering export meshes", uv_vertex_count)
+		stage("Centering export meshes", vertex_count)
 		completed = 0
 		for arrays in frame_surfaces:
 			var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -215,6 +267,11 @@ class ExportJob extends VoxelFrame.EditJob:
 					return
 			arrays[Mesh.ARRAY_VERTEX] = positions
 		checkpoint(completed)
+		stage("Validating export meshes", vertex_count)
+		for arrays in frame_surfaces:
+			if not _compact_frame(arrays):
+				error = ERR_INVALID_DATA
+				return
 		if profile:
 			var parts := PackedStringArray()
 			for key in ["diff", "raw", "blocky", "weld", "split", "static", "dynamic", "combine", "reference", "blocky_weld", "blocky_project", "blocky_chart", "chart", "bake", "uv"]:
@@ -357,6 +414,25 @@ class ExportJob extends VoxelFrame.EditJob:
 					positions.append(position + origin)
 				normals.append_array(shape[1])
 				colors.append_array(shape[2])
+				if textured:
+					vertex_materials.resize(vertex_materials.size() + source_positions.size())
+				else:
+					var source_materials: PackedInt32Array = shape[4]
+					var material_table: PackedFloat32Array = shape[5]
+					if source_materials.size() != source_positions.size():
+						vertex_materials.resize(vertex_materials.size() + source_positions.size())
+					else:
+						var local_to_global := {}
+						for source_material: int in source_materials:
+							var material_id: int = local_to_global.get(source_material, -1)
+							if material_id < 0:
+								var row := material_table.slice(source_material * VoxelFrame.MATERIAL_STRIDE, (source_material + 1) * VoxelFrame.MATERIAL_STRIDE)
+								material_id = shared_atlas.add_patch(row, Vector2i.ONE, checkpoint)
+								if material_id < 0:
+									error = ERR_UNAVAILABLE
+									return
+								local_to_global[source_material] = material_id
+							vertex_materials.append(material_id)
 				var source_indices: PackedInt32Array = shape[3]
 				for triangle_index: int in source_indices:
 					indices.append(first_vertex + triangle_index)
@@ -410,6 +486,8 @@ class ExportJob extends VoxelFrame.EditJob:
 		var reference_positions: PackedVector3Array = payload["reference_positions"]
 		var positions: PackedVector3Array = dynamic_mesh[0]
 		var normals: PackedVector3Array = dynamic_mesh[1]
+		var colors: PackedColorArray = dynamic_mesh[2]
+		var vertex_materials: PackedInt32Array = dynamic_mesh[3]
 		var indices: PackedInt32Array = dynamic_mesh[4]
 		var stable_triangles := PackedByteArray()
 		var static_mesh: Array = []
@@ -424,11 +502,13 @@ class ExportJob extends VoxelFrame.EditJob:
 			_profile_add("combine", combine_started)
 			positions = combined[0]
 			normals = combined[1]
+			colors = combined[2]
+			vertex_materials = combined[3]
 			indices = combined[4]
 			stable_triangles = combined[5]
 		var reference_started := Time.get_ticks_usec()
 		var material_reference = null
-		if not reference_positions.is_empty():
+		if textured and not reference_positions.is_empty():
 			material_reference = MATERIAL_REFERENCE.new()
 			material_reference.build(reference_positions, payload["reference_indices"], payload["reference_values"])
 			MATERIAL_REFERENCE.material_at_calls = 0
@@ -440,6 +520,8 @@ class ExportJob extends VoxelFrame.EditJob:
 			max_position = max_position.max(position)
 		payload["positions"] = positions
 		payload["normals"] = normals
+		payload["colors"] = colors
+		payload["vertex_materials"] = vertex_materials
 		payload["indices"] = indices
 		payload["stable_triangles"] = stable_triangles
 		payload["material_reference"] = material_reference
@@ -989,7 +1071,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		mesh_job.smooth_normals = smooth_normals
 		mesh_job.skip_atlas = true
 		mesh_job.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
-		mesh_job.uniform_material = true
+		mesh_job.uniform_material = textured
 		mesh_job.run()
 		if profile:
 			print("MEASURE chunk_shape: sample=%d cells=%d" % [mesh_job.sample_us, mesh_job.cells_us])
@@ -997,7 +1079,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		var normals: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_NORMAL]
 		var colors: PackedColorArray = mesh_job.surface_arrays[Mesh.ARRAY_COLOR]
 		var indices: PackedInt32Array = mesh_job.surface_arrays[Mesh.ARRAY_INDEX]
-		return [positions, normals, colors, indices]
+		return [positions, normals, colors, indices, mesh_job.vertex_materials, mesh_job.material_table]
 
 
 	func _build_chunk_reference(frame: VoxelFrame, chunk_location: Vector3i, origin: Vector3) -> Array:
@@ -1171,6 +1253,86 @@ class ExportJob extends VoxelFrame.EditJob:
 		return SURFACE.merge(arrays, checkpoint)
 
 
+	func _palette_marching_arrays(payload: Dictionary) -> Array:
+		var positions: PackedVector3Array = payload["positions"]
+		var normals: PackedVector3Array = payload["normals"]
+		var vertex_materials: PackedInt32Array = payload["vertex_materials"]
+		var indices: PackedInt32Array = payload["indices"]
+		if vertex_materials.size() != positions.size():
+			vertex_materials.resize(positions.size())
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = positions
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_INDEX] = indices
+		arrays[Mesh.ARRAY_TEX_UV] = vertex_materials
+		return arrays
+
+
+	func _compact_frame(arrays: Array) -> bool:
+		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		if positions.is_empty():
+			return true
+		if normals.size() != positions.size() or indices.is_empty():
+			return false
+		var uvs := PackedVector2Array()
+		var uv_data: Variant = arrays[Mesh.ARRAY_TEX_UV]
+		var has_uvs: bool = uv_data is PackedVector2Array and uv_data.size() == positions.size()
+		if has_uvs:
+			uvs = uv_data
+		var colors := PackedColorArray()
+		var color_data: Variant = arrays[Mesh.ARRAY_COLOR]
+		var has_colors: bool = color_data is PackedColorArray and color_data.size() == positions.size()
+		if has_colors:
+			colors = color_data
+		var tangents := PackedFloat32Array()
+		var tangent_data: Variant = arrays[Mesh.ARRAY_TANGENT]
+		var has_tangents: bool = tangent_data is PackedFloat32Array and tangent_data.size() == positions.size() * 4
+		if has_tangents:
+			tangents = tangent_data
+		var remap := PackedInt32Array()
+		remap.resize(positions.size())
+		remap.fill(-1)
+		var compact_positions := PackedVector3Array()
+		var compact_normals := PackedVector3Array()
+		var compact_indices := PackedInt32Array()
+		var compact_uvs := PackedVector2Array()
+		var compact_colors := PackedColorArray()
+		var compact_tangents := PackedFloat32Array()
+		var unique := {}
+		for index in indices.size():
+			var source := indices[index]
+			if source < 0 or source >= positions.size():
+				return false
+			var target := remap[source]
+			if target < 0:
+				var key := [positions[source], normals[source], colors[source] if has_colors else Color.WHITE, uvs[source] if has_uvs else Vector2.ZERO, Vector4(tangents[source * 4], tangents[source * 4 + 1], tangents[source * 4 + 2], tangents[source * 4 + 3]) if has_tangents else Vector4.ZERO]
+				target = unique.get(key, -1)
+				if target < 0:
+					target = compact_positions.size()
+					unique[key] = target
+					remap[source] = target
+					compact_positions.append(positions[source])
+					compact_normals.append(normals[source])
+					if has_uvs:
+						compact_uvs.append(uvs[source])
+					if has_colors:
+						compact_colors.append(colors[source])
+					if has_tangents:
+						compact_tangents.append_array(PackedFloat32Array([tangents[source * 4], tangents[source * 4 + 1], tangents[source * 4 + 2], tangents[source * 4 + 3]]))
+			compact_indices.append(target)
+		arrays[Mesh.ARRAY_VERTEX] = compact_positions
+		arrays[Mesh.ARRAY_NORMAL] = compact_normals
+		arrays[Mesh.ARRAY_INDEX] = compact_indices
+		arrays[Mesh.ARRAY_TEX_UV] = compact_uvs if has_uvs else null
+		arrays[Mesh.ARRAY_TEX_UV2] = null
+		arrays[Mesh.ARRAY_COLOR] = compact_colors if has_colors else null
+		arrays[Mesh.ARRAY_TANGENT] = compact_tangents if has_tangents else null
+		return true
+
+
 static func interactive_thread_budget() -> int:
 	var cores := OS.get_processor_count()
 	return maxi(1, cores - maxi(2, cores / 4))
@@ -1198,6 +1360,7 @@ func export_gltf(path: String, center_origin := true, tag_index := -1, overrides
 	job.center_origin = center_origin
 	job.smooth_normals = bool(overrides.get("smooth_normals", State.document.smooth_normals))
 	job.unlit = bool(overrides.get("unlit", false))
+	job.textured = bool(overrides.get("textured", State.document.export_settings.get("textured", false)))
 	job.mesh_style = State.document.mesh_style
 	var selected_tag := State.document.get_tag(tag_index)
 	var first := selected_tag.from if selected_tag else 0

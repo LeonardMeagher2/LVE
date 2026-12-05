@@ -177,7 +177,7 @@ Workspace changes do not mark the document as edited.
 Export settings support these keys.
 
 - `view`, `automatic_size`, and `frame_size`
-- `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, and `center`
+- `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, `center`, and `textured`
 - `model_tag` and `sheet_tag`, with `-1` for all tags
 - `lighting` and `camera`
 

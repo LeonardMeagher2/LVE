@@ -60,6 +60,17 @@ func build_projected(source_arrays: Array, frame: VoxelFrame, shared_atlas: RefC
 		error = ERR_UNAVAILABLE
 
 
+func build_palette(source_arrays: Array, frame: VoxelFrame, shared_atlas: RefCounted, checkpoint := Callable(), smooth_normals := false) -> void:
+	atlas = shared_atlas
+	error = OK
+	var raw := checkpoint
+	checkpoint = _latched_checkpoint(checkpoint)
+	cell_materials = {}
+	arrays = _build(source_arrays, frame, Vector3.ZERO, atlas, checkpoint, raw, smooth_normals, true, cell_materials, true)
+	if arrays.is_empty():
+		error = ERR_UNAVAILABLE
+
+
 static func finish_shared_uvs(target: Array, bake: RefCounted, checkpoint: Callable) -> bool:
 	return UV.finish_shared_uvs(target, bake, checkpoint)
 
@@ -84,14 +95,14 @@ static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 		return not state.cancelled
 
 
-static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Array:
+static func _build(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, projected := false, cell_materials = null, palette := false) -> Array:
 	if not checkpoint.call(0):
 		return []
 	CLEANUP.profile = profile
 	var groups: Variant = _groups_from_arrays(source_arrays, frame, world_origin, checkpoint, smooth_normals, projected, cell_materials)
 	if groups == null:
 		return []
-	return _finish(groups, frame, world_origin, bake, checkpoint, raw, smooth_normals, null, projected)
+	return _finish(groups, frame, world_origin, bake, checkpoint, raw, smooth_normals, null, projected, palette)
 
 
 static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_origin: Vector3, checkpoint: Callable, smooth_normals: bool, projected := false, cell_materials = null) -> Variant:
@@ -120,12 +131,6 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 			for corner: int in corners:
 				face_normals.append(source_normals[source_indices[offset + corner]])
 			var start := Vector2i(roundi(origin[column_axis] + 0.5), roundi(origin[row_axis] + 0.5))
-			var plane_key := [plane]
-			var plane_group: Dictionary = {}
-			if projected:
-				if not groups.has(plane_key):
-					groups[plane_key] = {"plane": plane, "cells": {}, "materials": [], "material_ids": {}, "normals": {}}
-				plane_group = groups[plane_key]
 			var quad_material: PackedFloat32Array
 			if frame:
 				var anchor := origin + world_origin
@@ -137,30 +142,21 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 				quad_material = anchor_chunk.get_material(anchor_cell)
 			else:
 				quad_material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
+			var key := [plane, quad_material]
+			if not groups.has(key):
+				groups[key] = {"plane": plane, "material": quad_material, "cells": {}, "normals": {}}
+			var group: Dictionary = groups[key]
 			for y in height:
 				if not checkpoint.call(offset / 6):
 					return null
 				for x in width:
 					var point := start + Vector2i(x, y)
-					var material := quad_material
 					if frame and cell_materials != null:
 						var sample := origin + world_origin
 						sample[axis] -= plane.y * 0.5
 						sample[column_axis] += x + 0.5
 						sample[row_axis] += y + 0.5
-						cell_materials[Vector3i(sample.round())] = material
-					if projected:
-						var material_id: int = plane_group.material_ids.get(material, -1)
-						if material_id < 0:
-							material_id = plane_group.materials.size()
-							plane_group.materials.append(material)
-							plane_group.material_ids[material] = material_id
-						plane_group.cells[point] = material_id
-						continue
-					var key := [plane, material]
-					if not groups.has(key):
-						groups[key] = {"plane": plane, "material": material, "cells": {}, "normals": {}}
-					var group: Dictionary = groups[key]
+						cell_materials[Vector3i(sample.round())] = quad_material
 					group.cells[point] = true
 					if not use_corner_normals:
 						for corner in 4:
@@ -170,7 +166,7 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 	return groups
 
 
-static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, corner_occupancy: Variant = null, projected := false) -> Array:
+static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3, bake: RefCounted, checkpoint: Callable, raw: Callable, smooth_normals: bool, corner_occupancy: Variant = null, projected := false, palette := false) -> Array:
 	var use_corner_normals := smooth_normals and (frame != null or corner_occupancy != null)
 	var result := []
 	result.resize(Mesh.ARRAY_MAX)
@@ -206,7 +202,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 			return []
 		var plane: Vector3i = group.plane
 		var patch: int
-		if projected:
+		if projected and not palette:
 			patch = group_index
 		else:
 			patch = bake.add_patch(group.material, Vector2i.ONE, checkpoint)
@@ -297,7 +293,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 						group_vertices[dbl] = existing
 						positions.append(position)
 						normals.append(fallback_normal)
-						if not projected:
+						if not projected or palette:
 							patch_ids.append(patch)
 					vertex_map.append(existing)
 				else:
@@ -321,7 +317,7 @@ static func _finish(groups: Dictionary, frame: VoxelFrame, world_origin: Vector3
 								position.y = point.y - 0.5
 						positions.append(position)
 						normals.append(normal)
-						if not projected:
+						if not projected or palette:
 							patch_ids.append(patch)
 					vertex_map.append(existing)
 			var offset := 0

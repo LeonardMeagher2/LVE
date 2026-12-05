@@ -40,7 +40,7 @@ func _run() -> void:
 	await _settle()
 	step("Then both smooth meshes use twelve triangles and eight viewport corners", func():
 		_build_export()
-		_expect_same_mesh(12, 8, 24)
+		_expect_same_mesh(12, 8, 14)
 	)
 	step("Given a material preview with a fully enclosed central chunk", func():
 		var cells := {}

@@ -299,7 +299,7 @@ const TOOLS := [
 	},
 	{
 		"name": "get_export_settings",
-		"description": "Read the export settings the editor uses now. Use it to start from the current view, tile size, tag, normal and specular sheets, the specular preview intensity, and model options. It also returns the open document path and the default model and sprite paths. Guide: `lve://guide/export`.",
+		"description": "Read the export settings the editor uses now. Use it to start from the current view, tile size, tag, normal and specular sheets, the specular preview intensity, the texture choice, and model options. It also returns the open document path and the default model and sprite paths. Guide: `lve://guide/export`.",
 		"inputSchema": {"type": "object", "additionalProperties": false},
 	},
 	{
@@ -312,6 +312,7 @@ const TOOLS := [
 				"center": {"type": "boolean", "description": "Center the model on the origin. Defaults to false."},
 				"tag": {"type": "integer", "minimum": -1, "description": "Export only this tag. -1 exports every tag. Defaults to -1."},
 				"smooth_normals": {"type": "boolean", "description": "Use smooth normals. Defaults to the document setting."},
+				"textured": {"type": "boolean", "description": "Bake the full chart atlas. Set false to use one atlas texel per material with split geometry. Defaults to the document setting."},
 				"unlit": {"type": "boolean", "description": "Export an unlit material. Defaults to lit materials."},
 			},
 			"additionalProperties": false,
