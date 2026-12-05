@@ -123,7 +123,7 @@ func _run() -> void:
 		var triangle_indices := 0
 		for surface_index in second_mesh.mesh.get_surface_count():
 			triangle_indices += second_mesh.mesh.surface_get_arrays(surface_index)[Mesh.ARRAY_INDEX].size()
-		expect(triangle_indices == 36, "the adjacent voxels merge their coplanar faces across the chunk boundary")
+		expect(triangle_indices == 60, "the adjacent voxels split their coplanar faces at the material border")
 		_check_samples()
 		var default_clip := player.get_animation("Default_loop")
 		expect(is_equal_approx(default_clip.length, 0.5), "the default tag retains every frame delay")

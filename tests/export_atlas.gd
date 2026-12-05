@@ -48,14 +48,14 @@ func _run() -> void:
 		job.center_origin = false
 		job.run()
 	)
-	step("Then the box planes merge across material borders", func():
+	step("Then the box planes split at material borders", func():
 		expect(job.error == OK, "the atlas bake completes")
 		var arrays: Array = job.frame_surfaces[0]
 		flat_index_count = arrays[Mesh.ARRAY_INDEX].size()
-		expect(flat_index_count == 36, "six box planes produce twelve triangles")
+		expect(flat_index_count == 312, "sixty material faces produce one hundred four triangles")
 		print("MEASURE export_atlas: flat_uv_vertices=%d flat_geometry_vertices=%d flat_triangles=%d" % [arrays[Mesh.ARRAY_VERTEX].size(), MESH_SAMPLES.geometry_vertex_count(arrays), flat_index_count / 3])
-		expect(arrays[Mesh.ARRAY_VERTEX].size() == 24, "the chart split keeps one UV vertex per face corner (%d)" % arrays[Mesh.ARRAY_VERTEX].size())
-		expect(MESH_SAMPLES.geometry_vertex_count(arrays) == 8, "the box keeps eight geometry positions")
+		expect(arrays[Mesh.ARRAY_VERTEX].size() == 94, "the chart split keeps one UV vertex per material face corner (%d)" % arrays[Mesh.ARRAY_VERTEX].size())
+		expect(MESH_SAMPLES.geometry_vertex_count(arrays) == 54, "the box keeps one geometry position per material face corner")
 		var uv_grid_aligned := true
 		for uv: Vector2 in arrays[Mesh.ARRAY_TEX_UV]:
 			var point := uv * Vector2(job.shared_atlas.size)

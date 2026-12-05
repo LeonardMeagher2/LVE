@@ -100,7 +100,7 @@ text = "glTF / GLB"
 
 [node name="Texture" type="Button" parent="Panels/ModelPanel/Margin/Model/ExportRow"]
 layout_mode = 2
-tooltip_text = "Export the baked atlas texture. Turn this off to export vertex colors with material seams."
+tooltip_text = "Bake the full chart atlas. Turn this off to use one atlas texel per material with split geometry."
 toggle_mode = true
 button_pressed = true
 icon = ExtResource("35_texture")
