@@ -55,7 +55,11 @@ func _run() -> void:
 		button.button_pressed = true
 		expect(exporter._workspace.visible, "the export button opens the Export workspace")
 		expect(not exporter._dialog.visible, "opening the workspace starts with previews and settings")
-		exporter._model.get_node("Export").pressed.emit()
+		var texture_toggle: Button = exporter._model.get_node("ExportRow/Texture")
+		expect(texture_toggle.icon != null and texture_toggle.toggle_mode, "the model row has an icon texture toggle")
+		expect(texture_toggle.button_pressed, "the textured export is on by default")
+		expect(texture_toggle.get_parent() == exporter._model.get_node("ExportRow/Export").get_parent(), "the texture toggle sits beside the glTF button")
+		exporter._model.get_node("ExportRow/Export").pressed.emit()
 		var dialog: FileDialog = exporter._dialog
 		expect(dialog.visible, "the export button opens the export dialog")
 		expect(dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE, "the export dialog saves a file")

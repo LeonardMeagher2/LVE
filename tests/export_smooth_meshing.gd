@@ -48,7 +48,7 @@ func _run() -> void:
 			expect(false, "the cross-chunk GLB retains its raw geometry")
 			return
 		expect(imported_arrays[Mesh.ARRAY_INDEX].size() == 36, "the imported smooth cube contains twelve triangles")
-		expect(imported_arrays[Mesh.ARRAY_VERTEX].size() == 24, "the imported smooth cube keeps one UV vertex per face corner")
+		expect(imported_arrays[Mesh.ARRAY_VERTEX].size() == 14, "the imported smooth cube keeps one compacted vertex per chart corner")
 		expect(MESH_SAMPLES.geometry_vertex_count(imported_arrays) == 8, "the imported smooth cube keeps eight geometry positions")
 		_expect_vertex_normals(imported_arrays, 0.001)
 		_expect_corner_symmetry(imported_arrays)

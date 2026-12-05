@@ -1906,6 +1906,7 @@ func _export_settings() -> void:
 		expect(sprite.has("specular"), "the sprite section carries the specular sheet choice")
 		expect(sprite.has("specular_intensity"), "the sprite section carries the specular intensity")
 		expect(model.has("center") and model.has("smooth_normals") and model.has("unlit"), "the model section carries the model settings")
+		expect(model.has("textured"), "the model section carries the texture choice")
 	)
 
 
@@ -2015,7 +2016,7 @@ func _workspace() -> void:
 		"camera": {"yaw": -0.6, "pitch": 0.3, "distance": 30.0, "initial_distance": 20.0, "target": [1.0, 2.0, 3.0], "fov": 60.0},
 		"lighting": {"basis": basis, "color": "#ffcc00", "energy": 2.0, "ambient_color": "#203040", "ambient_energy": 0.5, "shadows": true, "shaded": false, "view_locked": false, "view_basis": basis},
 		"view": {"grid": false, "wireframe": false, "orthographic": true, "view_mode": 0.0, "environment_open": false},
-		"export": {"view": 2.0, "frame_size": 128.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "model_tag": -1.0, "sheet_tag": -1.0},
+		"export": {"view": 2.0, "frame_size": 128.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
 		"playing": true,
 	})
 	step("Then the document, the viewport, and the export tab hold the workspace", func():
@@ -2037,6 +2038,7 @@ func _workspace() -> void:
 		expect(bool(State.document.export_settings.get("normal", false)), "the normal sheet choice is stored")
 		expect(bool(State.document.export_settings.get("specular", false)), "the specular sheet choice is stored")
 		expect(is_equal_approx(float(State.document.export_settings.get("specular_intensity", 0.0)), 0.5), "the specular intensity is stored")
+		expect(not bool(State.document.export_settings.get("textured", true)), "the texture choice is stored")
 		expect(State.document.edit_playing, "the document plays on open")
 	)
 	var plugin := get_node_or_null("/root/ExportPlugin")
@@ -2044,11 +2046,13 @@ func _workspace() -> void:
 		if plugin != null:
 			var settings: Dictionary = plugin.call("current_export_settings")
 			var sprite: Dictionary = settings.get("sprite", {})
+			var model: Dictionary = settings.get("model", {})
 			expect(str(sprite.get("view", "")) == "front", "the export tab selects the saved view")
 			expect(int(sprite.get("tile_size", 0)) == 128, "the export tab uses the saved tile size")
 			expect(bool(sprite.get("normal", false)), "the export tab uses the saved normal choice")
 			expect(bool(sprite.get("specular", false)), "the export tab uses the saved specular choice")
 			expect(is_equal_approx(float(sprite.get("specular_intensity", 0.0)), 0.5), "the export tab uses the saved specular intensity")
+			expect(not bool(model.get("textured", true)), "the export tab uses the saved texture choice")
 	)
 	var read_response := await _call("get_workspace", {})
 	var read_data := _result_data(read_response)
@@ -2149,7 +2153,7 @@ func _export_model() -> void:
 		State.document.smooth_normals = false
 		DirAccess.remove_absolute(path)
 	)
-	var response := await _call("export_model", {"path": path, "center": false, "smooth_normals": true, "unlit": true})
+	var response := await _call("export_model", {"path": path, "center": false, "smooth_normals": true, "unlit": true, "textured": false})
 	var data := _result_data(response)
 	step("Then the model uses the requested settings", func():
 		expect(not _is_error(response), "export_model succeeds: %s" % _result_text(response))

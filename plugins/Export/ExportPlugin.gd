@@ -23,6 +23,7 @@ const MAX_VIEWS := 64
 @onready var _sheet_settings: GridContainer = _controls.get_node("Settings")
 @onready var _export_button: Button = _controls.get_node("ExportRow/Export")
 @onready var _gif_button: Button = _controls.get_node("ExportRow/Gif")
+@onready var _texture_button: Button = _model.get_node("ExportRow/Texture")
 @onready var _light_button: Button = _controls.get_node("ControlBar/LightToggle")
 @onready var _maps_button: Button = _controls.get_node("ControlBar/MapsToggle")
 @onready var _specular_intensity = _controls.get_node("ControlBar/SpecularIntensity")
@@ -115,7 +116,8 @@ func _ready() -> void:
 	_model_scene.lighting_changed.connect(_on_model_lighting_changed)
 	_menu_item.get_node("ExportBtn").toggled.connect(_on_export_toggled)
 	_workspace.visibility_changed.connect(_on_workspace_visibility_changed)
-	_model.get_node("Export").pressed.connect(_choose_gltf_file)
+	_model.get_node("ExportRow/Export").pressed.connect(_choose_gltf_file)
+	_texture_button.toggled.connect(_save_export_settings.unbind(1))
 	_dialog.file_selected.connect(_on_gltf_file_selected)
 	_sheet_dialog.file_selected.connect(_on_sheet_file_selected)
 	_gif_dialog.file_selected.connect(_on_gif_file_selected)
@@ -175,6 +177,7 @@ func _save_export_settings() -> void:
 		"specular": _light_button.button_pressed,
 		"specular_intensity": float(_specular_intensity.value),
 		"center": _model.get_node("AnimationRow/Center").button_pressed,
+		"textured": _texture_button.button_pressed,
 		"model_tag": State.document.tags.find(_selected_tag),
 		"sheet_tag": State.document.tags.find(_sheet_tag),
 		"lighting": _sheet_lighting(),
@@ -200,6 +203,7 @@ func _restore_export_settings() -> void:
 	_maps_button.set_pressed_no_signal(false)
 	_specular_intensity.set_value_no_signal(saved.get("specular_intensity", 1.0))
 	_model.get_node("AnimationRow/Center").set_pressed_no_signal(saved.get("center", false))
+	_texture_button.set_pressed_no_signal(saved.get("textured", true))
 	var lighting: Dictionary = saved.get("lighting", _default_lighting)
 	_model_scene.set_lighting_settings(lighting)
 	_pending_export_camera = saved.get("camera", {}).duplicate()
@@ -255,6 +259,7 @@ func current_export_settings() -> Dictionary:
 			"center": _model.get_node("AnimationRow/Center").button_pressed,
 			"tag": model_tag_index,
 			"smooth_normals": State.document.smooth_normals,
+			"textured": _texture_button.button_pressed,
 			"unlit": false,
 			"first_frame": model_range.x,
 			"last_frame": model_range.y,
@@ -554,7 +559,8 @@ func _sync() -> void:
 	var gif := _gif_enabled()
 	var normal_on := _light_button.button_pressed and not gif
 	_menu_item.get_node("ExportBtn").disabled = busy
-	_model.get_node("Export").disabled = busy
+	_model.get_node("ExportRow/Export").disabled = busy
+	_texture_button.disabled = busy
 	_export_button.disabled = busy or (not gif and (layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT))
 	if gif:
 		_export_button.tooltip_text = "Export the animation as a GIF"
@@ -706,6 +712,7 @@ func export_gltf(path: String) -> Error:
 	return await export_gltf_settings(path, {
 		"center": _model.get_node("AnimationRow/Center").button_pressed,
 		"tag": State.document.tags.find(_selected_tag) if _selected_tag else -1,
+		"textured": _texture_button.button_pressed,
 	})
 
 
@@ -717,7 +724,7 @@ func export_gltf_settings(path: String, settings: Dictionary) -> Error:
 	if tag_index < -1 or tag_index >= State.document.tags.size():
 		return ERR_INVALID_PARAMETER
 	var overrides := {}
-	for key in ["smooth_normals", "unlit"]:
+	for key in ["smooth_normals", "unlit", "textured"]:
 		if settings.has(key):
 			overrides[key] = settings[key]
 	var error: Error = OK
