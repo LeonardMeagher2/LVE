@@ -16,14 +16,8 @@ class ExportJob extends VoxelFrame.EditJob:
 	const ATLAS := preload("res://Globals/Rendering/VoxelAtlas.gd")
 	const SURFACE := preload("res://Globals/Rendering/VoxelSurface.gd")
 	const CHART := preload("res://Globals/Rendering/VoxelChartUVBake.gd")
-	const MATERIAL_REFERENCE := preload("res://Globals/Rendering/VoxelReferenceMaterials.gd")
-	const SIMPLIFIER := preload("res://Globals/Rendering/VoxelMeshSimplifier.gd")
 	const FRAME_DIFF := preload("res://Globals/State/Document/VoxelFrameDiff.gd")
 	const BLOCKY_DENSITY := 1.0
-	const MARCHING_DENSITY := 4.0
-	const ATLAS_PADDING := 3
-	const STABLE_MARGIN := 1
-	const NORMAL_EPSILON := 0.0000000001
 	var frames: Array[VoxelFrame] = []
 	var tags: Array[AnimationTag] = []
 	var frame_surfaces: Array[Array] = []
@@ -34,33 +28,23 @@ class ExportJob extends VoxelFrame.EditJob:
 	var smooth_normals := false
 	var unlit := false
 	var textured := true
-	var mesh_style := 0
 	var frame_diff: VoxelFrameDiff
-	var static_cache := {}
-	var static_chart_cache := {}
-	var chunk_shape_cache := {}
-	var chunk_reference_cache := {}
 	var blocky_stable_mesh: Array = []
 	var blocky_chart_cache := {}
 	var blocky_chart_builds := 0
 	var blocky_chart_reuses := 0
-	var static_mesh_builds := 0
-	var static_mesh_reuses := 0
 	var profile := false
 	var chart_profile := false
 	var thread_budget := 0
 	var chart_verbose := false
 	var profile_us := {}
-	var _task_lock := Mutex.new()
 	var _profile_lock := Mutex.new()
 	var _blocky_task_frame: VoxelFrame
 	var _blocky_task_locations: Array = []
 	var _blocky_task_results: Dictionary = {}
 	var _blocky_task_lock := Mutex.new()
-	var point_stability := {}
 
 	func run() -> void:
-		MATERIAL_REFERENCE.profile = profile
 		var total := 0
 		for frame in frames:
 			total += frame.chunks.size()
@@ -76,23 +60,14 @@ class ExportJob extends VoxelFrame.EditJob:
 		shared_atlas = ATLAS.new()
 		shared_atlas.profile = profile
 		shared_atlas.thread_budget = thread_budget
-		if textured:
-			shared_atlas.padding = ATLAS_PADDING if mesh_style == 1 and smooth_normals else 1
-			shared_atlas.compress_uniform = mesh_style == 0
-		else:
-			shared_atlas.padding = 1
-			shared_atlas.compress_uniform = true
+		shared_atlas.padding = 1
+		shared_atlas.compress_uniform = true
 		var completed := 0
 		var min_position := Vector3(INF, INF, INF)
 		var max_position := Vector3(-INF, -INF, -INF)
 		var vertex_count := 0
-		var pending: Array = []
 		for frame_index in frames.size():
 			var frame := frames[frame_index]
-			if mesh_style == 1:
-				pending.append({"frame": frame, "frame_index": frame_index, "entries": _marching_entries(frame, frame_index == 0)})
-				completed += frame.chunks.size()
-				continue
 			if textured and frame_diff != null:
 				if blocky_stable_mesh.is_empty():
 					var stable_started := Time.get_ticks_usec()
@@ -128,44 +103,9 @@ class ExportJob extends VoxelFrame.EditJob:
 				max_position = max_position.max(position)
 			frame_surfaces.append(blocky_mesh)
 			completed += frame.chunks.size()
-		if not pending.is_empty():
-			_build_marching_chunks(pending)
-			for payload: Dictionary in pending:
-				_prepare_marching_frame(payload)
-				if error != OK:
-					return
-			_simplify_pending_frames(pending)
-			for payload: Dictionary in pending:
-				_merge_marching_frame(payload)
-				if error != OK:
-					return
-			if textured:
-				for payload: Dictionary in pending:
-					_prepare_chart_frame(payload)
-					if error != OK:
-						return
-				_bake_chart_frames(pending)
-				for payload: Dictionary in pending:
-					var bounds := _commit_chart_frame(payload)
-					if error != OK:
-						return
-					min_position = min_position.min(bounds[0])
-					max_position = max_position.max(bounds[1])
-					vertex_count += bounds[2]
-			else:
-				for payload: Dictionary in pending:
-					var arrays := _palette_marching_arrays(payload)
-					for position: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
-						min_position = min_position.min(position)
-						max_position = max_position.max(position)
-					frame_surfaces.append(arrays)
-					vertex_count += arrays[Mesh.ARRAY_VERTEX].size()
-			pending = []
 		checkpoint(completed)
 		if textured:
 			for frame_index in frame_surfaces.size():
-				if mesh_style == 1:
-					continue
 				stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
 				var chart_started := Time.get_ticks_usec()
 				var baked: Array
@@ -216,11 +156,9 @@ class ExportJob extends VoxelFrame.EditJob:
 					if not uvs_finished:
 						error = ERR_UNAVAILABLE
 						return
-				shared_material = _create_export_material(shared_atlas, BaseMaterial3D.TEXTURE_FILTER_LINEAR if mesh_style == 1 and smooth_normals else BaseMaterial3D.TEXTURE_FILTER_NEAREST)
+				shared_material = _create_export_material(shared_atlas)
 		else:
 			for frame_index in frame_surfaces.size():
-				if mesh_style == 1:
-					continue
 				stage("Preparing frame %d/%d surfaces" % [frame_index + 1, frames.size()], -1)
 				var weld_started := Time.get_ticks_usec()
 				var welded := _weld_frame(frame_surfaces[frame_index], frame_index)
@@ -250,7 +188,7 @@ class ExportJob extends VoxelFrame.EditJob:
 					if not uvs_finished:
 						error = ERR_UNAVAILABLE
 						return
-				shared_material = _create_export_material(shared_atlas, BaseMaterial3D.TEXTURE_FILTER_NEAREST)
+				shared_material = _create_export_material(shared_atlas)
 		if vertex_count == 0:
 			return
 		var center := (min_position + max_position) * 0.5
@@ -274,14 +212,10 @@ class ExportJob extends VoxelFrame.EditJob:
 				return
 		if profile:
 			var parts := PackedStringArray()
-			for key in ["diff", "raw", "blocky", "weld", "split", "static", "dynamic", "combine", "reference", "blocky_weld", "blocky_project", "blocky_chart", "chart", "bake", "uv"]:
+			for key in ["diff", "blocky", "blocky_weld", "blocky_project", "blocky_chart", "chart", "bake", "uv"]:
 				parts.append("%s_ms=%d" % [key, int(profile_us.get(key, 0)) / 1000])
 			print("MEASURE export_profile: %s" % ", ".join(parts))
 
-	func _task_count(elements: int) -> int:
-		if thread_budget <= 0:
-			return -1
-		return clampi(elements, 1, thread_budget)
 
 	func _profile_add(key: String, started: int) -> void:
 		if not profile:
@@ -291,329 +225,6 @@ class ExportJob extends VoxelFrame.EditJob:
 		profile_us[key] = int(profile_us.get(key, 0)) + elapsed
 		_profile_lock.unlock()
 		print("MEASURE export_stage: %s_ms=%d" % [key, elapsed / 1000])
-
-	func _simplify_pending_frames(pending: Array) -> void:
-		if profile:
-			for payload: Dictionary in pending:
-				var input: Array = payload["dynamic_input"]
-				print("MEASURE dynamic_key: index=%d hash=%d vertices=%d triangles=%d" % [payload["frame_index"], hash(_stable_key(input[0], input[4])), input[0].size(), input[4].size() / 3])
-		var started := Time.get_ticks_usec()
-		if pending.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_simplify_pending_task.bind(pending), pending.size(), _task_count(pending.size()), true, "simplify frames")
-			WorkerThreadPool.wait_for_group_task_completion(group)
-		else:
-			for index in pending.size():
-				_simplify_pending_task(index, pending)
-		_profile_add("dynamic", started)
-
-
-	func _simplify_pending_task(index: int, pending: Array) -> void:
-		var payload: Dictionary = pending[index]
-		var started := Time.get_ticks_usec() if profile else 0
-		var simplified := _simplify_marching(payload["dynamic_input"])
-		if profile:
-			print("MEASURE simplify_task: index=%d ms=%d" % [payload["frame_index"], (Time.get_ticks_usec() - started) / 1000])
-		_task_lock.lock()
-		payload["dynamic"] = simplified
-		_task_lock.unlock()
-
-
-	func _marching_entries(frame: VoxelFrame, first_frame: bool) -> Array:
-		var entries: Array = []
-		for chunk_location: Vector3i in frame.chunks.keys():
-			if not first_frame and frame_diff != null and frame_diff.is_chunk_stable(chunk_location):
-				continue
-			entries.append([chunk_location, true, true])
-		return entries
-
-
-	func _build_marching_chunks(pending: Array) -> void:
-		var work: Array = []
-		for payload: Dictionary in pending:
-			var entries: Array = payload["entries"]
-			payload["results"] = {}
-			for index in entries.size():
-				work.append([payload, index])
-		var started := Time.get_ticks_usec()
-		if work.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_build_marching_chunk.bind(work), work.size(), _task_count(work.size()), true, "export chunks")
-			WorkerThreadPool.wait_for_group_task_completion(group)
-		else:
-			for index in work.size():
-				_build_marching_chunk(index, work)
-		_profile_add("raw", started)
-
-
-	func _build_marching_chunk(index: int, work: Array) -> void:
-		var item: Array = work[index]
-		var payload: Dictionary = item[0]
-		var entry_index: int = item[1]
-		var frame: VoxelFrame = payload["frame"]
-		var entry: Array = payload["entries"][entry_index]
-		var location: Vector3i = entry[0]
-		var started := Time.get_ticks_usec() if profile else 0
-		var shape: Array = _build_chunk_shape(frame, location) if entry[1] else chunk_shape_cache[location]
-		var shape_us := Time.get_ticks_usec() - started if profile else 0
-		var reference_started := Time.get_ticks_usec() if profile else 0
-		var reference: Array = _build_chunk_reference(frame, location, Vector3(location * VoxelFrame.CHUNK_SIZE)) if entry[2] else chunk_reference_cache[location]
-		var reference_us := Time.get_ticks_usec() - reference_started if profile else 0
-		_task_lock.lock()
-		payload["results"][entry_index] = [shape, reference, shape_us, reference_us]
-		_task_lock.unlock()
-
-
-	func _prepare_marching_frame(payload: Dictionary) -> void:
-		var frame: VoxelFrame = payload["frame"]
-		var frame_index: int = payload["frame_index"]
-		var entries: Array = payload["entries"]
-		var results: Dictionary = payload["results"]
-		var positions := PackedVector3Array()
-		var normals := PackedVector3Array()
-		var colors := PackedColorArray()
-		var indices := PackedInt32Array()
-		var vertex_materials := PackedInt32Array()
-		var reference_positions := PackedVector3Array()
-		var reference_indices := PackedInt32Array()
-		var reference_values := PackedFloat32Array()
-		var completed := 0
-		var assemble_started := Time.get_ticks_usec()
-		var shape_us_total := 0
-		var reference_us_total := 0
-		var locations: Array = frame.chunks.keys()
-		var built := {}
-		for index in entries.size():
-			built[entries[index][0]] = results[index]
-		for chunk_location: Vector3i in locations:
-			if not checkpoint(completed):
-				error = ERR_UNAVAILABLE
-				return
-			var origin := Vector3(chunk_location * VoxelFrame.CHUNK_SIZE)
-			var chunk_stable: bool = frame_diff != null and frame_diff.is_chunk_stable(chunk_location)
-			var pair: Array = built.get(chunk_location, [])
-			var shape: Array
-			var reference: Array
-			if pair.is_empty():
-				shape = chunk_shape_cache.get(chunk_location, []) as Array
-				reference = chunk_reference_cache.get(chunk_location, []) as Array
-				if shape.is_empty() or reference.is_empty():
-					error = ERR_UNAVAILABLE
-					return
-			else:
-				shape = pair[0] as Array
-				reference = pair[1] as Array
-				if pair.size() > 3:
-					shape_us_total += int(pair[2])
-					reference_us_total += int(pair[3])
-				if chunk_stable:
-					chunk_shape_cache[chunk_location] = shape
-					chunk_reference_cache[chunk_location] = reference
-			var source_positions: PackedVector3Array = shape[0]
-			if not source_positions.is_empty():
-				var first_vertex := positions.size()
-				for position: Vector3 in source_positions:
-					positions.append(position + origin)
-				normals.append_array(shape[1])
-				colors.append_array(shape[2])
-				if textured:
-					vertex_materials.resize(vertex_materials.size() + source_positions.size())
-				else:
-					var source_materials: PackedInt32Array = shape[4]
-					var material_table: PackedFloat32Array = shape[5]
-					if source_materials.size() != source_positions.size():
-						vertex_materials.resize(vertex_materials.size() + source_positions.size())
-					else:
-						var local_to_global := {}
-						for source_material: int in source_materials:
-							var material_id: int = local_to_global.get(source_material, -1)
-							if material_id < 0:
-								var row := material_table.slice(source_material * VoxelFrame.MATERIAL_STRIDE, (source_material + 1) * VoxelFrame.MATERIAL_STRIDE)
-								material_id = shared_atlas.add_patch(row, Vector2i.ONE, checkpoint)
-								if material_id < 0:
-									error = ERR_UNAVAILABLE
-									return
-								local_to_global[source_material] = material_id
-							vertex_materials.append(material_id)
-				var source_indices: PackedInt32Array = shape[3]
-				for triangle_index: int in source_indices:
-					indices.append(first_vertex + triangle_index)
-			var chunk_positions: PackedVector3Array = reference[0]
-			var chunk_indices: PackedInt32Array = reference[1]
-			var chunk_values: PackedFloat32Array = reference[2]
-			var first_reference := reference_positions.size()
-			reference_positions.append_array(chunk_positions)
-			for triangle_index: int in chunk_indices:
-				reference_indices.append(first_reference + triangle_index)
-			reference_values.append_array(chunk_values)
-			completed += 1
-			if profile and completed % 16 == 0:
-				print("MEASURE export_raw: chunks=%d" % completed)
-		_profile_add("raw_assemble", assemble_started)
-		if profile:
-			print("MEASURE export_chunks: shape_ms=%d reference_ms=%d chunks=%d" % [shape_us_total / 1000, reference_us_total / 1000, completed])
-		vertex_materials.resize(positions.size())
-		if indices.is_empty():
-			return
-		var weld_started := Time.get_ticks_usec()
-		var welded := _weld_marching(positions, normals, colors, vertex_materials, indices)
-		_profile_add("weld", weld_started)
-		if welded.is_empty():
-			error = ERR_UNAVAILABLE
-			return
-		positions = welded[0]
-		normals = welded[1]
-		colors = welded[2]
-		vertex_materials = welded[3]
-		indices = welded[4]
-		payload["full_normals"] = _weld_normals(positions, normals) if smooth_normals and frame_diff != null else {}
-		payload["reference_positions"] = reference_positions
-		payload["reference_indices"] = reference_indices
-		payload["reference_values"] = reference_values
-		if frame_diff != null:
-			var split_started := Time.get_ticks_usec()
-			var split := _split_marching(positions, normals, colors, vertex_materials, indices)
-			_profile_add("split", split_started)
-			payload["split"] = split
-			payload["dynamic_input"] = split[1]
-			return
-		payload["split"] = []
-		payload["dynamic_input"] = [positions, normals, colors, vertex_materials, indices]
-
-
-	func _merge_marching_frame(payload: Dictionary) -> void:
-		var frame_index: int = payload["frame_index"]
-		var split: Array = payload["split"]
-		var dynamic_mesh: Array = payload["dynamic"]
-		var reference_positions: PackedVector3Array = payload["reference_positions"]
-		var positions: PackedVector3Array = dynamic_mesh[0]
-		var normals: PackedVector3Array = dynamic_mesh[1]
-		var colors: PackedColorArray = dynamic_mesh[2]
-		var vertex_materials: PackedInt32Array = dynamic_mesh[3]
-		var indices: PackedInt32Array = dynamic_mesh[4]
-		var stable_triangles := PackedByteArray()
-		var static_mesh: Array = []
-		payload["use_cached_charts"] = false
-		if frame_diff != null:
-			var static_started := Time.get_ticks_usec()
-			static_mesh = _stable_marching(split[0], frame_index)
-			_profile_add("static", static_started)
-			payload["use_cached_charts"] = not static_chart_cache.is_empty() and static_chart_cache.get("key") == static_cache.get("key")
-			var combine_started := Time.get_ticks_usec()
-			var combined := _combine_marching(static_mesh, dynamic_mesh)
-			_profile_add("combine", combine_started)
-			positions = combined[0]
-			normals = combined[1]
-			colors = combined[2]
-			vertex_materials = combined[3]
-			indices = combined[4]
-			stable_triangles = combined[5]
-		var reference_started := Time.get_ticks_usec()
-		var material_reference = null
-		if textured and not reference_positions.is_empty():
-			material_reference = MATERIAL_REFERENCE.new()
-			material_reference.build(reference_positions, payload["reference_indices"], payload["reference_values"])
-			MATERIAL_REFERENCE.material_at_calls = 0
-		_profile_add("reference", reference_started)
-		var min_position := Vector3(INF, INF, INF)
-		var max_position := Vector3(-INF, -INF, -INF)
-		for position: Vector3 in positions:
-			min_position = min_position.min(position)
-			max_position = max_position.max(position)
-		payload["positions"] = positions
-		payload["normals"] = normals
-		payload["colors"] = colors
-		payload["vertex_materials"] = vertex_materials
-		payload["indices"] = indices
-		payload["stable_triangles"] = stable_triangles
-		payload["material_reference"] = material_reference
-		payload["static_triangles"] = static_mesh[4].size() / 3 if not static_mesh.is_empty() else 0
-		payload["min"] = min_position
-		payload["max"] = max_position
-
-
-	func _prepare_chart_frame(payload: Dictionary) -> void:
-		if payload["use_cached_charts"]:
-			return
-		CHART.set_profile(profile and chart_profile, chart_verbose)
-		var job := CHART.prepare_job(payload["positions"], payload["normals"], payload["indices"], PackedInt32Array(), PackedFloat32Array(), payload["frame"], checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], payload["stable_triangles"], {}, thread_budget)
-		if job.is_empty():
-			error = ERR_UNAVAILABLE
-			return
-		payload["chart_job"] = job
-
-
-	func _bake_chart_frames(pending: Array) -> void:
-		var work: Array = []
-		var jobs: Array = []
-		for payload: Dictionary in pending:
-			if not payload.has("chart_job"):
-				continue
-			var job: Dictionary = payload["chart_job"]
-			jobs.append(job)
-			for index in job["charts"].size():
-				work.append([jobs.size() - 1, index])
-		if work.is_empty():
-			return
-		var started := Time.get_ticks_usec()
-		if work.size() > 1:
-			var group := WorkerThreadPool.add_group_task(_bake_chart_work.bind(jobs, work), work.size(), _task_count(work.size()), true, "bake charts")
-			WorkerThreadPool.wait_for_group_task_completion(group)
-		else:
-			_bake_chart_work(0, jobs, work)
-		_profile_add("chart", started)
-
-
-	func _bake_chart_work(index: int, jobs: Array, work: Array) -> void:
-		var item: Array = work[index]
-		CHART.bake_chart_at(item[1], jobs[item[0]])
-
-
-	func _commit_chart_frame(payload: Dictionary) -> Array:
-		var chart_started := Time.get_ticks_usec()
-		var baked: Array = []
-		if payload["use_cached_charts"]:
-			var dynamic_mesh: Array = payload["dynamic"]
-			var dynamic_baked: Array = []
-			var dynamic_indices: PackedInt32Array = dynamic_mesh[4]
-			if not dynamic_indices.is_empty():
-				var dynamic_positions: PackedVector3Array = dynamic_mesh[0]
-				var dynamic_normals: PackedVector3Array = dynamic_mesh[1]
-				dynamic_baked = CHART.build(dynamic_positions, dynamic_normals, dynamic_indices, PackedInt32Array(), PackedFloat32Array(), payload["frame"], shared_atlas, checkpoint, MARCHING_DENSITY, smooth_normals, payload["material_reference"], PackedByteArray(), {}, thread_budget)
-			baked = _combine_chart_arrays(static_chart_cache, dynamic_baked)
-		else:
-			baked = CHART.commit_job(payload["chart_job"], shared_atlas, checkpoint)
-			if not baked.is_empty() and frame_diff != null:
-				_cache_static_charts(baked, int(payload["static_triangles"]))
-		_profile_add("chart_commit", chart_started)
-		if profile:
-			print("MEASURE reference_queries: calls=%d" % MATERIAL_REFERENCE.material_at_calls)
-		if baked.is_empty():
-			error = ERR_UNAVAILABLE
-			return [Vector3.ZERO, Vector3.ZERO, 0]
-		if smooth_normals and frame_diff != null:
-			_apply_normals(baked, payload["full_normals"])
-		frame_surfaces.append(baked)
-		return [payload["min"], payload["max"], baked[Mesh.ARRAY_VERTEX].size()]
-
-
-	func _weld_normals(positions: PackedVector3Array, normals: PackedVector3Array) -> Dictionary:
-		var result := {}
-		for vertex in positions.size():
-			result[_position_key(positions[vertex])] = normals[vertex]
-		return result
-
-
-	func _apply_normals(arrays: Array, values: Dictionary) -> void:
-		if values.is_empty():
-			return
-		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		if normals.size() != positions.size():
-			return
-		for vertex in positions.size():
-			var normal: Variant = values.get(_position_key(positions[vertex]))
-			if normal is Vector3:
-				normals[vertex] = normal
-		arrays[Mesh.ARRAY_NORMAL] = normals
 
 
 	func _apply_blocky_normals(arrays: Array, frame: VoxelFrame) -> void:
@@ -634,119 +245,8 @@ class ExportJob extends VoxelFrame.EditJob:
 		arrays[Mesh.ARRAY_NORMAL] = normals
 
 
-	func _is_point_stable(point: Vector3) -> bool:
-		var key := Vector3i(floori(point.x), floori(point.y), floori(point.z))
-		if point_stability.has(key):
-			return point_stability[key]
-		var stable := frame_diff.is_point_stable(point, STABLE_MARGIN)
-		point_stability[key] = stable
-		return stable
-
-
-	func _split_marching(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, vertex_materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
-		var static_vertices := PackedByteArray()
-		static_vertices.resize(positions.size())
-		for vertex in positions.size():
-			static_vertices[vertex] = 1 if _is_point_stable(positions[vertex]) else 0
-		var static_indices := PackedInt32Array()
-		var dynamic_indices := PackedInt32Array()
-		for triangle in indices.size() / 3:
-			var first := indices[triangle * 3]
-			var second := indices[triangle * 3 + 1]
-			var third := indices[triangle * 3 + 2]
-			if static_vertices[first] != 0 and static_vertices[second] != 0 and static_vertices[third] != 0:
-				static_indices.append(first)
-				static_indices.append(second)
-				static_indices.append(third)
-			else:
-				dynamic_indices.append(first)
-				dynamic_indices.append(second)
-				dynamic_indices.append(third)
-		var static_mesh := _subset_marching(positions, normals, colors, vertex_materials, static_indices)
-		var dynamic_mesh := _subset_marching(positions, normals, colors, vertex_materials, dynamic_indices)
-		static_mesh[1] = _rebuild_marching_normals(static_mesh[0], static_mesh[4])
-		dynamic_mesh[1] = _rebuild_marching_normals(dynamic_mesh[0], dynamic_mesh[4])
-		return [static_mesh, dynamic_mesh]
-
-
-	func _subset_marching(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, vertex_materials: PackedInt32Array, source_indices: PackedInt32Array) -> Array:
-		var remap := PackedInt32Array()
-		remap.resize(positions.size())
-		remap.fill(-1)
-		var out_positions := PackedVector3Array()
-		var out_normals := PackedVector3Array()
-		var out_colors := PackedColorArray()
-		var out_materials := PackedInt32Array()
-		var out_indices := PackedInt32Array()
-		for source: int in source_indices:
-			var target := remap[source]
-			if target < 0:
-				target = out_positions.size()
-				remap[source] = target
-				out_positions.append(positions[source])
-				out_normals.append(normals[source])
-				out_colors.append(colors[source])
-				out_materials.append(vertex_materials[source])
-			out_indices.append(target)
-		return [out_positions, out_normals, out_colors, out_materials, out_indices]
-
-
-	func _rebuild_marching_normals(positions: PackedVector3Array, indices: PackedInt32Array) -> PackedVector3Array:
-		var result := PackedVector3Array()
-		result.resize(positions.size())
-		result.fill(Vector3.UP)
-		if indices.is_empty():
-			return result
-		if smooth_normals:
-			var sums := {}
-			for triangle in indices.size() / 3:
-				var first := positions[indices[triangle * 3]]
-				var second := positions[indices[triangle * 3 + 1]]
-				var third := positions[indices[triangle * 3 + 2]]
-				var winding := (second - first).cross(third - first)
-				if winding.length_squared() <= NORMAL_EPSILON:
-					continue
-				var normal := -winding.normalized() * (winding.length() * 0.5)
-				for corner in 3:
-					var key := _position_key(positions[indices[triangle * 3 + corner]])
-					sums[key] = sums.get(key, Vector3.ZERO) + normal
-			for vertex in positions.size():
-				var key := _position_key(positions[vertex])
-				var normal: Vector3 = sums.get(key, Vector3.ZERO)
-				result[vertex] = normal.normalized() if normal.length_squared() > NORMAL_EPSILON else Vector3.UP
-			return result
-		for triangle in indices.size() / 3:
-			var first := positions[indices[triangle * 3]]
-			var second := positions[indices[triangle * 3 + 1]]
-			var third := positions[indices[triangle * 3 + 2]]
-			var winding := (second - first).cross(third - first)
-			if winding.length_squared() <= NORMAL_EPSILON:
-				continue
-			var normal := -winding.normalized()
-			result[indices[triangle * 3]] = normal
-			result[indices[triangle * 3 + 1]] = normal
-			result[indices[triangle * 3 + 2]] = normal
-		return result
-
-
 	func _position_key(position: Vector3) -> Vector3i:
 		return Vector3i(roundi(position.x * 1024.0), roundi(position.y * 1024.0), roundi(position.z * 1024.0))
-
-
-	func _stable_marching(mesh: Array, frame_index: int) -> Array:
-		var key := _stable_key(mesh[0], mesh[4])
-		if not static_cache.is_empty():
-			if static_cache.get("key") == key:
-				static_mesh_reuses += 1
-				return static_cache["mesh"]
-			push_warning("LVE: the static export surface changed at frame %d" % frame_index)
-			static_chart_cache.clear()
-			static_mesh_builds += 1
-			return _simplify_marching(mesh)
-		var simplified := _simplify_marching(mesh)
-		static_cache = {"key": key, "mesh": simplified}
-		static_mesh_builds += 1
-		return simplified
 
 
 	func _stable_key(positions: PackedVector3Array, indices: PackedInt32Array) -> Array:
@@ -756,134 +256,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			hashes[vertex] = hash(_position_key(positions[vertex]))
 		hashes.sort()
 		return [indices.size() / 3, hashes]
-
-
-	func _simplify_marching(mesh: Array) -> Array:
-		var positions: PackedVector3Array = mesh[0]
-		var normals: PackedVector3Array = mesh[1]
-		var colors: PackedColorArray = mesh[2]
-		var vertex_materials: PackedInt32Array = mesh[3]
-		var indices: PackedInt32Array = mesh[4]
-		if not smooth_normals or indices.is_empty():
-			return [positions, normals, colors, vertex_materials, indices]
-		var simplifier := SIMPLIFIER.new()
-		simplifier.dissolve_link_limit = 64
-		simplifier.dissolve_crease_degrees = 5.0
-		simplifier.dissolve_normal_degrees = 5.0
-		var fill := colors
-		if fill.size() != positions.size():
-			fill = PackedColorArray()
-			fill.resize(positions.size())
-			fill.fill(Color.WHITE)
-		var simplify_started := Time.get_ticks_usec()
-		var dissolved := simplifier.dissolve_surface(positions, normals, colors if colors.size() == positions.size() else fill, vertex_materials, indices)
-		_profile_add("simplify_dissolve", simplify_started)
-		if dissolved.size() == 5:
-			positions = dissolved[0]
-			normals = dissolved[1]
-			colors = dissolved[2]
-			indices = dissolved[3]
-			vertex_materials = dissolved[4]
-		simplify_started = Time.get_ticks_usec()
-		var planar := simplifier.merge_planar_regions(positions, normals, colors, vertex_materials, indices, 5.0, 0.2)
-		_profile_add("simplify_planar", simplify_started)
-		if planar.size() == 5:
-			positions = planar[0]
-			normals = planar[1]
-			colors = planar[2]
-			indices = planar[3]
-			vertex_materials = planar[4]
-		simplify_started = Time.get_ticks_usec()
-		var cleaned := simplifier.dissolve_surface(positions, normals, colors, vertex_materials, indices)
-		_profile_add("simplify_clean", simplify_started)
-		if cleaned.size() == 5:
-			positions = cleaned[0]
-			normals = cleaned[1]
-			colors = cleaned[2]
-			indices = cleaned[3]
-			vertex_materials = cleaned[4]
-		simplify_started = Time.get_ticks_usec()
-		var straight := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
-		_profile_add("simplify_straight", simplify_started)
-		if straight.size() == 5:
-			positions = straight[0]
-			normals = straight[1]
-			colors = straight[2]
-			indices = straight[3]
-			vertex_materials = straight[4]
-		simplify_started = Time.get_ticks_usec()
-		var coplanar := simplifier.dissolve_coplanar(positions, normals, colors, vertex_materials, indices, 1.0, 8)
-		_profile_add("simplify_coplanar", simplify_started)
-		if coplanar.size() == 5:
-			positions = coplanar[0]
-			normals = coplanar[1]
-			colors = coplanar[2]
-			indices = coplanar[3]
-			vertex_materials = coplanar[4]
-		simplify_started = Time.get_ticks_usec()
-		var straight_again := simplifier.dissolve_collinear(positions, normals, colors, vertex_materials, indices, 12)
-		_profile_add("simplify_straight2", simplify_started)
-		if straight_again.size() == 5:
-			positions = straight_again[0]
-			normals = straight_again[1]
-			colors = straight_again[2]
-			indices = straight_again[3]
-			vertex_materials = straight_again[4]
-		return [positions, normals, colors, vertex_materials, indices]
-
-
-	func _combine_marching(static_mesh: Array, dynamic_mesh: Array) -> Array:
-		var static_positions: PackedVector3Array = static_mesh[0]
-		var dynamic_positions: PackedVector3Array = dynamic_mesh[0]
-		var positions := static_positions.duplicate()
-		positions.append_array(dynamic_positions)
-		var static_normals: PackedVector3Array = static_mesh[1]
-		var dynamic_normals: PackedVector3Array = dynamic_mesh[1]
-		var normals := static_normals.duplicate()
-		normals.append_array(dynamic_normals)
-		var static_colors: PackedColorArray = static_mesh[2]
-		var dynamic_colors: PackedColorArray = dynamic_mesh[2]
-		var colors := static_colors.duplicate()
-		colors.append_array(dynamic_colors)
-		var static_materials: PackedInt32Array = static_mesh[3]
-		var dynamic_materials: PackedInt32Array = dynamic_mesh[3]
-		var vertex_materials := static_materials.duplicate()
-		vertex_materials.append_array(dynamic_materials)
-		var static_indices: PackedInt32Array = static_mesh[4]
-		var dynamic_indices: PackedInt32Array = dynamic_mesh[4]
-		var indices := static_indices.duplicate()
-		var offset := static_positions.size()
-		for index: int in dynamic_indices:
-			indices.append(offset + index)
-		var static_triangles := static_indices.size() / 3
-		var total_triangles := static_triangles + dynamic_indices.size() / 3
-		var stable := PackedByteArray()
-		stable.resize(total_triangles)
-		stable.fill(1)
-		for triangle in range(static_triangles, total_triangles):
-			stable[triangle] = 0
-		return [positions, normals, colors, vertex_materials, indices, stable]
-
-
-	func _cache_static_charts(baked: Array, static_triangles: int) -> void:
-		var indices: PackedInt32Array = baked[Mesh.ARRAY_INDEX]
-		var static_index_count := mini(static_triangles * 3, indices.size())
-		var uv_vertex_count := 0
-		for index in range(static_index_count):
-			uv_vertex_count = maxi(uv_vertex_count, indices[index] + 1)
-		var positions: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = baked[Mesh.ARRAY_NORMAL]
-		var uvs: PackedInt32Array = baked[Mesh.ARRAY_TEX_UV]
-		var local_uvs: PackedVector2Array = baked[Mesh.ARRAY_TEX_UV2]
-		static_chart_cache = {
-			"key": static_cache.get("key"),
-			"uv_vertices": uv_vertex_count,
-			"positions": positions.slice(0, uv_vertex_count),
-			"normals": normals.slice(0, uv_vertex_count),
-			"indices": indices.slice(0, static_index_count),
-			"uvs": uvs.slice(0, uv_vertex_count),
-			"local": local_uvs.slice(0, uv_vertex_count),
-		}
 
 
 	func _combine_chart_arrays(static_cache: Dictionary, dynamic_baked: Array) -> Array:
@@ -916,8 +288,8 @@ class ExportJob extends VoxelFrame.EditJob:
 		return result
 
 
-	func _create_export_material(atlas: RefCounted, filter: BaseMaterial3D.TextureFilter) -> StandardMaterial3D:
-		var material: StandardMaterial3D = atlas.create_material(null, filter)
+	func _create_export_material(atlas: RefCounted) -> StandardMaterial3D:
+		var material: StandardMaterial3D = atlas.create_material(null, BaseMaterial3D.TEXTURE_FILTER_NEAREST)
 		material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 		var albedo: Image = atlas.albedo.duplicate()
 		albedo.convert(Image.FORMAT_RGB8)
@@ -956,7 +328,7 @@ class ExportJob extends VoxelFrame.EditJob:
 		if geometry[Mesh.ARRAY_VERTEX].is_empty():
 			return []
 		var chart_started := Time.get_ticks_usec()
-		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals, null, PackedByteArray(), surface.cell_materials, thread_budget)
+		var baked: Array = CHART.build(geometry[Mesh.ARRAY_VERTEX], geometry[Mesh.ARRAY_NORMAL], geometry[Mesh.ARRAY_INDEX], PackedInt32Array(), PackedFloat32Array(), frame, shared_atlas, checkpoint, BLOCKY_DENSITY, smooth_normals, surface.cell_materials, thread_budget)
 		_profile_add("blocky_chart", chart_started)
 		if baked.is_empty():
 			error = ERR_UNAVAILABLE
@@ -1063,125 +435,6 @@ class ExportJob extends VoxelFrame.EditJob:
 		}
 
 
-	func _build_chunk_shape(frame: VoxelFrame, chunk_location: Vector3i) -> Array:
-		var mesh_job := VoxelMarchingMeshBuilder.new()
-		mesh_job.profile = profile
-		mesh_job.source_frame = frame
-		mesh_job.chunk_location = chunk_location
-		mesh_job.smooth_normals = smooth_normals
-		mesh_job.skip_atlas = true
-		mesh_job.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
-		mesh_job.uniform_material = textured
-		mesh_job.run()
-		if profile:
-			print("MEASURE chunk_shape: sample=%d cells=%d" % [mesh_job.sample_us, mesh_job.cells_us])
-		var positions: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = mesh_job.surface_arrays[Mesh.ARRAY_NORMAL]
-		var colors: PackedColorArray = mesh_job.surface_arrays[Mesh.ARRAY_COLOR]
-		var indices: PackedInt32Array = mesh_job.surface_arrays[Mesh.ARRAY_INDEX]
-		return [positions, normals, colors, indices, mesh_job.vertex_materials, mesh_job.material_table]
-
-
-	func _build_chunk_reference(frame: VoxelFrame, chunk_location: Vector3i, origin: Vector3) -> Array:
-		var reference_job := VoxelMarchingMeshBuilder.new()
-		reference_job.profile = profile
-		reference_job.source_frame = frame
-		reference_job.chunk_location = chunk_location
-		reference_job.skip_atlas = true
-		reference_job.raw_normals = true
-		reference_job.dissolve = VoxelMarchingMeshBuilder.Dissolve.OFF
-		reference_job.run()
-		if profile:
-			print("MEASURE chunk_reference: sample=%d cells=%d" % [reference_job.sample_us, reference_job.cells_us])
-		var source_positions: PackedVector3Array = reference_job.surface_arrays[Mesh.ARRAY_VERTEX]
-		var material_ids := reference_job.vertex_materials
-		if source_positions.is_empty() or material_ids.size() != source_positions.size():
-			return [PackedVector3Array(), PackedInt32Array(), PackedFloat32Array()]
-		var positions := PackedVector3Array()
-		positions.resize(source_positions.size())
-		for vertex in source_positions.size():
-			positions[vertex] = source_positions[vertex] + origin
-		var reference_indices: PackedInt32Array = reference_job.surface_arrays[Mesh.ARRAY_INDEX]
-		var material_table := reference_job.material_table
-		var stride := VoxelFrame.MATERIAL_STRIDE
-		var values := PackedFloat32Array()
-		values.resize(material_ids.size() * stride)
-		for vertex in material_ids.size():
-			var base := material_ids[vertex] * stride
-			for component in stride:
-				values[vertex * stride + component] = material_table[base + component]
-		return [positions, reference_indices, values]
-
-
-	func _weld_marching(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, vertex_materials: PackedInt32Array, indices: PackedInt32Array) -> Array:
-		var count := positions.size()
-		var vertex_map := PackedInt32Array()
-		vertex_map.resize(count)
-		var merged_positions := PackedVector3Array()
-		var merged_normals := PackedVector3Array()
-		var merged_colors := PackedColorArray()
-		var merged_materials := PackedInt32Array()
-		var merged_counts := PackedInt32Array()
-		var wants_colours := not colors.is_empty()
-		var position_normals := {}
-		if smooth_normals:
-			for vertex in count:
-				var position := positions[vertex]
-				var position_key := Vector3i(roundi(position.x * 1024.0), roundi(position.y * 1024.0), roundi(position.z * 1024.0))
-				position_normals[position_key] = position_normals.get(position_key, Vector3.ZERO) + normals[vertex]
-		var buckets := {}
-		stage("Welding frame positions", count)
-		for vertex in count:
-			if vertex % 2048 == 0 and not checkpoint(vertex):
-				return []
-			var position := positions[vertex]
-			var material := vertex_materials[vertex]
-			var key := Vector4i(roundi(position.x * 1024.0), roundi(position.y * 1024.0), roundi(position.z * 1024.0), material)
-			var target := -1
-			if smooth_normals:
-				target = buckets.get(key, -1)
-			else:
-				var normal := normals[vertex]
-				var normal_key := Vector3i(roundi(normal.x * 1024.0), roundi(normal.y * 1024.0), roundi(normal.z * 1024.0))
-				var by_normal: Dictionary = buckets.get(key, {})
-				target = by_normal.get(normal_key, -1)
-				if target >= 0:
-					vertex_map[vertex] = target
-					continue
-				by_normal[normal_key] = merged_positions.size()
-				buckets[key] = by_normal
-				target = -1
-			if target < 0:
-				vertex_map[vertex] = merged_positions.size()
-				merged_positions.append(position)
-				merged_normals.append(normals[vertex])
-				merged_colors.append(colors[vertex] if wants_colours else Color.WHITE)
-				merged_materials.append(material)
-				merged_counts.append(1)
-				if smooth_normals:
-					buckets[key] = merged_positions.size() - 1
-				continue
-			vertex_map[vertex] = target
-			merged_normals[target] = merged_normals[target] + normals[vertex]
-			if wants_colours:
-				merged_colors[target] = merged_colors[target] + colors[vertex]
-			merged_counts[target] += 1
-		if smooth_normals:
-			for vertex in merged_normals.size():
-				var position := merged_positions[vertex]
-				var position_key := Vector3i(roundi(position.x * 1024.0), roundi(position.y * 1024.0), roundi(position.z * 1024.0))
-				var shared: Vector3 = position_normals.get(position_key, Vector3.ZERO)
-				merged_normals[vertex] = shared.normalized() if shared.length_squared() > 0.0000000001 else Vector3.UP
-				if wants_colours:
-					var divisor := float(maxi(merged_counts[vertex], 1))
-					merged_colors[vertex] = merged_colors[vertex] / divisor
-		var merged_indices := PackedInt32Array()
-		merged_indices.resize(indices.size())
-		for index in indices.size():
-			merged_indices[index] = vertex_map[indices[index]]
-		return [merged_positions, merged_normals, merged_colors, merged_materials, merged_indices]
-
-
 	func _weld_frame(arrays: Array, frame_index: int) -> Array:
 		var source_positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		if source_positions.is_empty():
@@ -1245,28 +498,6 @@ class ExportJob extends VoxelFrame.EditJob:
 			if normals[candidate] == normal and positions[candidate].distance_squared_to(position) <= WELD_EPSILON * WELD_EPSILON:
 				return candidate
 		return -1
-
-
-	func _simplify_frame(arrays: Array, frame_index: int) -> Array:
-		var quad_count: int = arrays[Mesh.ARRAY_INDEX].size() / 6
-		stage("Simplifying frame %d/%d" % [frame_index + 1, frames.size()], quad_count)
-		return SURFACE.merge(arrays, checkpoint)
-
-
-	func _palette_marching_arrays(payload: Dictionary) -> Array:
-		var positions: PackedVector3Array = payload["positions"]
-		var normals: PackedVector3Array = payload["normals"]
-		var vertex_materials: PackedInt32Array = payload["vertex_materials"]
-		var indices: PackedInt32Array = payload["indices"]
-		if vertex_materials.size() != positions.size():
-			vertex_materials.resize(positions.size())
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = positions
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_INDEX] = indices
-		arrays[Mesh.ARRAY_TEX_UV] = vertex_materials
-		return arrays
 
 
 	func _compact_frame(arrays: Array) -> bool:
@@ -1361,7 +592,6 @@ func export_gltf(path: String, center_origin := true, tag_index := -1, overrides
 	job.smooth_normals = bool(overrides.get("smooth_normals", State.document.smooth_normals))
 	job.unlit = bool(overrides.get("unlit", false))
 	job.textured = bool(overrides.get("textured", State.document.export_settings.get("textured", false)))
-	job.mesh_style = State.document.mesh_style
 	var selected_tag := State.document.get_tag(tag_index)
 	var first := selected_tag.from if selected_tag else 0
 	var last := selected_tag.to if selected_tag else State.get_frame_count() - 1

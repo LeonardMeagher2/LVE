@@ -75,18 +75,6 @@ static func finish_shared_uvs(target: Array, bake: RefCounted, checkpoint: Calla
 	return UV.finish_shared_uvs(target, bake, checkpoint)
 
 
-static func merge(source_arrays: Array, checkpoint := Callable()) -> Array:
-	var raw := checkpoint
-	checkpoint = _latched_checkpoint(checkpoint)
-	var bake := ATLAS.new()
-	var result := _build(source_arrays, null, Vector3.ZERO, bake, checkpoint, raw, false)
-	if result.is_empty() or bake.bake(checkpoint) != OK:
-		return []
-	if not _finish_uvs(result, bake, checkpoint):
-		return []
-	return result
-
-
 static func _latched_checkpoint(checkpoint: Callable) -> Callable:
 	var state := {"cancelled": false}
 	return func(progress: int) -> bool:

@@ -10,7 +10,6 @@
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
-#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -33,7 +32,6 @@ public:
 	Array planar_loops(const PackedInt32Array &p_points) const;
 	Array region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const;
 	Array build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const;
-	Array build_marching(const PackedByteArray &p_occupancy, const PackedInt32Array &p_material_ids, const PackedFloat32Array &p_materials, const PackedByteArray &p_present, int p_occupied, bool p_smooth_normals, bool p_merge_coplanar, bool p_dissolve_limited, int p_dissolve_link_limit, bool p_raw_normals, bool p_collect_dissolve_edges) const;
 	Array build_outline(const PackedInt32Array &p_locations, const Array &p_grids, const Callable &p_cancel) const;
 	Array ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const;
 	Array search_region(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_seed, const PackedFloat32Array &p_target, bool p_connected, int p_slice_axis, int p_slice_first, int p_slice_count, const PackedInt32Array &p_mask, const Callable &p_cancel) const;
@@ -46,10 +44,6 @@ public:
 	Array terrain_build_steps(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const PackedInt32Array &p_anchors, const PackedInt32Array &p_surfaces, const PackedInt32Array &p_seeds, const PackedFloat32Array &p_normals, const PackedInt32Array &p_steps, const PackedInt32Array &p_selection, int p_slice_axis, int p_slice_index, int p_slice_count, int p_bounded_axes, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_add, const Vector3i &p_none_cell, const Callable &p_cancel) const;
 	Array apply_change_set(const PackedInt32Array &p_grid, const PackedInt32Array &p_sparse_slots, const PackedInt32Array &p_sparse_values, const PackedFloat32Array &p_materials, int p_occupied, bool p_shared, const Vector3i &p_bounds_min, const Vector3i &p_bounds_max, bool p_bounds_dirty, const PackedInt32Array &p_incoming_slots, const PackedInt32Array &p_incoming_ids, const PackedFloat32Array &p_set_materials, const PackedFloat32Array &p_uniform_material) const;
 	Array expand_offsets(const PackedInt32Array &p_offsets, const PackedInt32Array &p_centers, const PackedInt32Array &p_offset_ids, int p_uniform_id, const PackedFloat32Array &p_materials, bool p_existing_only, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Callable &p_cancel) const;
-	Array dissolve_surface(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_link_limit, double p_crease_cosine, double p_normal_cosine) const;
-	Array merge_planar_regions(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, double p_plane_limit) const;
-	Array dissolve_collinear(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, int p_iterations, double p_crease_cosine) const;
-	Array dissolve_coplanar(const PackedVector3Array &p_positions, const PackedVector3Array &p_normals, const PackedColorArray &p_colors, const PackedInt32Array &p_materials, const PackedInt32Array &p_indices, double p_cosine, int p_iterations) const;
 	PackedByteArray gif_lzw_encode(const PackedByteArray &p_indices, int p_min_code_size) const;
 	PackedByteArray gif_index_image(const PackedByteArray &p_rgba, int p_width, int p_height, const PackedInt32Array &p_palette, int p_alpha_threshold) const;
 };

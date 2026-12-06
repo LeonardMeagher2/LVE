@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 5
+const REQUIRED_VERSION := 6
 
 static var _reported_missing := false
 static var _availability_checked := false
@@ -110,16 +110,6 @@ static func build_surface(padded_colors: PackedColorArray, padded_ids: PackedInt
 	return []
 
 
-static func build_marching(occupancy: PackedByteArray, material_ids: PackedInt32Array, materials: PackedFloat32Array, present: PackedByteArray, occupied: int, smooth_normals: bool, merge_coplanar: bool, dissolve_limited: bool, dissolve_link_limit: int, raw_normals: bool, collect_dissolve_edges: bool) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("build_marching", occupancy, material_ids, materials, present, occupied, smooth_normals, merge_coplanar, dissolve_limited, dissolve_link_limit, raw_normals, collect_dissolve_edges)
-	if result is Array:
-		return result
-	return []
-
-
 static func build_outline(locations: PackedInt32Array, grids: Array, cancel: Callable) -> Array:
 	var native: Object = _native()
 	if native == null:
@@ -215,46 +205,6 @@ static func terrain_build_steps(locations: PackedInt32Array, grids: Array, spars
 	if native == null:
 		return []
 	var result: Variant = native.call("terrain_build_steps", locations, grids, sparse_slots, sparse_values, anchors, surfaces, seeds, normals, steps, selection, slice_axis, slice_index, slice_count, bounded_axes, bounds_min, bounds_max, add, none_cell, cancel)
-	if result is Array:
-		return result
-	return []
-
-
-static func dissolve_surface(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, link_limit: int, crease_cosine: float, normal_cosine: float) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("dissolve_surface", positions, normals, colors, materials, indices, link_limit, crease_cosine, normal_cosine)
-	if result is Array:
-		return result
-	return []
-
-
-static func merge_planar_regions(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, cosine: float, plane_limit: float) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("merge_planar_regions", positions, normals, colors, materials, indices, cosine, plane_limit)
-	if result is Array:
-		return result
-	return []
-
-
-static func dissolve_collinear(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, iterations: int, crease_cosine: float) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("dissolve_collinear", positions, normals, colors, materials, indices, iterations, crease_cosine)
-	if result is Array:
-		return result
-	return []
-
-
-static func dissolve_coplanar(positions: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray, materials: PackedInt32Array, indices: PackedInt32Array, cosine: float, iterations: int) -> Array:
-	var native: Object = _native()
-	if native == null:
-		return []
-	var result: Variant = native.call("dissolve_coplanar", positions, normals, colors, materials, indices, cosine, iterations)
 	if result is Array:
 		return result
 	return []

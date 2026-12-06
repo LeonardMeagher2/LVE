@@ -4,15 +4,11 @@ const EXPORT := preload("res://plugins/Export/GLTFExport.gd")
 const ATLAS := preload("res://Globals/Rendering/VoxelAtlas.gd")
 const CHART := preload("res://Globals/Rendering/VoxelChartUVBake.gd")
 const SURFACE := preload("res://Globals/Rendering/VoxelSurface.gd")
-const REFERENCE := preload("res://Globals/Rendering/VoxelReferenceMaterials.gd")
 const MESH_SAMPLES := preload("res://tests/helpers/mesh_samples.gd")
-const FIXTURE := preload("res://tests/helpers/marching_fixture.gd")
-const EXPECTED_DENSITY := 4.0
+const ATLAS_TEST_PADDING := 3
 var frame: VoxelFrame
 var job: RefCounted
 var flat_index_count := 0
-var chamfer_atlas: RefCounted
-var chamfer_arrays: Array
 var mask_large_id := -1
 var mask_small_id := -1
 
@@ -21,12 +17,8 @@ func _ready() -> void:
 	test("export atlases remove material splits and preserve every face sample", _run)
 	test("large charts keep every face corner and normal", _large_chart_faces)
 	test("long thin chart triangles keep every face sample", _long_bar)
-	test("material chamfers bake from the moved source surface", _material_chamfer)
-	test("static voxels keep their atlas UVs across animation frames", _stable_uvs, "stable_uvs", {"timeout": 30.0})
 	test("static blocky voxels keep their atlas UVs across animation frames", _stable_blocky_uvs, "stable_blocky_uvs", {"timeout": 30.0})
-	test("a stable chunk does not keep a removed voxel", _stale_chunk, "stale_chunk", {"timeout": 30.0})
 	test("static and dynamic surfaces keep one normal at the seam", _split_normals, "split_normals", {"timeout": 30.0})
-	test("the chart projection preserves texel density and face orientation", _texel_density, "texel_density")
 	test("a thin triangle bleeds its own material into the atlas margin", _triangle_bleed, "triangle_bleed")
 	test("a chart edge keeps its own material in the gutter", _cover_edge_material, "cover_edge_material")
 	test("mirrored charts keep mirrored texels", _mirror_charts, "mirror_charts")
@@ -241,95 +233,6 @@ func _long_bar() -> void:
 	)
 
 
-func _material_chamfer() -> void:
-	var red := VoxelFrame.material(Color.RED)
-	var blue := VoxelFrame.material(Color.BLUE)
-	step("Given a flat quad and a diagonal material cut in the source surface", func():
-		var positions := PackedVector3Array([Vector3(0, 0, 0), Vector3(4, 0, 0), Vector3(4, 4, 0), Vector3(0, 4, 0)])
-		var normals := PackedVector3Array([Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1)])
-		var indices := PackedInt32Array([0, 1, 2, 0, 2, 3])
-		var reference := REFERENCE.new()
-		var cut_positions := PackedVector3Array([
-			Vector3(0, 0, 0), Vector3(4, 0, 0), Vector3(0, 4, 0),
-			Vector3(4, 0, 0), Vector3(4, 4, 0), Vector3(0, 4, 0),
-		])
-		var cut_indices := PackedInt32Array([0, 1, 2, 3, 4, 5])
-		var values := PackedFloat32Array()
-		for _index in 3:
-			values.append_array(red)
-		for _index in 3:
-			values.append_array(blue)
-		reference.build(cut_positions, cut_indices, values)
-		chamfer_atlas = ATLAS.new()
-		chamfer_arrays = CHART.build(positions, normals, indices, PackedInt32Array([0, 0, 0, 0, 0, 0]), red, null, chamfer_atlas, func(_progress): return true, 1.0, false, reference)
-		expect(chamfer_atlas.bake(func(_progress): return true) == OK, "the atlas image bakes")
-	)
-	step("Then the atlas follows the cut instead of the corner material", func():
-		expect(not chamfer_arrays.is_empty(), "the bake completes")
-		var patch_id: int = chamfer_arrays[Mesh.ARRAY_TEX_UV][0]
-		var patch: Dictionary = chamfer_atlas.patches[patch_id]
-		var position: Vector2i = patch.position
-		var size: Vector2i = patch.size
-		var red_texels := 0
-		var blue_texels := 0
-		var mixed := 0
-		for y in range(position.y, position.y + size.y):
-			for x in range(position.x, position.x + size.x):
-				var colour: Color = chamfer_atlas.albedo.get_pixel(x, y)
-				if colour.r > 0.75 and colour.b < 0.25:
-					red_texels += 1
-				elif colour.b > 0.75 and colour.r < 0.25:
-					blue_texels += 1
-				else:
-					mixed += 1
-		expect(red_texels > 4, "the red side of the cut reaches the atlas (%d texels)" % red_texels)
-		expect(blue_texels > 4, "the blue side of the cut reaches the atlas (%d texels)" % blue_texels)
-		expect(mixed <= 2, "the cut does not flood the chart with one corner material (%d mixed texels)" % mixed)
-	)
-
-
-func _stable_uvs() -> void:
-	var frame_a := VoxelFrame.new()
-	var frame_b := VoxelFrame.new()
-	step("Given a static slab and a voxel that moves along its front plane", func():
-		for x in 6:
-			for y in 2:
-				frame_a.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
-				frame_b.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
-		frame_a.set_cell(Vector3i(6, 0, 0), VoxelFrame.material(Color.BLUE))
-		frame_b.set_cell(Vector3i(6, 1, 0), VoxelFrame.material(Color.BLUE))
-		job = EXPORT.ExportJob.new()
-		job.frames.append(frame_a)
-		job.frames.append(frame_b)
-		job.mesh_style = 1
-		job.smooth_normals = true
-		job.center_origin = false
-	)
-	step("When the two frames export into one atlas", func():
-		job.run()
-	)
-	step("Then the static faces keep the same UVs and the same texels", func():
-		expect(job.error == OK, "the two-frame export completes")
-		expect(job.frame_surfaces.size() == 2, "the job builds two frames")
-		expect(job.static_mesh_builds == 1, "the static surface simplifies once")
-		expect(job.static_mesh_reuses == 1, "the second frame reuses the static surface")
-		var front_a: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[0], Vector3(1.5, 0.0, -0.5), Vector3(0, 0, -1))
-		var front_b: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[1], Vector3(1.5, 0.0, -0.5), Vector3(0, 0, -1))
-		expect(front_a != null and front_b != null, "both frames sample the static front face")
-		if front_a != null and front_b != null:
-			expect(front_a == front_b, "the static front face keeps its UV")
-			_expect_texel_color(front_a, Color.RED, "the static front face samples red in both frames")
-		var back_a: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[0], Vector3(1.5, 0.0, 0.5), Vector3(0, 0, 1))
-		var back_b: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[1], Vector3(1.5, 0.0, 0.5), Vector3(0, 0, 1))
-		expect(back_a != null and back_b != null, "both frames sample the static back face")
-		if back_a != null and back_b != null:
-			expect(back_a == back_b, "the static back face keeps its UV")
-			_expect_texel_color(back_a, Color.RED, "the static back face samples red in both frames")
-		print("MEASURE stable_uvs: atlas=%s patches=%d" % [job.shared_atlas.size, job.shared_atlas.patches.size()])
-	)
-	job = null
-
-
 func _stable_blocky_uvs() -> void:
 	var frame_a := VoxelFrame.new()
 	var frame_b := VoxelFrame.new()
@@ -343,7 +246,6 @@ func _stable_blocky_uvs() -> void:
 		job = EXPORT.ExportJob.new()
 		job.frames.append(frame_a)
 		job.frames.append(frame_b)
-		job.mesh_style = 0
 		job.smooth_normals = false
 		job.center_origin = false
 	)
@@ -372,133 +274,43 @@ func _stable_blocky_uvs() -> void:
 	job = null
 
 
-func _stale_chunk() -> void:
-	var frame_a := VoxelFrame.new()
-	var frame_b := VoxelFrame.new()
-	step("Given two frames with a voxel removed beside a stable chunk", func():
-		frame_a.set_cell(Vector3i(-1, 0, 0), VoxelFrame.material(Color.RED))
-		frame_b.set_cell(Vector3i(-1, 0, 0), VoxelFrame.material(Color.RED))
-		frame_a.set_cell(Vector3i(1, 0, 0), VoxelFrame.material(Color.RED))
-		frame_a.set_cell(Vector3i(20, 0, 0), VoxelFrame.material(Color.RED))
-		frame_b.set_cell(Vector3i(20, 0, 0), VoxelFrame.material(Color.RED))
+func _split_normals() -> void:
+	step("Given a slab and a voxel on its edge", func():
+		var frame_a := VoxelFrame.new()
+		var frame_b := VoxelFrame.new()
+		for x in 4:
+			for y in 4:
+				frame_a.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
+				frame_b.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
+		frame_a.set_cell(Vector3i(4, 1, 0), VoxelFrame.material(Color.RED))
 		job = EXPORT.ExportJob.new()
 		job.frames.append(frame_a)
 		job.frames.append(frame_b)
-		job.mesh_style = 1
+		job.smooth_normals = true
 		job.center_origin = false
 	)
 	step("When the two frames export", func():
 		job.run()
 	)
-	step("Then the removed voxel leaves no surface and the stable chunk stays", func():
-		expect(job.error == OK, "the two-frame export completes")
-		var positions: PackedVector3Array = job.frame_surfaces[1][Mesh.ARRAY_VERTEX]
-		var stale := 0
-		var stable := 0
-		for vertex: Vector3 in positions:
-			if vertex.x > 0.01 and vertex.x < 2.0:
-				stale += 1
-			if vertex.x > 19.0:
-				stable += 1
-		expect(stale == 0, "the removed voxel has no surface (%d vertices)" % stale)
-		expect(stable > 0, "the stable chunk keeps its surface (%d vertices)" % stable)
+	step("Then every shared position keeps one normal", func():
+		expect(job.error == OK, "the export completes")
+		var differing := 0
+		for frame_index in job.frame_surfaces.size():
+			var arrays: Array = job.frame_surfaces[frame_index]
+			var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var seen := {}
+			for vertex in positions.size():
+				var key := Vector3i(roundi(positions[vertex].x * 1024.0), roundi(positions[vertex].y * 1024.0), roundi(positions[vertex].z * 1024.0))
+				if seen.has(key):
+					var previous: Vector3 = seen[key]
+					if previous.distance_to(normals[vertex]) > 0.001:
+						differing += 1
+				else:
+					seen[key] = normals[vertex]
+		expect(differing == 0, "the split keeps one normal for each position (%d differ)" % differing)
 	)
 	job = null
-
-
-func _split_normals() -> void:
-	for style in [1, 0]:
-		step("Given a slab and a voxel on its edge for style %d" % style, func():
-			var frame_a := VoxelFrame.new()
-			var frame_b := VoxelFrame.new()
-			for x in 4:
-				for y in 4:
-					frame_a.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
-					frame_b.set_cell(Vector3i(x, y, 0), VoxelFrame.material(Color.RED))
-			frame_a.set_cell(Vector3i(4, 1, 0), VoxelFrame.material(Color.RED))
-			job = EXPORT.ExportJob.new()
-			job.frames.append(frame_a)
-			job.frames.append(frame_b)
-			job.mesh_style = style
-			job.smooth_normals = true
-			job.center_origin = false
-		)
-		step("When the two frames export", func():
-			job.run()
-		)
-		step("Then every shared position keeps one normal", func():
-			expect(job.error == OK, "the export completes")
-			var differing := 0
-			for frame_index in job.frame_surfaces.size():
-				var arrays: Array = job.frame_surfaces[frame_index]
-				var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-				var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-				var seen := {}
-				for vertex in positions.size():
-					var key := Vector3i(roundi(positions[vertex].x * 1024.0), roundi(positions[vertex].y * 1024.0), roundi(positions[vertex].z * 1024.0))
-					if seen.has(key):
-						var previous: Vector3 = seen[key]
-						if previous.distance_to(normals[vertex]) > 0.001:
-							differing += 1
-					else:
-						seen[key] = normals[vertex]
-			expect(differing == 0, "the split keeps one normal for each position (%d differ)" % differing)
-		)
-		job = null
-
-
-func _texel_density() -> void:
-	var sphere := FIXTURE.sphere_frame(4, 4)
-	var sphere_job = EXPORT.ExportJob.new()
-	step("Given a smooth sphere exported at the marching density", func():
-		sphere_job.frames.append(sphere)
-		sphere_job.mesh_style = 1
-		sphere_job.smooth_normals = true
-		sphere_job.center_origin = false
-		sphere_job.run()
-	)
-	step("Then every triangle keeps its density, edge scale, and face orientation", func():
-		expect(sphere_job.error == OK, "the smooth sphere exports")
-		var arrays: Array = sphere_job.frame_surfaces[0]
-		var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var texture := Vector2(sphere_job.shared_atlas.size)
-		var minimum_density := INF
-		var maximum_density := -INF
-		var maximum_skew := 0.0
-		for triangle in indices.size() / 3:
-			var first := indices[triangle * 3]
-			var second := indices[triangle * 3 + 1]
-			var third := indices[triangle * 3 + 2]
-			var a := positions[first]
-			var b := positions[second]
-			var c := positions[third]
-			var uv_a := uvs[first] * texture
-			var uv_b := uvs[second] * texture
-			var uv_c := uvs[third] * texture
-			var world_area := (b - a).cross(c - a).length() * 0.5
-			var uv_area := (uv_b - uv_a).cross(uv_c - uv_a) * 0.5
-			if world_area <= 0.000000001:
-				continue
-			var density := sqrt(absf(uv_area) / world_area)
-			minimum_density = minf(minimum_density, density)
-			maximum_density = maxf(maximum_density, density)
-			var ratios: Array[float] = []
-			for edge in 3:
-				var from: int = [first, second, third][edge]
-				var to: int = [second, third, first][edge]
-				var world_length := positions[from].distance_to(positions[to])
-				if world_length <= 0.000001:
-					continue
-				ratios.append(((uvs[to] - uvs[from]) * texture).length() / world_length)
-			ratios.sort()
-			if ratios.size() > 1 and ratios[-1] > 0.0:
-				maximum_skew = maxf(maximum_skew, (ratios[-1] - ratios[0]) / ratios[-1])
-		expect(absf(minimum_density - EXPECTED_DENSITY) < 0.001 and absf(maximum_density - EXPECTED_DENSITY) < 0.001, "every triangle keeps the marching texel density (%.4f to %.4f)" % [minimum_density, maximum_density])
-		expect(maximum_skew < 0.001, "every triangle keeps one scale on all edges (%.4f)" % maximum_skew)
-		expect(_positive_uv_areas(arrays, sphere_job.shared_atlas.size), "every sphere face keeps its UV orientation")
-	)
 
 
 func _triangle_bleed() -> void:
@@ -597,7 +409,7 @@ func _mirror_charts() -> void:
 
 func _atlas_padding() -> void:
 	var atlas := ATLAS.new()
-	atlas.padding = EXPORT.ExportJob.ATLAS_PADDING
+	atlas.padding = ATLAS_TEST_PADDING
 	var red := VoxelFrame.material(Color.RED)
 	var blue := VoxelFrame.material(Color.BLUE)
 	step("Given two one-texel patches with interpolation padding", func():
@@ -606,7 +418,7 @@ func _atlas_padding() -> void:
 		expect(atlas.bake(func(_progress): return true) == OK, "the padded atlas bakes")
 	)
 	step("Then each patch pads with its own color", func():
-		var border := EXPORT.ExportJob.ATLAS_PADDING
+		var border := ATLAS_TEST_PADDING
 		var first: Dictionary = atlas.patches[0]
 		var second: Dictionary = atlas.patches[1]
 		var gap_x := maxi(second.position.x - (first.position.x + first.size.x), first.position.x - (second.position.x + second.size.x))

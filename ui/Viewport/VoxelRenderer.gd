@@ -4,19 +4,14 @@ extends Node3D
 
 const CHUNK_SIZE := VoxelFrame.CHUNK_SIZE
 const SURFACE_CACHE_LIMIT_BYTES := 64 * 1024 * 1024
-const SURFACE_CACHE_LIMIT_BYTES_LOW_POLY := 256 * 1024 * 1024
 const SURFACE_CACHE_LIMIT_ENTRIES := 1024
-const SURFACE_CACHE_LIMIT_ENTRIES_LOW_POLY := 4096
 const SURFACE_JOB_LIMIT_MIN := 2
 const SURFACE_JOB_LIMIT_MAX := 8
-const SEAM_LOW := 0.0
-const SEAM_HIGH := CHUNK_SIZE
 
 static var _surface_cache: Dictionary = {}
 static var _surface_use_order: Array[PackedInt64Array] = []
 static var _surface_cache_bytes := 0
 static var _surface_cache_filled := 0
-static var _surface_cache_has_low_poly := false
 static var _surface_jobs: Dictionary = {}
 static var _active_renderer_count := 0
 var _pending_cells: Array[Vector3i] = []
@@ -111,7 +106,6 @@ var _chunk_materials: Dictionary = {}
 var _unshaded_materials: Dictionary = {}
 var _pending_surface_keys: Dictionary = {}
 var _inflight_surface_keys: Dictionary = {}
-var _gate_group := false
 var _retired_chunk_instances: Array[MeshInstance3D] = []
 var _displayed_frame: VoxelFrame
 var _operation_id := 0
@@ -157,7 +151,6 @@ func _exit_tree() -> void:
 		_surface_use_order.clear()
 		_surface_cache_bytes = 0
 		_surface_cache_filled = 0
-		_surface_cache_has_low_poly = false
 	for chunk_instance in _retired_chunk_instances:
 		chunk_instance.free()
 	_retired_chunk_instances.clear()
@@ -182,7 +175,6 @@ func _on_document_changed() -> void:
 func _rebuild(replace_context := false) -> void:
 	if not is_inside_tree():
 		return
-	_gate_group = false
 	_pending_cells.clear()
 	_pending_chunks.clear()
 	_pending_frame = -1
@@ -219,15 +211,14 @@ func _update(updated_frame: int, affected_cells: Array[Vector3i]) -> void:
 	if affected_cells.is_empty():
 		_rebuild()
 		return
-	if State.document.mesh_style == 0:
-		var active_frame := _get_frame()
-		if active_frame != null:
-			for cell_position in affected_cells:
-				var chunk_location := VoxelFrame.chunk_position(cell_position)
-				if not active_frame.chunks.has(chunk_location):
-					_pending_surface_keys.erase(chunk_location)
-					_inflight_surface_keys.erase(chunk_location)
-					_retire(chunk_location)
+	var active_frame := _get_frame()
+	if active_frame != null:
+		for cell_position in affected_cells:
+			var chunk_location := VoxelFrame.chunk_position(cell_position)
+			if not active_frame.chunks.has(chunk_location):
+				_pending_surface_keys.erase(chunk_location)
+				_inflight_surface_keys.erase(chunk_location)
+				_retire(chunk_location)
 	if _pending_frame != updated_frame:
 		_pending_cells.clear()
 		_pending_chunks.clear()
@@ -249,21 +240,15 @@ func _flush_updates() -> void:
 	var chunks := _pending_chunks
 	_pending_cells = []
 	_pending_chunks = []
-	_gate_group = State.document.mesh_style != 0
 	var active_frame := _get_frame()
 	var requested := {}
-	var reach := VoxelMarchingMeshBuilder.MESH_PADDING if State.document.mesh_style != 0 else 0
 	for cell_position in cells:
 		var chunk_location := VoxelFrame.chunk_position(cell_position)
 		_request_chunk(active_frame, chunk_location, requested)
-		for offset in VoxelFrame.crosstalk_chunks(cell_position, reach):
+		for offset in VoxelFrame.crosstalk_chunks(cell_position):
 			_request_chunk(active_frame, chunk_location + offset, requested)
 	for chunk_location in chunks:
 		_request_chunk(active_frame, chunk_location, requested)
-	if reach > 0 and cells.is_empty():
-		for chunk_location in chunks:
-			for neighbor in VoxelFrame.neighbor_chunks(chunk_location):
-				_request_chunk(active_frame, neighbor, requested)
 	_report_activity()
 
 
@@ -288,7 +273,7 @@ func _request(active_frame: VoxelFrame, chunk_location: Vector3i, install_cached
 			_inflight_surface_keys.erase(chunk_location)
 			_retire(chunk_location)
 			return
-	var surface_key := _signature(active_frame, chunk_location, State.document.smooth_normals, slice_axis, slice_index, slice_count, State.document.mesh_style)
+	var surface_key := _signature(active_frame, chunk_location, State.document.smooth_normals, slice_axis, slice_index, slice_count)
 	if _displayed_surface_keys.get(chunk_location) == surface_key:
 		_pending_surface_keys.erase(chunk_location)
 		_inflight_surface_keys.erase(chunk_location)
@@ -315,12 +300,12 @@ func _update_chunks(updated_frame: int, chunk_positions: Array[Vector3i]) -> voi
 	_schedule_update()
 
 
-static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool, slice_axis := -1, slice_index := 0, slice_count := 1, mesh_style := 0) -> PackedInt64Array:
-	var offsets := VoxelMeshBuilder.neighbor_offsets(smooth_normals or mesh_style != 0)
+static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smooth_normals: bool, slice_axis := -1, slice_index := 0, slice_count := 1) -> PackedInt64Array:
+	var offsets := VoxelMeshBuilder.neighbor_offsets(smooth_normals)
 	var surface_key := PackedInt64Array()
 	var tail := 4 if slice_axis >= 0 else 0
 	surface_key.resize(1 + offsets.size() * 2 + tail)
-	surface_key[0] = (1 if smooth_normals else 0) | (mesh_style << 2)
+	surface_key[0] = 1 if smooth_normals else 0
 	var index := 1
 	for offset: Vector3i in offsets:
 		var chunk: VoxelFrame.Chunk = active_frame.chunks.get(chunk_location + offset)
@@ -371,8 +356,7 @@ func _update_surfaces() -> void:
 			var material := _build_material(surface_job)
 			var cache_started_us := Time.get_ticks_usec()
 			var cache_bytes: int = surface_job.geometry_bytes + surface_job.atlas_albedo.size() + surface_job.atlas_orm.size() + surface_job.atlas_emission.size()
-			var faces := _surface_faces(surface_job.surface_arrays[Mesh.ARRAY_VERTEX]) if (surface_key[0] & 4) != 0 else 0
-			_cache_surface(surface_key, chunk_surface, cache_bytes, material, faces)
+			_cache_surface(surface_key, chunk_surface, cache_bytes, material)
 			if profile_surfaces:
 				_profile.reaped += 1
 				if chunk_surface == null:
@@ -407,70 +391,6 @@ func _update_surfaces() -> void:
 			break
 
 
-func _group_ready(chunk_location: Vector3i, faces: int) -> bool:
-	if not _gate_group:
-		return true
-	if faces == 0:
-		return true
-	for offset in VoxelFrame.neighbor_chunks(Vector3i.ZERO):
-		if not _offset_touches_face(offset, faces):
-			continue
-		var neighbor := chunk_location + offset
-		var wanted: Variant = _pending_surface_keys.get(neighbor)
-		if wanted == null:
-			continue
-		if wanted == _displayed_surface_keys.get(neighbor):
-			continue
-		if _surface_cache.has(wanted):
-			continue
-		return false
-	return true
-
-
-static func _offset_touches_face(offset: Vector3i, faces: int) -> bool:
-	for axis in 3:
-		var direction: int = offset[axis]
-		if direction == 0:
-			continue
-		if (faces & (1 << (axis * 2 + (1 if direction > 0 else 0)))) != 0:
-			return true
-	return false
-
-
-static func _surface_faces(vertices: PackedVector3Array) -> int:
-	var faces := 0
-	for position: Vector3 in vertices:
-		if position.x <= SEAM_LOW:
-			faces |= 1
-		if position.x >= SEAM_HIGH:
-			faces |= 2
-		if position.y <= SEAM_LOW:
-			faces |= 4
-		if position.y >= SEAM_HIGH:
-			faces |= 8
-		if position.z <= SEAM_LOW:
-			faces |= 16
-		if position.z >= SEAM_HIGH:
-			faces |= 32
-		if faces == 63:
-			return faces
-	return faces
-
-
-func _gate_faces(chunk_location: Vector3i, surface_key: PackedInt64Array) -> int:
-	var faces := 0
-	var incoming: Dictionary = _surface_cache.get(surface_key, {})
-	faces |= int(incoming.get("faces", 63))
-	var shown: Variant = _displayed_surface_keys.get(chunk_location)
-	if shown != null:
-		if _surface_cache.has(shown):
-			var previous: Dictionary = _surface_cache[shown]
-			faces |= int(previous.get("faces", 63))
-		else:
-			faces |= 63
-	return faces
-
-
 func _consume_inflight(chunk_location: Vector3i) -> bool:
 	if not _inflight_surface_keys.has(chunk_location):
 		return false
@@ -485,12 +405,6 @@ func _consume_inflight(chunk_location: Vector3i) -> bool:
 		_inflight_surface_keys.erase(chunk_location)
 		if profile_surfaces:
 			_profile.lost += 1
-		return false
-	var ready := _group_ready(chunk_location, _gate_faces(chunk_location, surface_key))
-	if wanted != surface_key and not ready:
-		_inflight_surface_keys.erase(chunk_location)
-		return false
-	if not ready:
 		return false
 	_install(chunk_location, surface_key, _surface_cache[surface_key])
 	_touch_surface(surface_key)
@@ -514,8 +428,6 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 			_chunk_instances[chunk_location].visible = true
 		return
 	if _surface_cache.has(surface_key):
-		if not _group_ready(chunk_location, _gate_faces(chunk_location, surface_key)):
-			return
 		_install(chunk_location, surface_key, _surface_cache[surface_key])
 		_pending_surface_keys.erase(chunk_location)
 		_touch_surface(surface_key)
@@ -525,26 +437,16 @@ func _launch_surface(chunk_location: Vector3i, active_frame: VoxelFrame) -> void
 	if _surface_jobs.has(surface_key):
 		_inflight_surface_keys[chunk_location] = surface_key
 		return
-	if active_frame == null or (State.document.mesh_style == 0 and not active_frame.chunks.has(chunk_location)):
+	if active_frame == null or not active_frame.chunks.has(chunk_location):
 		_pending_surface_keys.erase(chunk_location)
 		return
 	if _surface_jobs.size() >= _job_limit():
 		return
-	var surface_job
-	if State.document.mesh_style == 0:
-		var greedy := VoxelMeshBuilder.new()
-		greedy.smooth_normals = State.document.smooth_normals
-		greedy.slice_axis = slice_axis
-		greedy.slice_index = slice_index
-		greedy.slice_count = slice_count
-		surface_job = greedy
-	else:
-		var marching := VoxelMarchingMeshBuilder.new()
-		marching.smooth_normals = State.document.smooth_normals
-		marching.slice_axis = slice_axis
-		marching.slice_index = slice_index
-		marching.slice_count = slice_count
-		surface_job = marching
+	var surface_job := VoxelMeshBuilder.new()
+	surface_job.smooth_normals = State.document.smooth_normals
+	surface_job.slice_axis = slice_axis
+	surface_job.slice_index = slice_index
+	surface_job.slice_count = slice_count
 	surface_job.source_frame = _snapshot_for_launch(active_frame)
 	surface_job.chunk_location = chunk_location
 	surface_job.worker_task_id = WorkerThreadPool.add_task(surface_job.run, false, "Voxel surface")
@@ -586,17 +488,13 @@ func _report_activity() -> void:
 		_reported_remaining = remaining
 
 
-static func _cache_surface(surface_key: PackedInt64Array, chunk_surface: ArrayMesh, geometry_bytes: int, material: StandardMaterial3D, faces := 63) -> void:
-	_surface_cache[surface_key] = {"surface": chunk_surface, "material": material, "bytes": geometry_bytes, "faces": faces}
+static func _cache_surface(surface_key: PackedInt64Array, chunk_surface: ArrayMesh, geometry_bytes: int, material: StandardMaterial3D) -> void:
+	_surface_cache[surface_key] = {"surface": chunk_surface, "material": material, "bytes": geometry_bytes}
 	_surface_use_order.append(surface_key)
 	_surface_cache_bytes += geometry_bytes
 	if chunk_surface != null:
 		_surface_cache_filled += 1
-	if (surface_key[0] & 4) != 0:
-		_surface_cache_has_low_poly = true
-	var byte_limit := SURFACE_CACHE_LIMIT_BYTES_LOW_POLY if _surface_cache_has_low_poly else SURFACE_CACHE_LIMIT_BYTES
-	var entry_limit := SURFACE_CACHE_LIMIT_ENTRIES_LOW_POLY if _surface_cache_has_low_poly else SURFACE_CACHE_LIMIT_ENTRIES
-	while (_surface_cache_bytes > byte_limit or _surface_cache.size() > entry_limit) and _surface_use_order.size() > 1:
+	while (_surface_cache_bytes > SURFACE_CACHE_LIMIT_BYTES or _surface_cache.size() > SURFACE_CACHE_LIMIT_ENTRIES) and _surface_use_order.size() > 1:
 		var oldest_surface_key: PackedInt64Array = _surface_use_order.pop_front()
 		var oldest: Dictionary = _surface_cache[oldest_surface_key]
 		_surface_cache_bytes -= oldest.bytes

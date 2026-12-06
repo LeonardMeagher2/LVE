@@ -2499,7 +2499,7 @@ func _set_document_settings(args: Dictionary) -> Dictionary:
 	if smooth == before_smooth and size == before_size:
 		return _tool_ok({"size": [size.x, size.y, size.z], "smooth_normals": smooth, "revision": _revision})
 	State.set_document_properties(smooth, size, false)
-	State.commit_document_settings(before_smooth, before_size)
+	State.commit_document_properties(before_smooth, before_size)
 	return _tool_ok({
 		"size": [State.document.size.x, State.document.size.y, State.document.size.z],
 		"smooth_normals": State.document.smooth_normals,
