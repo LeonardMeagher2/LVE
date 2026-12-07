@@ -93,6 +93,10 @@ func _paints_existing() -> bool:
 	return true
 
 
+func _paints_faces() -> bool:
+	return _settings.faces and _settings.tool == _settings.Tools.PAINTBRUSH
+
+
 func pick_drag(request: PickRequest) -> PickResult:
 	return VoxelPicking.start_pick(request.origin, request.direction, request.frame, request.forward, State.slice_enabled)
 
@@ -102,7 +106,7 @@ func _cursor_uses_world_cells() -> bool:
 
 
 func _cursor_world_cells(center: Vector3i, pattern: Dictionary) -> Dictionary:
-	if center == VoxelPicking.NONE or pattern.is_empty():
+	if center == VoxelPicking.NONE or pattern.is_empty() or _paints_faces():
 		return {}
 	var frame := _current_preview_frame()
 	var context := _current_preview_context()
@@ -188,7 +192,7 @@ func _preview_key_for(target: Vector3i) -> Array:
 		context.axes, context.origin_twice,
 		context.slice_axis, context.slice_index, context.slice_count,
 		context.bounded_axes, context.bounds_min, context.bounds_max,
-		selection_revision, size,
+		selection_revision, size, _settings.faces,
 	]
 
 
