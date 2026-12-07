@@ -102,9 +102,15 @@ func _compare_chunk(location: Vector3i, frames: Array[VoxelFrame], checkpoint: C
 	for chunk in chunks:
 		for cell in chunk.world_cells():
 			cells[cell] = true
+	var has_faces := false
+	for chunk in chunks:
+		if not chunk.face_materials.is_empty():
+			has_faces = true
+			break
 	var cell_keys: Array = cells.keys()
 	for cell: Vector3i in cell_keys:
 		var material := PackedFloat32Array()
+		var faces := PackedFloat32Array()
 		var found := false
 		for frame in frames:
 			var chunk: VoxelFrame.Chunk = frame.chunks.get(location)
@@ -113,13 +119,22 @@ func _compare_chunk(location: Vector3i, frames: Array[VoxelFrame], checkpoint: C
 				break
 			if not found:
 				material = chunk.get_material(cell)
+				if has_faces:
+					faces = _face_materials(chunk, cell)
 				found = true
-			elif not chunk.matches(cell, material):
+			elif not chunk.matches(cell, material) or (has_faces and _face_materials(chunk, cell) != faces):
 				_mark(cell)
 				break
 		if not _advance(checkpoint):
 			return false
 	return true
+
+
+static func _face_materials(chunk: VoxelFrame.Chunk, cell: Vector3i) -> PackedFloat32Array:
+	var values := PackedFloat32Array()
+	for face in VoxelFrame.FACE_SLOTS:
+		values.append_array(chunk.face_material(cell, face))
+	return values
 
 
 func _advance(checkpoint: Callable) -> bool:
