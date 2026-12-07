@@ -851,8 +851,28 @@ static func sheet_layout_tiles(frame_count: int, tile: Vector2i) -> Dictionary:
 
 
 func _sprite_tile(view_key: String, views: int) -> int:
-	var plan := _sprite_plan(view_key, views, _sprite_frames(), _sprite_settings())
-	return maxi(plan.tile.x, plan.tile.y)
+	var settings := _sprite_settings()
+	var bounds := State.document.bounds()
+	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), bounds.get_center())
+	var fixed := int(settings.get("tile_size", -1))
+	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
+	var tile := PIXEL_SPRITES.content_tile(poses, bounds, k, fixed)
+	return maxi(tile.x, tile.y)
+
+
+func _sprite_scale(view_key: String, poses: Array[Dictionary], bounds: AABB, settings: Dictionary, fixed: int) -> int:
+	if fixed <= 0:
+		return PIXEL_SPRITES.view_k(view_key, int(settings.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)))
+	var units := Vector2.ZERO
+	for pose in poses:
+		var unit_box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, 1)
+		var span: Vector2 = unit_box.maximum - unit_box.minimum
+		units.x = maxf(units.x, span.x)
+		units.y = maxf(units.y, span.y)
+	var k := PIXEL_SPRITES.legacy_k(fixed, units)
+	if view_key == "isometric" and k % 2 != 0:
+		k = maxi(2, k - 1)
+	return k
 
 
 func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], settings: Dictionary) -> Dictionary:
@@ -860,19 +880,7 @@ func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], setti
 	var pivot := bounds.get_center()
 	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot)
 	var fixed := int(settings.get("tile_size", -1))
-	var k := 0
-	if fixed > 0:
-		var units := Vector2.ZERO
-		for pose in poses:
-			var unit_box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, 1)
-			var span: Vector2 = unit_box.maximum - unit_box.minimum
-			units.x = maxf(units.x, span.x)
-			units.y = maxf(units.y, span.y)
-		k = PIXEL_SPRITES.legacy_k(fixed, units)
-		if view_key == "isometric" and k % 2 != 0:
-			k = maxi(2, k - 1)
-	else:
-		k = PIXEL_SPRITES.view_k(view_key, int(settings.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)))
+	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
 	var contents: Array = []
 	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
 	for pose in poses:

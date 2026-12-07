@@ -128,6 +128,18 @@ static func tile_for(content: Dictionary) -> Vector2i:
 	return size + Vector2i.ONE * (PIXEL_PADDING * 2)
 
 
+static func content_tile(poses: Array, bounds: AABB, k: int, fixed: int) -> Vector2i:
+	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
+	for pose in poses:
+		var box: Dictionary = content_box(pose, bounds, k)
+		if fixed <= 0:
+			tile.x = maxi(tile.x, int(box.size.x) + PIXEL_PADDING * 2)
+			tile.y = maxi(tile.y, int(box.size.y) + PIXEL_PADDING * 2)
+	if tile.x <= 0 or tile.y <= 0:
+		tile = Vector2i(PIXEL_PADDING * 2, PIXEL_PADDING * 2)
+	return tile
+
+
 static func legacy_k(tile_size: int, units: Vector2) -> int:
 	if units.x <= 0.0 or units.y <= 0.0:
 		return 1
