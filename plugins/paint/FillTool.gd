@@ -6,13 +6,15 @@ const APPLY_SLICE_MIN := 64
 const APPLY_SLICE_MAX := 512
 const NOTIFY_MIN_FRAMES := 3
 const NOTIFY_MIN_INTERVAL_US := 20000
+const SurfaceMask := preload("res://Globals/State/Tools/SurfaceMask.gd")
 
 var _settings := preload("./PaintSettings.tres")
 var _source_document: VoxelDocument
 var _source_frame: VoxelFrame
 var _replacement_material := VoxelFrame.material(Color.TRANSPARENT)
 var _stroke_connected := true
-var _pending_seeds: Array[Vector3i] = []
+var _stroke_face := -1
+var _pending_seeds: Array = []
 var _queued_seeds := {}
 var _fill_running := false
 var _release_pending := false
@@ -32,12 +34,16 @@ class FillJob extends VoxelFrame.EditJob:
 	var target_material := VoxelFrame.material(Color.TRANSPARENT)
 	var connected := true
 	var replacement_material := VoxelFrame.material(Color.TRANSPARENT)
+	var face := -1
 	var changed_chunks: Array[Vector3i] = []
 	var apply_changes := true
 	var matching_cells := {}
 	var batch_queue: VoxelRegionSearch.BatchQueue
 
 	func run() -> void:
+		if face >= 0:
+			_run_faces()
+			return
 		stage("Finding connected voxels" if connected else "Finding matching voxels", -1 if connected else source_frame.count())
 		var changes := {}
 		var stream: Callable = Callable(self, "_stream_batch") if batch_queue != null else Callable()
@@ -59,12 +65,113 @@ class FillJob extends VoxelFrame.EditJob:
 			else:
 				changed_chunks = apply_cells(source_frame, changes, true, target_material)
 
+	func _run_faces() -> void:
+		stage("Finding connected faces" if connected else "Finding matching faces", -1 if connected else source_frame.count())
+		var face_material := source_frame.face_material(seed_cell, face)
+		var field := build_face_field(face_material)
+		if field == null or not checkpoint(0):
+			return
+		var changes := {}
+		var stream: Callable = Callable(self, "_stream_face_batch") if batch_queue != null else Callable()
+		var slice_axis := edit_context.slice_axis if edit_context else -1
+		var slice_index := edit_context.slice_index if edit_context else 0
+		var slice_count := edit_context.slice_count if edit_context else 1
+		if not VoxelRegionSearch.find(changes, field, seed_cell, face_material, connected, true, selection_mask, self, stream, slice_axis, slice_index, slice_count):
+			return
+		matching_cells = changes
+		if apply_changes:
+			stage("Applying fill", changes.size())
+			changed_chunks = write_faces(changes.keys(), source_frame)
+
+	func build_face_field(face_material: PackedFloat32Array) -> VoxelFrame:
+		var axis := face >> 1
+		var layer := seed_cell[axis]
+		var layer_chunk := layer >> VoxelFrame.CHUNK_SHIFT
+		var local_layer := layer & (VoxelFrame.CHUNK_SIZE - 1)
+		var cells := {}
+		var completed := 0
+		for chunk: VoxelFrame.Chunk in source_frame.chunks.values():
+			if chunk.location[axis] != layer_chunk:
+				continue
+			var first_axis := 0 if axis != 0 else 1
+			var second_axis := 2 if axis != 2 else 1
+			var origin := chunk.origin()
+			for first in VoxelFrame.CHUNK_SIZE:
+				for second in VoxelFrame.CHUNK_SIZE:
+					var local := Vector3i.ZERO
+					local[axis] = local_layer
+					local[first_axis] = first
+					local[second_axis] = second
+					var slot := VoxelFrame.Chunk.cell_slot(local)
+					var base_id := chunk.cell_id_at_slot(slot)
+					if base_id == 0:
+						continue
+					var override_id: int = chunk.face_materials.get(slot * VoxelFrame.FACE_SLOTS + face, 0)
+					var effective: int = override_id if override_id > 0 else base_id
+					if not chunk.id_matches_material(effective, face_material):
+						continue
+					var cell_position := origin + local
+					if not SurfaceMask.is_face_exposed(source_frame, cell_position, face):
+						continue
+					cells[cell_position] = face_material
+					completed += 1
+					if completed % 4096 == 0 and not checkpoint(completed):
+						return null
+		if cells.is_empty():
+			return null
+		var field := VoxelFrame.new()
+		field.set_cells(cells)
+		return field
+
+	func write_faces(cells: Array, target: VoxelFrame) -> Array[Vector3i]:
+		var targets := _face_targets(cells)
+		var prepared := {}
+		for pair: Array in targets:
+			prepared[VoxelFrame.chunk_position(pair[0])] = true
+		for location: Vector3i in prepared:
+			target.compact_materials(location)
+		var touched := {}
+		var completed := 0
+		for pair: Array in targets:
+			var cell_position: Vector3i = pair[0]
+			var target_face: int = pair[1]
+			if target.face_material(cell_position, target_face) == replacement_material:
+				continue
+			target.set_face_material(cell_position, target_face, replacement_material)
+			touched[VoxelFrame.chunk_position(cell_position)] = true
+			_applied_cells[cell_position] = true
+			completed += 1
+			if completed % 4096 == 0 and not checkpoint(completed):
+				break
+		var chunks: Array[Vector3i] = []
+		chunks.assign(touched.keys())
+		return chunks
+
+	func _face_targets(cells: Array) -> Array:
+		if edit_context == null or (edit_context.axes == 0 and edit_context.is_identity()):
+			var pairs: Array = []
+			for cell_position: Vector3i in cells:
+				if source_frame.has(cell_position):
+					pairs.append([cell_position, face])
+			return pairs
+		var field := {}
+		for cell_position: Vector3i in cells:
+			field[cell_position] = true
+		return edit_context.expand_faces(field, face, source_frame, self)
+
 	func _stream_batch(cells: Array[Vector3i]) -> void:
 		var expanded := {}
 		for cell_position in cells:
 			expanded[cell_position] = replacement_material
 		expanded = _expand_fill_batch(expanded)
 		if not batch_queue.push(expanded):
+			cancel()
+
+	func _stream_face_batch(cells: Array[Vector3i]) -> void:
+		var batch := {}
+		for cell_position in cells:
+			batch[cell_position] = true
+		if not batch_queue.push(batch):
 			cancel()
 
 	func _context_is_identity() -> bool:
@@ -121,7 +228,7 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 			_plane = pick.plane
 			_last_target = pick.target
 			_release_pending = false
-			_queue_seed(pick.hit)
+			_queue_seed(pick.hit, _pick_face(pick))
 			update_visual(pick)
 		else:
 			_release_pending = true
@@ -139,7 +246,7 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 		if pick.target != VoxelPicking.NONE and pick.target != _last_target:
 			for cell_position in StrokeLine.cells(_last_target, pick.target):
 				if cell_position != _last_target:
-					_enqueue_seed(cell_position)
+					_enqueue_seed(cell_position, _stroke_face)
 			_last_target = pick.target
 			if not _fill_running:
 				_process_seeds()
@@ -148,20 +255,34 @@ func handle_input(event: InputEvent, pos: Vector2) -> bool:
 	return super.handle_input(event, pos) if not _stroke_active else false
 
 
-func _enqueue_seed(seed_cell: Vector3i) -> void:
-	if _queued_seeds.has(seed_cell):
+func _enqueue_seed(seed_cell: Vector3i, face := -1) -> void:
+	var key := Vector4i(seed_cell.x, seed_cell.y, seed_cell.z, face)
+	if _queued_seeds.has(key):
 		return
-	_queued_seeds[seed_cell] = true
-	_pending_seeds.append(seed_cell)
+	_queued_seeds[key] = true
+	_pending_seeds.append([seed_cell, face])
 
 
-func _queue_seed(seed_cell: Vector3i) -> void:
+func _paints_faces() -> bool:
+	return _settings.faces and not State.slice_enabled
+
+
+func _pick_face(pick: PickResult) -> int:
+	if not _paints_faces() or pick.hit == VoxelPicking.NONE:
+		return -1
+	return VoxelFrame.face_index(pick.entry)
+
+
+func _queue_seed(seed_cell: Vector3i, face := -1) -> void:
 	if seed_cell == VoxelPicking.NONE or not State.can_edit(seed_cell) or not State.has_cell(seed_cell):
 		return
 	var frame := State.get_current_voxel_frame()
 	var chunk: VoxelFrame.Chunk = frame.chunks.get(VoxelFrame.chunk_position(seed_cell))
 	var replacement := _replacement_material if _stroke_active else State.current_material
-	if chunk.matches(seed_cell, replacement):
+	if face >= 0:
+		if not SurfaceMask.is_face_exposed(frame, seed_cell, face) or frame.face_material(seed_cell, face) == replacement:
+			return
+	elif chunk.matches(seed_cell, replacement):
 		return
 	if not _stroke_active:
 		if open_stroke() == null:
@@ -171,12 +292,13 @@ func _queue_seed(seed_cell: Vector3i) -> void:
 		_source_frame = State.get_current_voxel_frame()
 		_replacement_material = State.current_material.duplicate()
 		_stroke_connected = _settings.connected
+		_stroke_face = face
 		_queued_seeds.clear()
 		_changed_chunks.clear()
 		_last_emit_frame = -1
 		_last_emit_us = 0
 		_fill_revision += 1
-	_enqueue_seed(seed_cell)
+	_enqueue_seed(seed_cell, face)
 	if not _fill_running:
 		_process_seeds()
 
@@ -193,18 +315,24 @@ func _process_seeds() -> void:
 			if not _fill_current(fill_revision):
 				break
 			frame_deadline_us = Time.get_ticks_usec() + PUBLISH_BUDGET_US
-		var seed_cell: Vector3i = _pending_seeds.pop_front()
+		var seed_entry: Array = _pending_seeds.pop_front()
+		var seed_cell: Vector3i = seed_entry[0]
+		var seed_face: int = seed_entry[1]
 		if not _source_frame.has(seed_cell) or not State.can_edit(seed_cell):
 			continue
 		var chunk: VoxelFrame.Chunk = _source_frame.chunks.get(VoxelFrame.chunk_position(seed_cell))
-		if chunk.matches(seed_cell, _replacement_material):
+		if seed_face >= 0:
+			if not SurfaceMask.is_face_exposed(_source_frame, seed_cell, seed_face) or _source_frame.face_material(seed_cell, seed_face) == _replacement_material:
+				continue
+		elif chunk.matches(seed_cell, _replacement_material):
 			continue
 		var search_job := FillJob.new()
 		search_job.source_frame = _source_frame.copy_frame()
 		search_job.edit_context = _edit.edit_context
 		search_job.selection_mask = State.selection.capture()
 		search_job.seed_cell = seed_cell
-		search_job.target_material = _source_frame.get_material(seed_cell)
+		search_job.face = seed_face
+		search_job.target_material = _source_frame.face_material(seed_cell, seed_face) if seed_face >= 0 else _source_frame.get_material(seed_cell)
 		search_job.connected = _stroke_connected
 		search_job.replacement_material = _replacement_material
 		if search_job.estimate_work(search_job.source_frame.count()) <= 4096:
@@ -255,7 +383,7 @@ func _process_seeds() -> void:
 
 
 func _drain_fill_batches(search_job: FillJob, fill_revision: int, deadline_us: int) -> void:
-	var slice_apply := _apply_fill_slice.bind(search_job, fill_revision)
+	var slice_apply: Callable = _apply_face_slice.bind(search_job, fill_revision) if search_job.face >= 0 else _apply_fill_slice.bind(search_job, fill_revision)
 	while Time.get_ticks_usec() < deadline_us:
 		if not _batch_cursor.apply_slice(_slice_cells, slice_apply):
 			break
@@ -271,6 +399,16 @@ func _apply_fill_slice(keys: Array, start: int, end: int, search_job: FillJob, f
 		slice.add(cell_position, search_job.replacement_material)
 	var slice_started_us := Time.get_ticks_usec()
 	_mark_changed(_source_frame.set_change_set(slice, search_job, search_job.replacement_material))
+	_retune_slice(end - start, Time.get_ticks_usec() - slice_started_us)
+	return true
+
+
+func _apply_face_slice(keys: Array, start: int, end: int, search_job: FillJob, fill_revision: int) -> bool:
+	if not _fill_current(fill_revision):
+		return false
+	var cells := keys.slice(start, end)
+	var slice_started_us := Time.get_ticks_usec()
+	_mark_changed(search_job.write_faces(cells, _source_frame))
 	_retune_slice(end - start, Time.get_ticks_usec() - slice_started_us)
 	return true
 
@@ -323,6 +461,7 @@ func _finish_fill_stroke() -> void:
 		return
 	_source_document = null
 	_source_frame = null
+	_stroke_face = -1
 	_queued_seeds.clear()
 	_changed_chunks.clear()
 	_batch_cursor = VoxelRegionSearch.BatchCursor.new()
@@ -343,6 +482,7 @@ func _interrupt_fill() -> void:
 	_source_document = null
 	_source_frame = null
 	_stroke_active = false
+	_stroke_face = -1
 	_plane = null
 	_last_target = VoxelPicking.NONE
 	var operation_id := _operation_id
@@ -355,13 +495,13 @@ func is_settled() -> bool:
 	return not _fill_running
 
 
-func driver_fill(seed_cell: Vector3i) -> Error:
+func driver_fill(seed_cell: Vector3i, face := -1) -> Error:
 	if driver_is_busy():
 		return ERR_BUSY
 	if not State.has_cell(seed_cell):
 		return ERR_INVALID_DATA
 	_release_pending = true
-	_queue_seed(seed_cell)
+	_queue_seed(seed_cell, face)
 	if _edit == null and not _fill_running:
 		_release_pending = false
 	return OK
