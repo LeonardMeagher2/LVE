@@ -598,6 +598,11 @@ class Chunk extends RefCounted:
 			_refresh_shared_materials()
 
 
+	func compact_materials() -> void:
+		if materials.size() > MATERIAL_STRIDE:
+			_compact()
+
+
 	func _material_row(cell_material: PackedFloat32Array) -> int:
 		for id in range(1, materials.size() / MATERIAL_STRIDE + 1):
 			if _id_matches_material(id, cell_material):
@@ -642,6 +647,10 @@ class Chunk extends RefCounted:
 
 	func matches(cell_position: Vector3i, cell_material: PackedFloat32Array) -> bool:
 		return _id_matches_material(material_id(cell_position), cell_material)
+
+
+	func id_matches_material(id: int, cell_material: PackedFloat32Array) -> bool:
+		return _id_matches_material(id, cell_material)
 
 
 	func equals(other: Chunk) -> bool:
@@ -1043,6 +1052,16 @@ func face_material_id(cell_position: Vector3i, face: int) -> int:
 func face_material(cell_position: Vector3i, face: int) -> PackedFloat32Array:
 	var chunk: Chunk = chunks.get(chunk_position(cell_position))
 	return chunk.face_material(cell_position, face) if chunk else material(Color.TRANSPARENT)
+
+
+func compact_materials(location: Vector3i) -> void:
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null or chunk.materials.size() <= MATERIAL_STRIDE * 4:
+		return
+	var target := writable_chunk(location)
+	target.compact_materials()
+	target.voxel_revision += 1
+	target.serialized_record.clear()
 
 
 func set_face_material(cell_position: Vector3i, face: int, cell_material: PackedFloat32Array) -> void:
