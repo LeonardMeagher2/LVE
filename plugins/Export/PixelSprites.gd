@@ -220,9 +220,9 @@ static func build_rays(pose: Dictionary, tile: Vector2i, k: int, start_distance:
 	return {"rays": rays, "offset": origin_offset}
 
 
-static func pack_frame(frame: VoxelFrame) -> Array:
+static func pack(frame: VoxelFrame) -> Dictionary:
 	if frame == null:
-		return [PackedInt32Array(), [], [], [], [], [], []]
+		return {"locations": PackedInt32Array(), "grids": [], "slots": [], "values": [], "materials": [], "face_keys": [], "face_rows": [], "bounds": AABB()}
 	var locations: Array = frame.chunks.keys()
 	var chunks: Array = frame.chunks.values()
 	var packed := VoxelFrame.pack_chunks(locations, chunks)
@@ -244,17 +244,26 @@ static func pack_frame(frame: VoxelFrame) -> Array:
 			rows.append(row)
 		face_keys.append(keys)
 		face_rows.append(rows)
-	return [packed[0], packed[1], packed[2], packed[3], materials, face_keys, face_rows]
+	return {
+		"locations": packed[0],
+		"grids": packed[1],
+		"slots": packed[2],
+		"values": packed[3],
+		"materials": materials,
+		"face_keys": face_keys,
+		"face_rows": face_rows,
+		"bounds": frame.get_bounds(),
+	}
 
 
-static func sample(frame: VoxelFrame, pose: Dictionary, rays: PackedFloat32Array, origin_offset: Vector3, tile: Vector2i, settings: Dictionary, bounds_override := AABB()) -> Dictionary:
-	var packed := pack_frame(frame)
-	var bounds: AABB = bounds_override if bounds_override.has_volume() else (frame.get_bounds() if frame != null else AABB())
+static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Array, origin_offset: Vector3, tile: Vector2i, settings: Dictionary, bounds_override := AABB()) -> Dictionary:
+	var bounds: AABB = bounds_override if bounds_override.has_volume() else packed.get("bounds", AABB())
 	if not LVENativeKernels.available():
 		return {}
 	var light: Vector3 = settings.get("light", Vector3(0.0, 1.0, 0.0))
+	var started := Time.get_ticks_usec()
 	var result: Array = LVENativeKernels.sprite_sample(
-		packed[0], packed[1], packed[2], packed[3], packed[4], packed[5], packed[6],
+		packed.locations, packed.grids, packed.slots, packed.values, packed.materials, packed.face_keys, packed.face_rows,
 		bounds.position, bounds.size, rays, origin_offset, tile.x, tile.y,
 		light,
 		int(settings.get("ramp_steps", 4)),
@@ -262,6 +271,7 @@ static func sample(frame: VoxelFrame, pose: Dictionary, rays: PackedFloat32Array
 		bool(settings.get("dither", false)),
 		bool(settings.get("shade", true))
 	)
+	var kernel_us := Time.get_ticks_usec() - started
 	if result.size() != 5:
 		push_error("The native sprite kernel returned no buffers")
 		return {}
@@ -271,6 +281,7 @@ static func sample(frame: VoxelFrame, pose: Dictionary, rays: PackedFloat32Array
 		"depths": result[2],
 		"materials": result[3],
 		"table": result[4],
+		"kernel_us": kernel_us,
 	}
 
 

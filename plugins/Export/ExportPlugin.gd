@@ -949,6 +949,8 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var outputs: Array = settings.get("outputs", ["color"])
 	var layout: Dictionary = plan.layout
 	var tile: Vector2i = plan.tile
+	var timings: Dictionary = settings.get("timings", {})
+	var timing := settings.has("timings")
 	var sample_settings := {
 		"light": settings.get("light", _light_direction()),
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
@@ -964,6 +966,12 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		var sheet := Image.create(layout.size.x, layout.size.y, false, Image.FORMAT_RGBA8)
 		sheet.fill(Color(0.0, 0.0, 0.0, 0.0))
 		sheets[output] = sheet
+	var pack_started := Time.get_ticks_usec()
+	var packed_frames: Array = []
+	for frame in frames:
+		packed_frames.append(PIXEL_SPRITES.pack(frame))
+	if timing:
+		timings["pack"] = int(timings.get("pack", 0)) + Time.get_ticks_usec() - pack_started
 	var tile_count: int = layout.rects.size()
 	var capture_count := tile_count * outputs.size()
 	var capture_index := 0
@@ -985,10 +993,13 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 			var origin_offset := Vector3.ZERO
 			if not plan.perspective:
 				origin_offset = built.offset + PIXEL_SPRITES.content_offset(pose, shift, int(plan.k))
-			var sampled: Dictionary = PIXEL_SPRITES.sample(frames[frame_index], pose, built.rays, origin_offset, tile, sample_settings, plan.bounds)
+			var sampled: Dictionary = PIXEL_SPRITES.sample(packed_frames[frame_index], pose, built.rays, origin_offset, tile, sample_settings, plan.bounds)
 			if sampled.is_empty():
 				complete = false
 				break
+			if timing:
+				timings["kernel"] = int(timings.get("kernel", 0)) + int(sampled.get("kernel_us", 0))
+			var pass_started := Time.get_ticks_usec()
 			var rect: Rect2i = layout.rects[index]
 			for output in outputs:
 				var label := "Rendering sheet preview" if revision >= 0 else ("Rendering sprite %d" % (index + 1) if output == "color" else "Rendering %s %d" % [output, index + 1])
@@ -1009,6 +1020,8 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 				var sheet: Image = sheets[output]
 				sheet.blit_rect(image, Rect2i(Vector2i.ZERO, tile), rect.position)
 				capture_index += 1
+			if timing:
+				timings["passes"] = int(timings.get("passes", 0)) + Time.get_ticks_usec() - pass_started
 			index += 1
 			await get_tree().process_frame
 			if not _render_current(document, revision):

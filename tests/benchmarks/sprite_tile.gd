@@ -61,17 +61,17 @@ func _run() -> void:
 	step("Then the derived tile samples eight frames from eight views", func():
 		expect(true, "the derived measurement starts")
 	)
-	await _measure(exporter, derived, "derived", "user://sprite_benchmark_derived.png")
+	await _measure(exporter, derived, "derived")
 	var fixed := base.duplicate()
 	fixed["tile_size"] = LEGACY_TILE
 	step("Then a legacy sixty-four pixel tile samples the same model", func():
 		expect(true, "the legacy measurement starts")
 	)
-	await _measure(exporter, fixed, "legacy", "user://sprite_benchmark_legacy.png")
+	await _measure(exporter, fixed, "legacy")
 	exporter.show_editor_tab()
 
 
-func _measure(exporter: Node, settings: Dictionary, label: String, path: String) -> void:
+func _measure(exporter: Node, settings: Dictionary, label: String) -> void:
 	var tiles := FRAMES * VIEWS
 	var frames: Array[VoxelFrame] = []
 	for index in FRAMES:
@@ -80,12 +80,29 @@ func _measure(exporter: Node, settings: Dictionary, label: String, path: String)
 	var plan: Dictionary = exporter._sprite_plan("front", VIEWS, frames, settings)
 	var plan_us := Time.get_ticks_usec() - plan_start
 	var tile: Vector2i = plan.tile
-	var first := Time.get_ticks_usec()
-	var warm_error: Error = await exporter.export_sprite_sheet_settings(path, settings)
-	var warm := Time.get_ticks_usec() - first
-	var second := Time.get_ticks_usec()
-	var error: Error = await exporter.export_sprite_sheet_settings(path, settings)
-	var total := Time.get_ticks_usec() - second
-	print("%s: tile %s, %d tiles, rays %d us, warmup %d us, total %d us, %.1f us per tile" % [label, tile, tiles, plan_us, warm, total, float(total) / float(maxi(1, tiles))])
-	expect(error == OK and warm_error == OK, "the %s sheet exports" % label)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var render_settings := settings.duplicate()
+	render_settings.light = Vector3(1.0, 1.0, 1.0).normalized()
+	render_settings.shade = true
+	render_settings.outputs = ["color"]
+	await _render(exporter, frames, plan, render_settings)
+	var timings := {}
+	render_settings.timings = timings
+	var started := Time.get_ticks_usec()
+	var images: Variant = await _render(exporter, frames, plan, render_settings)
+	var total := Time.get_ticks_usec() - started
+	var pack_us := int(timings.get("pack", 0))
+	var kernel_us := int(timings.get("kernel", 0))
+	var passes_us := int(timings.get("passes", 0))
+	var count := float(maxi(1, tiles))
+	print("%s: tile %s, %d tiles, plan %d us, wall %d us, pack %d us, kernel %d us, passes %d us" % [label, tile, tiles, plan_us, total, pack_us, kernel_us, passes_us])
+	print("%s per tile: wall %.1f us, pack %.1f us, kernel %.1f us, passes %.1f us" % [label, float(total) / count, float(pack_us) / count, float(kernel_us) / count, float(passes_us) / count])
+	expect(images is Dictionary, "the %s sheet renders" % label)
+
+
+func _render(exporter: Node, frames: Array[VoxelFrame], plan: Dictionary, settings: Dictionary) -> Variant:
+	exporter._cancel_requested = false
+	exporter._operation_id = State.begin_operation("Benchmark")
+	var images: Variant = await exporter._render_sheet(frames, plan, settings, State.document, -1)
+	State.finish_operation(exporter._operation_id)
+	exporter._operation_id = 0
+	return images
