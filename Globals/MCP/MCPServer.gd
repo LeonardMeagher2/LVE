@@ -1417,6 +1417,27 @@ func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
 	return fallback
 
 
+func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
+	for key in ["pixel_art", "dither", "outline", "palette"]:
+		if args.has(key):
+			var flag: Variant = args[key]
+			if not flag is bool:
+				return false
+			settings[key] = flag
+	for key in ["pixels_per_voxel", "ramp_steps", "palette_size"]:
+		if args.has(key):
+			var number: Variant = args[key]
+			if not (number is int or number is float):
+				return false
+			settings[key] = int(number)
+	if args.has("outline_color"):
+		var color_value: Variant = MCPJson.parse_color(args["outline_color"])
+		if color_value == null:
+			return false
+		settings["outline_color"] = color_value
+	return true
+
+
 func _frame_indices_arg(args: Dictionary, limit := 64) -> Array:
 	var document := State.document
 	if document == null:
@@ -2124,6 +2145,10 @@ func _get_export_settings() -> Dictionary:
 	if not (settings_value is Dictionary):
 		return _tool_error("The export settings are not available.")
 	var settings: Dictionary = settings_value
+	var sprite: Dictionary = settings.get("sprite", {}).duplicate()
+	if sprite.has("outline_color"):
+		var color: Color = sprite["outline_color"] if sprite["outline_color"] is Color else Color.BLACK
+		sprite["outline_color"] = MCPJson.hex_color(color)
 	var document := State.document
 	var document_path := ""
 	if document != null and not document.edit_save_path.is_empty():
@@ -2133,7 +2158,7 @@ func _get_export_settings() -> Dictionary:
 		"document_path": document_path,
 		"model_path": ProjectSettings.globalize_path(_export_output_path({}, ["glb", "gltf"])),
 		"sprite_path": ProjectSettings.globalize_path(_export_output_path({}, ["png"])),
-		"sprite": settings.get("sprite", {}),
+		"sprite": sprite,
 		"model": settings.get("model", {}),
 	})
 
@@ -2277,6 +2302,7 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	var last := _int_arg(args, "last_frame", State.get_frame_count() - 1)
 	var current_value: Variant = plugin.call("current_export_settings")
 	var settings: Dictionary = current_value.get("sprite", {}).duplicate() if current_value is Dictionary else {}
+	settings.erase("tile_size")
 	settings["tag_name"] = ""
 	if tag >= 0:
 		var tag_data := State.document.tags[tag]
@@ -2290,6 +2316,8 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	for key in ["orthographic", "center", "metadata", "normal", "specular"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
+	if not _apply_sprite_options(args, settings):
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans. outline_color must be a color.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 1024:
@@ -2320,8 +2348,10 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	if error != OK:
 		return _tool_error(_export_error(error))
 	var frames := last - first + 1
-	var layout: Dictionary = EXPORT_PLUGIN_SCRIPT.sheet_layout(frames * views, tile_size)
-	var size: Vector2i = layout.get("size", Vector2i.ZERO)
+	var layout_value: Variant = plugin.call("sprite_layout", settings)
+	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
+	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
+	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
 		"metadata_path": ProjectSettings.globalize_path(path.get_basename() + ".json") if metadata else "",
@@ -2331,7 +2361,14 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"specular_path": ProjectSettings.globalize_path(EXPORT_PLUGIN_SCRIPT.specular_path(path)) if specular else "",
 		"width": size.x,
 		"height": size.y,
-		"tile_size": tile_size,
+		"tile_size": maxi(tile.x, tile.y),
+		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
+		"pixel_art": bool(settings.get("pixel_art", true)),
+		"ramp_steps": int(settings.get("ramp_steps", 4)),
+		"dither": bool(settings.get("dither", false)),
+		"outline": bool(settings.get("outline", true)),
+		"palette": bool(settings.get("palette", false)),
+		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": frames,
 		"views": views,
 		"view": view,
@@ -2355,6 +2392,7 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	var last := _int_arg(args, "last_frame", State.get_frame_count() - 1)
 	var current_value: Variant = plugin.call("current_export_settings")
 	var settings: Dictionary = current_value.get("sprite", {}).duplicate() if current_value is Dictionary else {}
+	settings.erase("tile_size")
 	settings.erase("normal")
 	settings.erase("specular")
 	settings.erase("specular_intensity")
@@ -2369,6 +2407,8 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	for key in ["orthographic", "center"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
+	if not _apply_sprite_options(args, settings):
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans. outline_color must be a color.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 2048:
@@ -2395,11 +2435,22 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	var error: Error = error_value if error_value is int else ERR_UNAVAILABLE
 	if error != OK:
 		return _tool_error(_export_error(error))
+	var layout_value: Variant = plugin.call("sprite_layout", settings)
+	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
+	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
+	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
-		"width": tile_size,
-		"height": tile_size,
-		"tile_size": tile_size,
+		"width": tile.x,
+		"height": tile.y,
+		"tile_size": maxi(tile.x, tile.y),
+		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
+		"pixel_art": bool(settings.get("pixel_art", true)),
+		"ramp_steps": int(settings.get("ramp_steps", 4)),
+		"dither": bool(settings.get("dither", false)),
+		"outline": bool(settings.get("outline", true)),
+		"palette": bool(settings.get("palette", false)),
+		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": last - first + 1,
 		"views": views,
 		"view": view,

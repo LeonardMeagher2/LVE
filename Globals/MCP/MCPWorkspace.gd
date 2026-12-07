@@ -134,6 +134,9 @@ static func export_json(value: Variant) -> Dictionary:
 				data[name] = lighting_json(settings[key], true)
 			"camera":
 				data[name] = camera_json(settings[key])
+			"outline_color":
+				var color: Color = settings[key] if settings[key] is Color else Color.BLACK
+				data[name] = MCPJson.hex_color(color)
 			_:
 				data[name] = settings[key]
 	return data
@@ -157,9 +160,14 @@ static func export(value: Variant, tag_count: int) -> Variant:
 				if camera_value == null:
 					return null
 				data[name] = camera_value
+			"outline_color":
+				var color_value: Variant = MCPJson.parse_color(source[key])
+				if color_value == null:
+					return null
+				data[name] = color_value
 			_:
 				data[name] = source[key]
-	coerce_whole_ints(data, ["view", "model_tag", "sheet_tag"])
+	coerce_whole_ints(data, ["view", "model_tag", "sheet_tag", "pixels_per_voxel", "ramp_steps", "palette_size"])
 	if not VoxelDocument.valid_export_settings(data, tag_count):
 		return null
 	return data
