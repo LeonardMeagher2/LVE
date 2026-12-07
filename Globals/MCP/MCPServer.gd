@@ -2950,7 +2950,8 @@ func _fill(args: Dictionary) -> Dictionary:
 	if tool_id != "fill" or not (node_value is VoxelTool):
 		return _tool_error("Select the fill tool first.")
 	var tool: VoxelTool = node_value
-	var error_value: Variant = tool.call("driver_fill", seed)
+	var face := _face_index_arg(args.get("face", null))
+	var error_value: Variant = tool.call("driver_fill", seed, face)
 	if not (error_value is int):
 		return _tool_error("The fill tool is not available.")
 	var error: Error = error_value

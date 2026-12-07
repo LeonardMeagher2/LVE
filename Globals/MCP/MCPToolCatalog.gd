@@ -646,11 +646,18 @@ const TOOLS := [
 	},
 	{
 		"name": "fill",
-		"description": "Fill a connected or matching region from an occupied seed cell. Select the fill tool first. Set connected false on the fill tool to replace every matching cell in the frame. The fill changes only cells inside the shared selection. The whole region is one undo action. Guide: `lve://guide/write`.",
+		"description": "Fill a connected or matching region from an occupied seed cell. Select the fill tool first. Set connected false on the fill tool to replace every matching cell in the frame. The fill changes only cells inside the shared selection. Give a face to fill the matching exposed faces on the seed plane and keep the cell materials. Leave the face out to fill cells. The whole region is one undo action. Guide: `lve://guide/write`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"seed": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"face": {
+					"oneOf": [
+						{"type": "string", "enum": ["left", "right", "down", "up", "forward", "back"]},
+						{"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+					],
+					"description": "A face name, or an axis direction such as [-1, 0, 0]. Fills faces instead of cells.",
+				},
 			},
 			"required": ["seed"],
 			"additionalProperties": false,

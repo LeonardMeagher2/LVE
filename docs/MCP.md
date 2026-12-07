@@ -103,7 +103,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `set_material` | Set the current material, emission, or palette entry |
 | `set_palette` | Replace the document palette in order. One undo action |
 | `stroke` | Draw a brush, paint, or eraser stroke through cell points. The eyedropper writes no cells, so the call refuses it |
-| `fill` | Fill a connected or matching region from a seed |
+| `fill` | Fill a connected or matching region from a seed. Give a face to fill faces on the seed plane |
 | `build_shape` | Build a box, ellipsoid, or cone from SDF primitives. Add, subtract, or intersect. One call is one undo action |
 | `write_cells` | Write or erase cells, boxes, or runs, one form per call, with optional per-cell materials and frames. A later call overwrites what it covers. One call is one undo action |
 | `paint_face` | Paint one face of one occupied cell in one undo action. Set clear to remove the override |
