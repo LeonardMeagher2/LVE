@@ -174,6 +174,8 @@ func update_visual(pick: PickResult) -> void:
 			_preview_key = key
 			_cursor_axis = -1
 	super.update_visual(pick)
+	if not visible:
+		_clear_face_cursor()
 
 
 func _on_color_changed(color: Color) -> void:
