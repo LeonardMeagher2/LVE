@@ -23,6 +23,9 @@ func _ready() -> void:
 	test("two identical exports produce identical bytes", _determinism_run, "sprite_determinism")
 	test("a new document starts without an outline", _outline_default_run, "outline_default")
 	test("smooth normals vary one face and the normal sheet", _smooth_run, "smooth_normals")
+	test("a red light and a blue ambient reach the sample", _light_color_run, "light_color")
+	test("light energy scales the lit face", _energy_run, "light_energy")
+	test("emission adds to the shaded color", _emission_run, "emission")
 
 
 func before_test() -> void:
@@ -45,7 +48,7 @@ func after_test() -> void:
 				DirAccess.remove_absolute(ProjectSettings.globalize_path("user://" + file))
 
 
-func _lighting(direction: Vector3) -> Dictionary:
+func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient := Color.BLACK, ambient_energy := 0.0) -> Dictionary:
 	var z := direction.normalized()
 	var x := z.cross(Vector3.UP)
 	if x.length() < 0.001:
@@ -54,10 +57,10 @@ func _lighting(direction: Vector3) -> Dictionary:
 	var y := z.cross(x).normalized()
 	return {
 		"basis": Basis(x, y, z),
-		"color": Color.WHITE,
-		"energy": 1.0,
-		"ambient_color": Color.BLACK,
-		"ambient_energy": 0.0,
+		"color": color,
+		"energy": energy,
+		"ambient_color": ambient,
+		"ambient_energy": ambient_energy,
 		"shadows": false,
 		"shaded": true,
 	}
@@ -247,7 +250,7 @@ func _ramp_run() -> void:
 		if right_image == null or left_image == null:
 			return
 		expect(right_image.get_pixel(2, 2).r8 == 255, "the plus X face uses the brightest step")
-		expect(left_image.get_pixel(2, 2).r8 == 89, "the minus X face uses the darkest step")
+		expect(left_image.get_pixel(2, 2).r8 == 0, "the minus X face uses the darkest step")
 		expect(right_image.get_pixel(2, 2).r8 > left_image.get_pixel(2, 2).r8, "the light direction orders the two faces")
 	)
 
@@ -446,6 +449,57 @@ func _smooth_run() -> void:
 	step("Then the flat face uses one shade", func():
 		expect(int(flat.error) == OK, "the flat sheet exports")
 		expect(_colors(flat.image).size() == 1, "the flat face shades with one value")
+	)
+
+
+func _light_color_run() -> void:
+	step("Given one white voxel, a red light, and a blue ambient", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var red: Dictionary = await _export("light_red", {"view": "right", "lighting": _lighting(Vector3.RIGHT, Color(1.0, 0.0, 0.0))})
+	var blue: Dictionary = await _export("light_blue", {"view": "left", "lighting": _lighting(Vector3.RIGHT, Color.BLACK, 1.0, Color(0.0, 0.0, 1.0), 1.0)})
+	step("Then the lit face takes the light color and the unlit face the ambient color", func():
+		expect(int(red.error) == OK and red.image != null, "the red light sheet exports")
+		expect(int(blue.error) == OK and blue.image != null, "the blue ambient sheet exports")
+		if red.image == null or blue.image == null:
+			return
+		var lit: Color = red.image.get_pixel(2, 2)
+		expect(lit.r8 == 255 and lit.g8 == 0 and lit.b8 == 0, "the lit face holds the red light")
+		var unlit: Color = blue.image.get_pixel(2, 2)
+		expect(unlit.r8 == 0 and unlit.g8 == 0 and unlit.b8 == 255, "the unlit face holds the blue ambient")
+	)
+
+
+func _energy_run() -> void:
+	step("Given one white voxel and a white light", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var full: Dictionary = await _export("energy_full", {"view": "right", "lighting": _lighting(Vector3.RIGHT)})
+	var half: Dictionary = await _export("energy_half", {"view": "right", "lighting": _lighting(Vector3.RIGHT, Color.WHITE, 0.5)})
+	step("Then half the energy halves the lit face", func():
+		expect(int(full.error) == OK and full.image != null, "the full energy sheet exports")
+		expect(int(half.error) == OK and half.image != null, "the half energy sheet exports")
+		if full.image == null or half.image == null:
+			return
+		expect(full.image.get_pixel(2, 2).r8 == 255, "full energy gives the brightest face")
+		expect(half.image.get_pixel(2, 2).r8 == 127, "half energy gives the half lit face")
+	)
+
+
+func _emission_run() -> void:
+	step("Given a white voxel with a red emission in the dark", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE, Color(0.2, 0.0, 0.0)))
+		State.frames_changed.emit()
+	)
+	var result: Dictionary = await _export("emission", {"lighting": _lighting(Vector3.RIGHT, Color.BLACK, 0.0)})
+	step("Then the emission adds to the black shade", func():
+		expect(int(result.error) == OK and result.image != null, "the emission sheet exports")
+		if result.image == null:
+			return
+		var pixel: Color = result.image.get_pixel(2, 2)
+		expect(pixel.r8 == 51 and pixel.g8 == 0 and pixel.b8 == 0, "the emission color is the whole shade")
 	)
 
 

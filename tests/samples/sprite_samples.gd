@@ -9,7 +9,7 @@ func _ready() -> void:
 	test("write the sprite samples", _run, "samples")
 
 
-func _lighting(direction: Vector3) -> Dictionary:
+func _lighting(direction: Vector3, color := Color(1.0, 0.86, 0.7), energy := 1.0, ambient := Color(0.10, 0.12, 0.18), ambient_energy := 1.0) -> Dictionary:
 	var z := direction.normalized()
 	var x := z.cross(Vector3.UP)
 	if x.length() < 0.001:
@@ -18,10 +18,10 @@ func _lighting(direction: Vector3) -> Dictionary:
 	var y := z.cross(x).normalized()
 	return {
 		"basis": Basis(x, y, z),
-		"color": Color.WHITE,
-		"energy": 1.0,
-		"ambient_color": Color.BLACK,
-		"ambient_energy": 0.0,
+		"color": color,
+		"energy": energy,
+		"ambient_color": ambient,
+		"ambient_energy": ambient_energy,
 		"shadows": false,
 		"shaded": true,
 	}
