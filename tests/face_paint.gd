@@ -2,6 +2,8 @@ extends "res://tests/test.gd"
 
 
 const STROKE_TOOL := preload("res://plugins/brush/StrokeTool.gd")
+const PAINT_TOOL := preload("res://plugins/paint/PaintBrushTool.gd")
+const DitherMask := preload("res://Globals/State/Tools/DitherMask.gd")
 const NEIGHBORS := [
 	Vector3i.LEFT,
 	Vector3i.RIGHT,
@@ -39,6 +41,11 @@ func _ready() -> void:
 	test("a face erase job clears the override", _paint_erase, "face_paint_erase")
 	test("a press on an empty cell writes no face", _paint_empty, "face_paint_empty")
 	test("a bulk erase clears the face of an emptied cell", _bulk_erase, "face_paint_bulk_erase")
+	test("the face preview shows the face and keeps the cell material", _face_preview, "face_preview")
+	test("the clear face option clears the face and keeps the cell", _clear_face, "face_clear")
+	test("the dither face writes only the mask-selected cells", _dither_face, "face_dither")
+	test("the spray face writes the pressed face on the sampled cells", _spray_face, "face_spray")
+	test("the spray face mirrors with symmetry", _spray_face_symmetry, "face_spray_symmetry")
 
 
 func before_test() -> void:
@@ -109,6 +116,50 @@ func _exposed(frame: VoxelFrame, cell: Vector3i) -> bool:
 	return false
 
 
+func _hover(pos: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = pos
+	viewport.push_input(event)
+
+
+func _screen_pos_of(cell: Vector3i) -> Vector2:
+	return camera_rig().unproject_position(Vector3(cell))
+
+
+func _select_tool(tool: int, item: String) -> void:
+	_settings.tool = tool
+	select_toolbar_item("paint", item)
+	_tool = active_tool_node("PaintPlugin")
+
+
+func _flat_plate(radius: int) -> void:
+	var frame := State.get_current_voxel_frame()
+	frame.clear()
+	var cells := {}
+	for z in range(-radius, radius + 1):
+		for x in range(-radius, radius + 1):
+			cells[Vector3i(x, 0, z)] = VoxelFrame.material(_gray)
+	frame.set_cells(cells)
+	State.document._bounds_dirty = true
+	sync_viewport()
+
+
+func _top_view() -> void:
+	camera_rig().is_orthogonal = true
+	camera_rig().set_view("top")
+	camera_rig().center_on(State.get_current_voxel_frame().get_bounds())
+
+
+func _wait_cursor() -> void:
+	var cursor: MeshInstance3D = _tool.get_node("Cursor")
+	var deadline := Time.get_ticks_msec() + 10000
+	while (_tool._hover_job != null or not _tool.is_surface_preview_settled() or not cursor.is_settled()) and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	expect(_tool._hover_job == null, "the pattern job finished")
+	expect(_tool.is_surface_preview_settled(), "the preview job finished")
+	expect(cursor.is_settled(), "the cursor mesh finished")
+
+
 func _press(pos: Vector2) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
@@ -146,15 +197,40 @@ func _face_count(frame: VoxelFrame) -> int:
 
 func _face_option() -> void:
 	step("Given the paintbrush options", func():
-		var button: Button = plugin("PaintPlugin")._options.get_node("Brush/Faces")
+		var button: Button = plugin("PaintPlugin")._options.get_node("FaceOptions/Faces")
 		expect(button.visible, "the face option shows for the paintbrush")
 		expect(button.button_pressed, "the face option follows the setting")
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option shows when faces is on")
 	)
-	step("Then the face option hides for another paint tool", func():
-		_settings.tool = PaintToolSettings.Tools.FILL
-		expect(not plugin("PaintPlugin")._options.get_node("Brush/Faces").visible, "the fill tool hides the face option")
+	step("Then the face option shows for the spray and the dither", func():
+		_settings.tool = PaintToolSettings.Tools.SPRAY
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the spray shows the face option")
+		_settings.tool = PaintToolSettings.Tools.DITHER
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the dither shows the face option")
+		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
+	)
+	step("Then the face option hides for the fill and the eyedropper", func():
+		for tool: int in [PaintToolSettings.Tools.FILL, PaintToolSettings.Tools.EYEDROPPER]:
+			_settings.tool = tool
+			expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the tool hides the face option")
 		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
 		expect(_settings.faces, "the face setting stays on")
+	)
+	step("When the user turns the face option off", func():
+		press_option("Paint one face of a voxel")
+		expect(not _settings.faces, "the option writes the setting")
+		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option hides with faces")
+	)
+	step("When the user turns the face option back on", func():
+		press_option("Paint one face of a voxel")
+		expect(_settings.faces, "the option turns the setting on")
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option shows again")
+	)
+	step("When the user turns the clear option on", func():
+		press_option("Clear the pressed face and keep the voxel")
+		expect(_settings.clear_faces, "the clear option writes the setting")
+		press_option("Clear the pressed face and keep the voxel")
+		expect(not _settings.clear_faces, "the clear option turns the setting off")
 	)
 	step("When the user turns the face option off", func():
 		press_option("Paint one face of a voxel")
@@ -346,4 +422,193 @@ func _bulk_erase() -> void:
 		expect(not remainder, "the erased cell leaves no face override")
 		expect(frame.has(Vector3i.RIGHT), "the other cell stays")
 		expect(frame.face_material(Vector3i.RIGHT, VoxelFrame.face_index(Vector3i.UP)) == VoxelFrame.material(_blue), "the other cell keeps its face")
+	)
+
+
+func _face_preview() -> void:
+	step("Given a face brush over the block center", func():
+		_settings.diameter = 1
+		_aim_center()
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the preview shows the aimed cell and writes nothing", func():
+		var cursor: MeshInstance3D = _tool.get_node("Cursor")
+		expect(cursor.installed_cells().has(target), "the preview shows the aimed cell")
+		expect(cursor.mesh is ArrayMesh, "the face preview uses per-cell geometry")
+		expect(cursor.mesh.get_surface_count() > 0, "the face preview has a surface")
+		var frame := State.get_current_voxel_frame()
+		expect(frame.get_material(target) == VoxelFrame.material(_gray), "the preview writes no cell")
+		expect(_face_count(frame) == 0, "the preview writes no face")
+	)
+	step("Then the preview payload keeps the cell material and the pressed face", func():
+		var job := PAINT_TOOL.SurfacePreviewJob.new()
+		job.frame = State.get_current_voxel_frame()
+		job.context = State.drawing_context()
+		job.center = target
+		job.pattern = {Vector3i.ZERO: Color.TRANSPARENT}
+		job.display_color = State.current_color
+		job.face = face
+		job.material = State.current_material
+		job.run()
+		expect(job.payload != null, "the preview builds a payload")
+		expect(job.payload.faces.has(target), "the payload carries the pressed face")
+		expect(job.payload.faces[target][face] == State.current_material, "the pressed face holds the brush material")
+		expect(job.payload.spots[target] == VoxelFrame.material(_gray), "the preview base is the cell material")
+	)
+
+
+func _clear_face() -> void:
+	step("Given a red face on the aimed cell and the clear option", func():
+		_settings.diameter = 1
+		_settings.clear_faces = true
+		_aim_center()
+		var frame := State.get_current_voxel_frame()
+		frame.set_face_material(target, face, VoxelFrame.material(_red))
+		expect(frame.face_material(target, face) == VoxelFrame.material(_red), "the cell holds the face override")
+		expect(_face_count(frame) == 1, "the fixture holds one face override")
+	)
+	step("When the user clicks the block", func():
+		_click(center)
+	)
+	await _wait_stroke()
+	step("Then the pressed face is clear and the cell stays", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(target, face) == VoxelFrame.material(_gray), "the face falls back to the cell material")
+		expect(_face_count(frame) == 0, "the stroke leaves no face override")
+		expect(frame.has(target), "the cell stays")
+		expect(frame.get_material(target) == VoxelFrame.material(_gray), "the cell keeps its material")
+	)
+	step("When the user undoes the stroke", func():
+		State.undo_redo.undo()
+	)
+	step("Then the red face returns", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(target, face) == VoxelFrame.material(_red), "the undo restores the face")
+		expect(_face_count(frame) == 1, "the undo restores one face override")
+		_settings.clear_faces = false
+	)
+
+
+func _dither_face() -> void:
+	step("Given a flat plate and a dither face brush", func():
+		_select_tool(PaintToolSettings.Tools.DITHER, "Dither Brush")
+		_settings.faces = true
+		_settings.diameter = 8
+		_settings.dither_density = 0.5
+		_flat_plate(12)
+		_top_view()
+		_aim_center()
+		expect(face == VoxelFrame.face_index(Vector3i.UP), "the top view presses the up face")
+	)
+	step("Then the face mask selects the same cells as the cell dither", func():
+		var frame := State.get_current_voxel_frame()
+		var offsets: Array = _settings.pattern().keys()
+		var cell_selected := DitherMask.select_offsets(offsets, target, 0.5, frame, target)
+		var face_selected := DitherMask.select_offsets(offsets, target, 0.5, frame, target, face)
+		expect(not face_selected.is_empty(), "the face mask keeps some cells")
+		expect(face_selected.size() == cell_selected.size(), "the flat plate gives the same count for both rules")
+		var same := true
+		for offset: Vector3i in face_selected:
+			if not cell_selected.has(offset):
+				same = false
+		expect(same, "the face mask selects the same cells as the cell dither")
+	)
+	step("When the user hovers the plate", func():
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the cursor shows the face-selected cells", func():
+		var frame := State.get_current_voxel_frame()
+		var selected := DitherMask.filter_pattern(_settings.pattern(), target, 0.5, frame, target, face)
+		var shown: Dictionary = _tool.get_node("Cursor").installed_cells()
+		expect(shown.size() == selected.size(), "the preview shows the face-selected cells")
+		for offset: Vector3i in selected:
+			expect(shown.has(target + offset), "the preview holds each selected cell")
+		expect(_face_count(frame) == 0, "the preview writes no face")
+	)
+	step("When the user clicks the plate", func():
+		_click(center)
+	)
+	await _wait_stroke()
+	step("Then only the selected cells hold the pressed face", func():
+		var frame := State.get_current_voxel_frame()
+		var offsets: Array = _settings.pattern().keys()
+		var selected := DitherMask.select_offsets(offsets, target, 0.5, frame, target, face)
+		expect(not selected.is_empty(), "the stroke keeps some faces")
+		for offset: Vector3i in selected:
+			var cell := target + offset
+			expect(frame.face_material(cell, face) == State.current_material, "the selected cell holds the pressed face")
+			expect(frame.get_material(cell) == VoxelFrame.material(_gray), "the selected cell keeps its material")
+		expect(_face_count(frame) == selected.size(), "the stroke writes only the selected faces")
+	)
+
+
+func _spray_face() -> void:
+	step("Given a plate and a spray face brush", func():
+		_select_tool(PaintToolSettings.Tools.SPRAY, "Spray Can")
+		_settings.faces = true
+		_settings.spot_diameter = 1
+		_settings.spray_size = 5
+		_settings.speed = 4
+		_flat_plate(12)
+		_top_view()
+		_aim_center()
+		expect(face == VoxelFrame.face_index(Vector3i.UP), "the top view presses the up face")
+		_tool.seed_spray(20261207)
+		_hover(center)
+	)
+	step("When the user presses the plate", func():
+		_press(center)
+	)
+	step("Then every sampled cell holds the pressed face and its material", func():
+		var frame := State.get_current_voxel_frame()
+		var cells: Array[Vector3i] = _tool.preview_cells()
+		expect(not cells.is_empty(), "the press sampled cells")
+		for cell in cells:
+			expect(frame.face_material(cell, face) == State.current_material, "the sampled cell holds the pressed face")
+			expect(frame.get_material(cell) == VoxelFrame.material(_gray), "the sampled cell keeps its material")
+		expect(_face_count(frame) == cells.size(), "the spray writes one face per sampled cell")
+		_release(center)
+	)
+	step("Then one undo covers the spray", func():
+		expect(State.undo_redo.get_history_count() == 1, "the spray records one action")
+		State.undo_redo.undo()
+		expect(_face_count(State.get_current_voxel_frame()) == 0, "the undo drops every face")
+	)
+
+
+func _spray_face_symmetry() -> void:
+	step("Given two exposed cells and Y symmetry between them", func():
+		_select_tool(PaintToolSettings.Tools.SPRAY, "Spray Can")
+		_settings.faces = true
+		_settings.spot_diameter = 1
+		_settings.spray_size = 1
+		_settings.speed = 1
+		var frame := State.get_current_voxel_frame()
+		frame.clear()
+		frame.set_cell(Vector3i(0, 3, 0), VoxelFrame.material(_gray))
+		frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(_gray))
+		State.symmetry_axes = 2
+		State.symmetry_origin = Vector3(0.5, 1.5, 0.5)
+		State.document._bounds_dirty = true
+		sync_viewport()
+		_top_view()
+		aim_pos = _screen_pos_of(Vector3i(0, 3, 0))
+		expect(_aim_at(aim_pos), "the aim hits the top cell")
+		expect(target == Vector3i(0, 3, 0), "the aim picks the top cell")
+		expect(face == VoxelFrame.face_index(Vector3i.UP), "the aim presses the up face")
+		_tool.seed_spray(20261207)
+	)
+	step("When the user presses the top cell", func():
+		_press(aim_pos)
+	)
+	step("Then the source holds the up face and the mirror holds the down face", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(Vector3i(0, 3, 0), VoxelFrame.face_index(Vector3i.UP)) == State.current_material, "the source holds the pressed face")
+		expect(frame.face_material(Vector3i(0, 0, 0), VoxelFrame.face_index(Vector3i.DOWN)) == State.current_material, "the mirror holds the mirrored face")
+		expect(frame.get_material(Vector3i(0, 3, 0)) == VoxelFrame.material(_gray), "the source keeps its material")
+		expect(frame.get_material(Vector3i(0, 0, 0)) == VoxelFrame.material(_gray), "the mirror keeps its material")
+		expect(_face_count(frame) == 2, "the spray writes two faces")
+		_release(aim_pos)
 	)
