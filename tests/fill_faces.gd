@@ -646,4 +646,3 @@ func _press_side_face() -> void:
 		expect(frame.face_material(Vector3i(5, 2, 0), _up) == VoxelFrame.material(_red), "the press leaves the block top material")
 		expect(frame.face_material(Vector3i(0, 0, 0), _up) == VoxelFrame.material(_gray), "the press leaves the plate top")
 	)
-
