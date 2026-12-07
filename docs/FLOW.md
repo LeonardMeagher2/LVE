@@ -360,7 +360,6 @@ flowchart TD
   PLAN --> LAYOUT["ExportPlugin.sheet_layout_tiles"]
   IN --> RS["ExportPlugin._render_sheet"]
   RS --> SMP["PixelSprites.sample"]:::native
-  RS --> OUT["PixelSprites.outline"]
   RS --> NORM["PixelSprites.normal_image"]
   RS --> SPEC["PixelSprites.specular_image"]
   RS -- "tiles" --> SIG["ExportPalette.adaptive_colors"]
@@ -380,9 +379,9 @@ Each axis pose is a parallel projection. The isometric pose is the two-to-one pi
 
 `sprite_sample` returns the RGBA bytes, the entry face, the depth, the material row, the material table, and the per-pixel normal. It stops at the first cell whose material alpha is one, so a translucent cell passes the ray. Each channel is `albedo * (ambient + light * level) + emission`. The level is the clamped dot of the normal and the light direction, quantised into `ramp_steps` levels. With smooth normals it blends the corner normals of the struck face.
 
-A new document sets `use_view_lighting` true. The sprite then reads `State.document.lighting_settings` at render time, and the Export tab copies those values into its model preview and locks its light controls. With the flag false the sprite and the preview use the Export tab lighting. `ExportPlugin._normalized_lighting` accepts both stored forms: the document form keeps the energy in the colour alpha, and the model scene form keeps it in `energy` and `ambient_energy`.
+The sprite and the model preview use one light. They read `State.document.lighting_settings` at render time. When that light is empty, they read the live editor viewport scene. The Export tab has no separate light and no light controls. `ExportPlugin._normalized_lighting` accepts both stored forms: the document form keeps the energy in the colour alpha, and the viewport form keeps it in `energy` and `ambient_energy`.
 
-The GDScript passes then add the outline and quantise to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
+The GDScript passes then quantise the shade to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
 
 Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file. `sprite_sampling` checks the sampled pixels, the projections, the palette, the layout, and the byte-for-byte repeat.
 

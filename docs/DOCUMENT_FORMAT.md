@@ -185,12 +185,12 @@ Workspace changes do not mark the document as edited.
 
 Export settings support these keys.
 
-- `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `outline`, `outline_color`, `palette`, and `palette_size`
+- `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `palette`, and `palette_size`
 - `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, `center`, and `textured`
 - `model_tag` and `sheet_tag`, with `-1` for all tags
-- `lighting` and `camera`
+- `camera`
 
-Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, and `ao`.
+Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, `ao`, `outline`, `outline_color`, `seam`, and `lighting`.
 The editor accepts these keys and ignores them.
 A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
@@ -198,11 +198,12 @@ The `center` and `sprite_center` choices do not change a sampled sprite.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 
-Export lighting requires `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`.
-It also supports `view_locked` and `view_basis`.
+The sprite and the model preview use the document view lighting.
+The document stores that light in `lighting`, not in the export settings.
+There is no separate export light.
+Shadows are a renderer option. They do not affect a sampled sprite.
 Export camera settings support `yaw`, `pitch`, `distance`, `initial_distance`, `target`, `orthographic`, and `fov`.
 Settings dictionaries can be empty when the document uses defaults.
-If export lighting exists, its required fields must be present.
 
 ## Recovery copies
 
