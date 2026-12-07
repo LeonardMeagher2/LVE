@@ -63,6 +63,7 @@ func _ready() -> void:
 	test("the dither mask selects with the per-center face", _job_faces_dither, "face_paint_job_dither")
 	test("a drag paints the top face on the press and the side face on the drag", _drag_paint, "face_paint_drag")
 	test("the face preview follows the drag face", _drag_preview, "face_paint_drag_preview")
+	test("a face change on one cell paints the new face", _same_cell_face, "face_paint_same_cell")
 
 
 func before_test() -> void:
@@ -979,6 +980,51 @@ func _drag_preview() -> void:
 		expect(_tool._stroke_face == _drag_face, "the stroke face follows the drag")
 		expect(_has_face(faces, _drag_cell, _drag_face), "the preview shows the drag side face")
 		expect(not _has_face(faces, _press_cell, _press_face), "the preview leaves the pressed top face")
+		_release(_drag_pos)
+	)
+	await _wait_stroke()
+
+
+func _same_cell_face() -> void:
+	step("Given a single cube cell and an isometric face brush", func():
+		_settings.diameter = 1
+		var frame := State.get_current_voxel_frame()
+		frame.clear()
+		frame.set_cell(Vector3i.ZERO, VoxelFrame.material(_gray))
+		State.document._bounds_dirty = true
+		sync_viewport()
+		camera_rig().is_orthogonal = true
+		camera_rig().set_view("isometric")
+		camera_rig().center_on(frame.get_bounds())
+		_press_cell = Vector3i.ZERO
+		_drag_cell = Vector3i.ZERO
+		_press_face = VoxelFrame.face_index(Vector3i.UP)
+		_drag_face = VoxelFrame.face_index(Vector3i.LEFT)
+		_press_pos = _aim_face_point(_press_cell, _press_face)
+		_drag_pos = _aim_face_point(_drag_cell, _drag_face)
+		expect(_press_cell == _drag_cell, "the press and the drag use the same cell")
+		expect(_press_face != _drag_face, "the press and the drag use different faces")
+	)
+	step("When the user presses the top face", func():
+		_press(_press_pos)
+	)
+	step("Then the press paints the top face", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(_press_cell, _press_face) == State.current_material, "the press paints the top face")
+	)
+	step("When the user drags to the side face of the same cell", func():
+		_motion(_drag_pos)
+	)
+	await _wait_cursor()
+	step("Then the side face holds the brush and the top face stays", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(_press_cell, _drag_face) == State.current_material, "the drag paints the side face")
+		expect(frame.face_material(_press_cell, _press_face) == State.current_material, "the press keeps the top face")
+		expect(frame.get_material(_press_cell) == VoxelFrame.material(_gray), "the cell keeps its material")
+		expect(_face_count(frame) == 2, "the stroke writes two faces on one cell")
+		expect(_tool._stroke_face == _drag_face, "the stroke face follows the drag")
+	)
+	step("When the user releases the brush", func():
 		_release(_drag_pos)
 	)
 	await _wait_stroke()
