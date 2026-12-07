@@ -29,6 +29,13 @@ var aim_pos := Vector2.ZERO
 var expected := PackedFloat32Array()
 var _tool: Node3D
 var _clear_preview_material: Material
+var _press_pos := Vector2.ZERO
+var _drag_pos := Vector2.INF
+var _press_cell := VoxelPicking.NONE
+var _drag_cell := VoxelPicking.NONE
+var _press_face := -1
+var _drag_face := -1
+var _path: Array[Vector3i] = []
 
 
 func _ready() -> void:
@@ -50,6 +57,12 @@ func _ready() -> void:
 	test("the dither face writes only the mask-selected cells", _dither_face, "face_dither")
 	test("the spray face writes the pressed face on the sampled cells", _spray_face, "face_spray")
 	test("the spray face mirrors with symmetry", _spray_face_symmetry, "face_spray_symmetry")
+	test("a face job paints each center with its own face", _job_faces, "face_paint_job_faces")
+	test("a cell in two footprints keeps both faces", _job_overlap, "face_paint_job_overlap")
+	test("symmetry mirrors each per-center face", _job_faces_symmetry, "face_paint_job_symmetry")
+	test("the dither mask selects with the per-center face", _job_faces_dither, "face_paint_job_dither")
+	test("a drag paints the top face on the press and the side face on the drag", _drag_paint, "face_paint_drag")
+	test("the face preview follows the drag face", _drag_preview, "face_paint_drag_preview")
 
 
 func before_test() -> void:
@@ -182,6 +195,64 @@ func _release(pos: Vector2) -> void:
 func _click(pos: Vector2) -> void:
 	_press(pos)
 	_release(pos)
+
+
+func _motion(pos: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = pos
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	viewport.push_input(event)
+
+
+func _face_plane_point(cell: Vector3i, face_index: int) -> Vector3:
+	var axis := face_index >> 1
+	var normal := Vector3.ZERO
+	normal[axis] = 1.0 if (face_index & 1) == 1 else -1.0
+	return Vector3(cell) + normal * 0.49
+
+
+func _aim_face_point(cell: Vector3i, face_index: int) -> Vector2:
+	var pos := camera_rig().unproject_position(_face_plane_point(cell, face_index))
+	var pick := aim(pos)
+	expect(pick.hit != VoxelPicking.NONE, "the face point hits a cell")
+	expect(pick.target == cell, "the face point hits its cell")
+	expect(VoxelFrame.face_index(pick.entry) == face_index, "the face point enters through its face")
+	return pos
+
+
+func _setup_drag_view() -> void:
+	camera_rig().is_orthogonal = true
+	camera_rig().set_view("isometric")
+	camera_rig().center_on(State.get_current_voxel_frame().get_bounds())
+	sync_viewport()
+
+
+func _setup_drag() -> void:
+	_press_cell = Vector3i(0, 12, 0)
+	_press_face = VoxelFrame.face_index(Vector3i.UP)
+	_drag_cell = Vector3i(-12, 0, 0)
+	_drag_face = VoxelFrame.face_index(Vector3i.LEFT)
+	_press_pos = _aim_face_point(_press_cell, _press_face)
+	_drag_pos = _aim_face_point(_drag_cell, _drag_face)
+	_path = StrokeLine.cells(_press_cell, _drag_cell)
+	_path.pop_front()
+	expect(not _path.is_empty(), "the drag spans several cells")
+
+
+func _run_face_job(frame: VoxelFrame, centers: Array, faces: Array, offsets: Array, pattern: Dictionary, context: VoxelFrame.EditContext, dither_density := -1.0, dither_origin := Vector3i.ZERO) -> void:
+	var job := STROKE_TOOL.BrushJob.new()
+	job.centers.assign(centers)
+	job.faces = faces
+	job.pattern = pattern
+	job.offsets = offsets
+	job.material = State.current_material
+	job.paint_faces = true
+	job.dither_density = dither_density
+	job.dither_origin = dither_origin
+	job.edit_context = context
+	job.edited_frame = VoxelFrame.job_frame(frame)
+	job.run()
+	frame.apply_published(job.changed_chunks, job.edited_frame)
 
 
 func _wait_stroke() -> void:
@@ -742,3 +813,172 @@ func _spray_face_symmetry() -> void:
 		expect(_face_count(frame) == 2, "the spray writes two faces")
 		_release(aim_pos)
 	)
+
+
+func _job_faces() -> void:
+	step("Given two cells and two per-center faces", func():
+		var frame := VoxelFrame.new()
+		var first := Vector3i.ZERO
+		var second := Vector3i(3, 0, 0)
+		var up := VoxelFrame.face_index(Vector3i.UP)
+		var side := VoxelFrame.face_index(Vector3i.RIGHT)
+		frame.set_cells({first: VoxelFrame.material(_gray), second: VoxelFrame.material(_gray)})
+		_run_face_job(frame, [first, second], [up, side], [Vector3i.ZERO], {Vector3i.ZERO: Color.WHITE}, VoxelFrame.EditContext.new())
+		var material := State.current_material
+		expect(frame.face_material(first, up) == material, "the first center holds the up face")
+		expect(frame.face_material(second, side) == material, "the second center holds the side face")
+		expect(frame.face_material(first, side) == VoxelFrame.material(_gray), "the first center does not take the side face")
+		expect(frame.face_material(second, up) == VoxelFrame.material(_gray), "the second center does not take the up face")
+		expect(_face_count(frame) == 2, "the job writes two faces")
+	)
+
+
+func _job_overlap() -> void:
+	step("Given two adjacent cells and two overlapping footprints", func():
+		var frame := VoxelFrame.new()
+		var first := Vector3i.ZERO
+		var second := Vector3i.RIGHT
+		var up := VoxelFrame.face_index(Vector3i.UP)
+		var side := VoxelFrame.face_index(Vector3i.RIGHT)
+		var offsets := [Vector3i.ZERO, Vector3i.RIGHT]
+		frame.set_cells({first: VoxelFrame.material(_gray), second: VoxelFrame.material(_gray)})
+		_run_face_job(frame, [first, second], [up, side], offsets, {Vector3i.ZERO: Color.WHITE, Vector3i.RIGHT: Color.WHITE}, VoxelFrame.EditContext.new())
+		var material := State.current_material
+		expect(frame.face_material(first, up) == material, "the first center holds the up face")
+		expect(frame.face_material(second, up) == material, "the overlap cell keeps the first footprint face")
+		expect(frame.face_material(second, side) == material, "the overlap cell keeps the second footprint face")
+		expect(_face_count(frame) == 3, "the overlap cell keeps both faces")
+	)
+
+
+func _job_faces_symmetry() -> void:
+	step("Given X symmetry and two per-center faces", func():
+		var frame := VoxelFrame.new()
+		var source_a := Vector3i(2, 4, 0)
+		var source_b := Vector3i(3, 5, 0)
+		var mirror_a := Vector3i(-2, 4, 0)
+		var mirror_b := Vector3i(-3, 5, 0)
+		var up := VoxelFrame.face_index(Vector3i.UP)
+		var side := VoxelFrame.face_index(Vector3i.RIGHT)
+		var mirrored_side := VoxelFrame.face_index(Vector3i.LEFT)
+		frame.set_cells({source_a: VoxelFrame.material(_gray), source_b: VoxelFrame.material(_gray), mirror_a: VoxelFrame.material(_gray), mirror_b: VoxelFrame.material(_gray)})
+		var context := VoxelFrame.EditContext.new()
+		context.axes = 1
+		context.origin_twice = Vector3i.ZERO
+		_run_face_job(frame, [source_a, source_b], [up, side], [Vector3i.ZERO], {Vector3i.ZERO: Color.WHITE}, context)
+		var material := State.current_material
+		expect(frame.face_material(source_a, up) == material, "the first source holds the up face")
+		expect(frame.face_material(mirror_a, up) == material, "the first mirror keeps the up face")
+		expect(frame.face_material(source_b, side) == material, "the second source holds the side face")
+		expect(frame.face_material(mirror_b, mirrored_side) == material, "the second mirror holds the mirrored side face")
+		expect(frame.face_material(mirror_b, side) == VoxelFrame.material(_gray), "the second mirror does not keep the unmirrored face")
+		expect(_face_count(frame) == 4, "the job writes one face per source and mirror")
+	)
+
+
+func _job_faces_dither() -> void:
+	var first := Vector3i.ZERO
+	var second := Vector3i(1, 0, 0)
+	var up := VoxelFrame.face_index(Vector3i.UP)
+	var side := VoxelFrame.face_index(Vector3i.RIGHT)
+	step("Given a three-by-three plate and two dither centers", func():
+		var frame := State.get_current_voxel_frame()
+		frame.clear()
+		var cells := {}
+		for z in range(-1, 2):
+			for x in range(-1, 2):
+				cells[Vector3i(x, 0, z)] = VoxelFrame.material(_gray)
+		frame.set_cells(cells)
+		_settings.diameter = 3
+		expect(_settings.pattern().size() == 27, "the dither pattern holds twenty-seven cells")
+	)
+	step("When a face job runs with two per-center faces", func():
+		var frame := State.get_current_voxel_frame()
+		var pattern: Dictionary = _settings.pattern()
+		var offsets: Array = pattern.keys()
+		var up_selected := DitherMask.select_offsets(offsets, first, 0.5, frame, first, up)
+		var side_selected := DitherMask.select_offsets(offsets, second, 0.5, frame, first, side)
+		expect(not up_selected.is_empty(), "the up face keeps some cells")
+		expect(not side_selected.is_empty(), "the side face keeps some cells")
+		expect(up_selected != side_selected, "the two faces select different cells")
+		_run_face_job(frame, [first, second], [up, side], offsets, pattern, State.drawing_context(), 0.5, first)
+		var material := State.current_material
+		for offset: Vector3i in up_selected:
+			expect(frame.face_material(first + offset, up) == material, "the up selection holds the up face")
+		for offset: Vector3i in side_selected:
+			expect(frame.face_material(second + offset, side) == material, "the side selection holds the side face")
+		var pairs := {}
+		for offset: Vector3i in up_selected:
+			var cell := first + offset
+			pairs[Vector4i(cell.x, cell.y, cell.z, up)] = true
+		for offset: Vector3i in side_selected:
+			var cell := second + offset
+			pairs[Vector4i(cell.x, cell.y, cell.z, side)] = true
+		expect(_face_count(frame) == pairs.size(), "the job writes only the selected face pairs")
+	)
+
+
+func _drag_paint() -> void:
+	step("Given an isometric view of the block and a face brush", func():
+		_settings.diameter = 1
+		_setup_drag_view()
+		_setup_drag()
+		expect(_press_face == VoxelFrame.face_index(Vector3i.UP), "the press faces up")
+		expect(_drag_face != _press_face, "the drag faces a different side")
+	)
+	step("When the user presses the top face", func():
+		_press(_press_pos)
+	)
+	step("Then the press alone paints the top face", func():
+		var frame := State.get_current_voxel_frame()
+		expect(frame.face_material(_press_cell, _press_face) == State.current_material, "the press paints the top face")
+	)
+	step("When the user drags to the side face", func():
+		_motion(_drag_pos)
+	)
+	step("When the user releases the brush", func():
+		_release(_drag_pos)
+	)
+	await _wait_stroke()
+	step("Then the drag centers hold the side face and the press keeps the top face", func():
+		var frame := State.get_current_voxel_frame()
+		var gray := VoxelFrame.material(_gray)
+		expect(frame.face_material(_press_cell, _press_face) == State.current_material, "the press keeps the top face")
+		expect(frame.face_material(_press_cell, _drag_face) == gray, "the press does not take the drag face")
+		var painted := 1
+		for cell in _path:
+			expect(frame.has(cell), "the drag cell exists in the block")
+			expect(frame.face_material(cell, _drag_face) == State.current_material, "the drag cell holds the side face")
+			expect(frame.face_material(cell, _press_face) == gray, "the drag cell does not hold the top face")
+			painted += 1
+		expect(_face_count(frame) == painted, "the stroke writes one face per center")
+	)
+
+
+func _drag_preview() -> void:
+	step("Given an isometric view of the block and a face brush", func():
+		_settings.diameter = 1
+		_setup_drag_view()
+		_setup_drag()
+	)
+	step("When the user presses the top face", func():
+		_press(_press_pos)
+	)
+	await _wait_cursor()
+	step("Then the preview shows the top face", func():
+		var faces := _face_quad_faces(_tool.get_node("FacePreview"))
+		expect(_has_face(faces, _press_cell, _press_face), "the preview shows the pressed top face")
+		expect(not _has_face(faces, _press_cell, _drag_face), "the preview does not show the side face yet")
+	)
+	step("When the user drags to the side face", func():
+		_motion(_drag_pos)
+	)
+	await _wait_cursor()
+	step("Then the preview follows the side face", func():
+		var faces := _face_quad_faces(_tool.get_node("FacePreview"))
+		expect(_tool._stroke_face == _drag_face, "the stroke face follows the drag")
+		expect(_has_face(faces, _drag_cell, _drag_face), "the preview shows the drag side face")
+		expect(not _has_face(faces, _press_cell, _press_face), "the preview leaves the pressed top face")
+		_release(_drag_pos)
+	)
+	await _wait_stroke()
