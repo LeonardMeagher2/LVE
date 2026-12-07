@@ -2,7 +2,6 @@ extends VoxelFrame.EditJob
 
 
 const SpraySampler := preload("./SpraySampler.gd")
-const VoxelPreview := preload("res://Globals/Rendering/VoxelPreview.gd")
 
 var frame: VoxelFrame
 var source_frame: VoxelFrame
@@ -35,7 +34,6 @@ var cells: Array[Vector3i] = []
 var witness := {}
 var face_masks := {}
 var record_face_masks := false
-var preview_payload: VoxelPreview.SolidPayload
 var local_estimate := 0
 var candidate_count := 0
 
@@ -64,4 +62,3 @@ func run() -> void:
 		cells = []
 		return
 	witness = SpraySampler.witness(frame, cells)
-	preview_payload = VoxelPreview.build_solid_payload(cells, VoxelFrame.material_color(material))

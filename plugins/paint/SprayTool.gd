@@ -70,7 +70,6 @@ var _preview_face := -1
 var _shown_face := -1
 var _shown_spots := {}
 var _shown_witness := {}
-var _batch_payload
 var _sample_face_masks := {}
 var _pending_faces: Array = []
 
@@ -221,8 +220,7 @@ func _paints_existing() -> bool:
 
 
 func _paints_faces() -> bool:
-	var paint_settings := _settings as PaintToolSettings
-	return paint_settings != null and paint_settings.faces and paint_settings.tool == PaintToolSettings.Tools.SPRAY
+	return true
 
 
 func pick_drag(request: PickRequest) -> PickResult:
@@ -340,7 +338,7 @@ func update_visual(pick: PickResult) -> void:
 	_last_pick = pick
 	_batch_fresh = false
 	var pick_face := -1
-	if _paints_faces() and pick.hit != VoxelPicking.NONE:
+	if pick.hit != VoxelPicking.NONE:
 		pick_face = VoxelFrame.face_index(pick.entry)
 	if pick_face != _preview_face:
 		_preview_face = pick_face
@@ -393,7 +391,6 @@ func _invalidate_batch() -> void:
 	_batch_face_masks = {}
 	_batch_fresh = false
 	_batch_chunks = {}
-	_batch_payload = null
 	_batch_version += 1
 	_preview_version = -1
 	_shown_face = -1
@@ -421,7 +418,6 @@ func _ensure_batch(center: Vector3i, frame: VoxelFrame, context: VoxelFrame.Edit
 	_batch_cells = _sample(center, frame, context)
 	_batch_face_masks = _sample_face_masks
 	_snapshot_batch_chunks(frame)
-	_batch_payload = null
 	_batch_version += 1
 	return true
 
@@ -497,7 +493,7 @@ func _run_intents() -> void:
 		last_row_ops = job.row_ops
 		last_footprint_visits = job.footprint_visits
 		if not job.cells.is_empty():
-			_adopt_batch(intent.frame, intent.center, intent.context, intent.material, job.cells, witness, job.preview_payload, job.face_masks)
+			_adopt_batch(intent.frame, intent.center, intent.context, intent.material, job.cells, witness, job.face_masks)
 			_queue_centers(job.cells)
 		_running_intent = null
 	_intent_running = false
@@ -594,7 +590,7 @@ func _install_hover(job: SpraySamplingJob) -> void:
 	var witness := job.witness
 	if not _witness_holds(witness, frame):
 		witness = {}
-	_adopt_batch(frame, job.center, context, job.material, job.cells, witness, job.preview_payload, job.face_masks)
+	_adopt_batch(frame, job.center, context, job.material, job.cells, witness, job.face_masks)
 	_commit_sample_state(job)
 	_remember_selection_index(job.selection, job.built_selection_index)
 	last_index_builds = job.index_builds
@@ -626,7 +622,7 @@ func _make_batch_token(frame: VoxelFrame, center: Vector3i, context: VoxelFrame.
 	return token
 
 
-func _adopt_batch(frame: VoxelFrame, center: Vector3i, context: VoxelFrame.EditContext, material: PackedFloat32Array, cells: Array[Vector3i], witness := {}, payload = null, face_masks := {}) -> void:
+func _adopt_batch(frame: VoxelFrame, center: Vector3i, context: VoxelFrame.EditContext, material: PackedFloat32Array, cells: Array[Vector3i], witness := {}, face_masks := {}) -> void:
 	_batch_center = center
 	_batch_frame = frame
 	_batch_material = material.duplicate()
@@ -638,7 +634,6 @@ func _adopt_batch(frame: VoxelFrame, center: Vector3i, context: VoxelFrame.EditC
 	_batch_slice_count = context.slice_count
 	_batch_token = _make_batch_token(frame, center, context)
 	_batch_cells = cells
-	_batch_payload = payload
 	_batch_face_masks = face_masks
 	if witness.is_empty():
 		_snapshot_batch_chunks(frame)
@@ -883,7 +878,7 @@ func _spot_offsets(diameter: int) -> Array[Vector3i]:
 
 func _show_spots(cells: Array[Vector3i]) -> void:
 	var face := _shown_face_for()
-	if cells.is_empty():
+	if cells.is_empty() or face < 0:
 		_preview_active = false
 		_preview_version = -1
 		_shown_face = -1
@@ -894,41 +889,17 @@ func _show_spots(cells: Array[Vector3i]) -> void:
 	$Cursor.set_brush_material(_batch_material)
 	if _preview_active and _preview_version == _batch_version and _shown_face == face:
 		return
-	if face >= 0:
-		var payload := _face_preview_payload(cells, face)
-		_preview_active = true
-		_preview_version = _batch_version
-		_shown_face = face
-		_shown_spots = payload.spots
-		_shown_witness = _batch_chunks
-		payload.token = _batch_token
-		$Cursor.submit_prepared(payload)
-		return
-	var color := VoxelFrame.material_color(_batch_material)
-	if _batch_payload != null:
-		_preview_active = true
-		_preview_version = _batch_version
-		_shown_face = -1
-		_shown_spots = _batch_payload.spots
-		_shown_witness = _batch_chunks
-		_batch_payload.token = _batch_token
-		$Cursor.submit_prepared(_batch_payload)
-		return
-	var spots := {}
-	for cell in cells:
-		spots[cell] = color
-	spots.make_read_only()
+	var payload := _face_preview_payload(cells, face)
 	_preview_active = true
 	_preview_version = _batch_version
-	_shown_face = -1
-	_shown_spots = spots
+	_shown_face = face
+	_shown_spots = payload.spots
 	_shown_witness = _batch_chunks
-	$Cursor.show_voxels(spots, color, false, 0, false, _batch_token)
+	payload.token = _batch_token
+	$Cursor.submit_prepared(payload)
 
 
 func _shown_face_for() -> int:
-	if not _paints_faces():
-		return -1
 	if _stroke_active and _stroke_face >= 0:
 		return _stroke_face
 	return _preview_face
