@@ -67,7 +67,6 @@ func _run() -> void:
 		"pixel_art": true,
 		"ramp_steps": 4,
 		"dither": false,
-		"outline": false,
 		"metadata": false,
 		"normal": false,
 		"specular": false,
@@ -79,10 +78,8 @@ func _run() -> void:
 		State.get_voxel_frame(0).set_face_material(Vector3i(2, 1, 2), 3, VoxelFrame.material(Color8(240, 210, 90)))
 	)
 	await _save(exporter, "face_material.png", base, {"view": "isometric", "pixels_per_voxel": 3})
-	await _save(exporter, "outline_off.png", base, {"view": "isometric", "pixels_per_voxel": 3, "outline": false})
-	await _save(exporter, "outline_on.png", base, {"view": "isometric", "pixels_per_voxel": 3, "outline": true})
 	await _save(exporter, "dither_on.png", base, {"view": "isometric", "pixels_per_voxel": 3, "dither": true, "ramp_steps": 4})
-	await _save_preview(exporter, "preview_window.png", base, {"view": "isometric", "pixels_per_voxel": 3, "outline": true})
+	await _save_preview(exporter, "preview_window.png", base, {"view": "isometric", "pixels_per_voxel": 3})
 	exporter.show_editor_tab()
 
 
@@ -103,8 +100,6 @@ func _save_preview(exporter: Node, name: String, base: Dictionary, overrides: Di
 	exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
 	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(int(settings.pixels_per_voxel))
 	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
-	exporter._sheet_settings.get_node("StyleRow/Outline").set_pressed_no_signal(bool(settings.outline))
-	exporter._sprite_options.outline = bool(settings.outline)
 	exporter._sheet_settings_changed()
 	if DisplayServer.get_name() == "headless":
 		print("SAMPLE preview skipped: no window")

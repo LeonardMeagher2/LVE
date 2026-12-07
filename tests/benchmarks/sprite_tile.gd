@@ -81,7 +81,6 @@ func _measure(exporter: Node, settings: Dictionary, label: String) -> void:
 	var plan_us := Time.get_ticks_usec() - plan_start
 	var tile: Vector2i = plan.tile
 	var render_settings := settings.duplicate()
-	render_settings.lighting = exporter._sheet_lighting()
 	render_settings.outputs = ["color"]
 	await _render(exporter, frames, plan, render_settings)
 	var timings := {}

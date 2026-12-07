@@ -50,16 +50,13 @@ func _color_run() -> void:
 		expect(scene.get_node("%LightColor").color.is_equal_approx(Color(0.9, 0.5, 0.1)), "the light swatch follows the light color")
 		expect(scene.get_node("%AmbientColor").color.is_equal_approx(Color(0.2, 0.6, 0.9)), "the ambient swatch follows the ambient color")
 	)
-	step("When the user changes the export viewport light color", func():
-		var exporter: Node = plugin("ExportPlugin")
-		exporter._model_scene.get_node("%LightColor").color_changed.emit(Color(0.1, 0.8, 0.3))
+	step("When the editor light changes", func():
+		scene.get_node("%LightColor").color_changed.emit(Color(0.1, 0.8, 0.3))
 	)
-	step("Then the sprite sheet reads the viewport color and lock", func():
+	step("Then the export lighting follows the editor light", func():
 		var exporter: Node = plugin("ExportPlugin")
-		expect(exporter._sheet_lighting().color.is_equal_approx(Color(0.1, 0.8, 0.3)), "the sprite sheet uses the viewport light color")
-		exporter._model_scene.get_node("%LockView").button_pressed = true
-		expect(exporter._sheet_lighting().view_locked, "the sprite sheet uses the viewport lock")
-		exporter._model_scene.get_node("%LockView").button_pressed = false
+		var export_lighting: Dictionary = exporter._normalized_lighting(exporter._view_lighting_source())
+		expect(export_lighting.color.is_equal_approx(Color(0.1, 0.8, 0.3)), "the export uses the editor light color")
 	)
 
 

@@ -369,7 +369,17 @@ func _specular_light_run() -> void:
 	step("Given a metallic voxel and a visible sheet preview", func():
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color(0.2, 0.2, 0.2), Color.BLACK, 1.0, 0.8))
 		State.frames_changed.emit()
-		exporter._model_scene.get_node("%Shaded").button_pressed = false
+		State.document.lighting_settings = {
+			"basis": Basis.IDENTITY,
+			"color": Color(1, 1, 1, 1),
+			"ambient_color": Color(0, 0, 0, 1),
+			"shadows": false,
+			"shaded": false,
+			"view_locked": false,
+			"view_basis": Basis.IDENTITY,
+		}
+		exporter._apply_model_lighting()
+		exporter._sheet_settings_changed()
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._light_button.button_pressed = true

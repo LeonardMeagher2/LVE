@@ -22,7 +22,8 @@ func _ready() -> void:
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
 	test("the preview caps a large tile", _preview_cap, "preview_cap")
-	test("the view lighting flag starts on and locks the light controls", _view_lighting_flag, "view_lighting_flag")
+	test("the export preview has no light controls", _light_controls_gone, "light_controls_gone")
+	test("the export preview uses the document light", _preview_document_light, "preview_document_light")
 
 
 func _run() -> void:
@@ -436,23 +437,23 @@ func _wait_preview() -> void:
 
 
 func _shading_swap() -> void:
-	step("Given an open export tab with two frames", func():
+	step("Given an open export tab with two frames and a shaded document light", func():
 		exporter = plugin("ExportPlugin")
 		State.document = VoxelDocument.new()
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
 		State.document.add_frame()
 		State.document.set_cell(1, Vector3i(1, 0, 0), VoxelFrame.material(Color.BLUE))
+		State.document.lighting_settings = _workspace_lighting(true)
 		State.frames_changed.emit()
 		State.document_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
-		exporter._model.get_node("LightingRow/UseViewLighting").button_pressed = false
+		exporter._apply_model_lighting()
 	)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	step("When the environment is unshaded and the model rebuilds", func():
-		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
-		settings.shaded = false
-		exporter._model_scene.set_lighting_settings(settings)
+	step("When the document light is unshaded and the model rebuilds", func():
+		State.document.lighting_settings = _workspace_lighting(false)
+		exporter._apply_model_lighting()
 		State.frames_changed.emit()
 	)
 	await _wait_model_swap()
@@ -460,10 +461,9 @@ func _shading_swap() -> void:
 		expect(exporter._model_renderer.unshaded, "the visible preview renderer draws unshaded")
 		expect(exporter._model_back_renderer.unshaded, "the hidden preview renderer draws unshaded")
 	)
-	step("When the environment is shaded again and the model rebuilds", func():
-		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
-		settings.shaded = true
-		exporter._model_scene.set_lighting_settings(settings)
+	step("When the document light is shaded again and the model rebuilds", func():
+		State.document.lighting_settings = _workspace_lighting(true)
+		exporter._apply_model_lighting()
 		State.frames_changed.emit()
 	)
 	await _wait_model_swap()
@@ -562,36 +562,52 @@ func _preview_cap() -> void:
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
 
-func _view_lighting_flag() -> void:
+func _light_controls_gone() -> void:
 	exporter = plugin("ExportPlugin")
 	step("Given a new document in the Export tab", func():
 		exporter._restore_export_settings()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._sync()
 	)
-	step("Then the view lighting box starts checked and the light controls are locked", func():
-		expect(exporter._model.get_node("LightingRow/UseViewLighting").button_pressed, "the view lighting box starts checked")
-		expect(bool(exporter.current_export_settings().sprite.use_view_lighting), "the settings report the view lighting")
-		for path in ["%LightColor", "%AmbientColor", "%Shadows", "%Shaded", "%LockView", "%Reset"]:
-			expect(exporter._model_scene.get_node(path).disabled, "the %s control is locked" % path)
-	)
-	step("When the user unchecks the box", func():
-		exporter._model.get_node("LightingRow/UseViewLighting").button_pressed = false
-	)
-	step("Then the light controls enable", func():
-		expect(not exporter._model_scene.get_node("%LightColor").disabled, "the light color enables")
-		expect(not exporter._model_scene.get_node("%Shaded").disabled, "the shaded control enables")
-		expect(not bool(exporter.current_export_settings().sprite.use_view_lighting), "the settings report the export lighting")
-	)
-	step("When an old document has no flag", func():
-		State.document.export_settings.erase("use_view_lighting")
-		exporter._restore_export_settings()
-		exporter._sync()
-	)
-	step("Then the view lighting returns", func():
-		expect(exporter._model.get_node("LightingRow/UseViewLighting").button_pressed, "an old document uses the view lighting")
+	step("Then the model panel holds no light controls", func():
+		var viewport: Node = exporter._model.get_node("Viewport")
+		expect(viewport.get_node_or_null("EnvironmentLayer") == null, "the environment row is gone")
+		expect(viewport.get_node_or_null("ControlBar/EnvironmentMenu") == null, "the environment menu is gone")
+		for name in ["UseViewLighting", "LightingRow", "LightColor", "AmbientColor", "Shadows", "Shaded", "LockView", "Reset"]:
+			expect(viewport.find_child(name, true, false) == null, "the %s node is gone" % name)
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _preview_document_light() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a document with a red light", func():
+		State.document = VoxelDocument.new()
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.document.lighting_settings = _workspace_lighting(true, Color(1.0, 0.0, 0.0))
+		State.frames_changed.emit()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._apply_model_lighting()
+	)
+	await get_tree().process_frame
+	step("Then the preview light holds the document color", func():
+		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
+		var color: Color = settings.get("color", Color.BLACK)
+		expect(color.r > 0.9 and color.g < 0.1 and color.b < 0.1, "the preview light uses the red document color")
+		exporter._menu_item.get_node("ExportBtn").button_pressed = false
+	)
+
+
+func _workspace_lighting(shaded: bool, color := Color.WHITE) -> Dictionary:
+	return {
+		"basis": Basis.IDENTITY,
+		"color": Color(color.r, color.g, color.b, 1.0),
+		"ambient_color": Color.BLACK,
+		"shadows": false,
+		"shaded": shaded,
+		"view_locked": false,
+		"view_basis": Basis.IDENTITY,
+	}
 
 
 func _views_floor() -> void:

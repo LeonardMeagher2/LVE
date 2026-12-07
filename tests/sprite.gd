@@ -37,7 +37,6 @@ func before_test() -> void:
 	State.symmetry_axes = 0
 	exporter = plugin("ExportPlugin")
 	exporter._restore_export_settings()
-	exporter._sprite_options.outline = false
 	settings = exporter._sheet_settings
 	controls = exporter._controls
 	cancel_done = false
