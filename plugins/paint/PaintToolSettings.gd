@@ -13,7 +13,9 @@ enum Tools {
 
 	SPRAY,
 
-	DITHER
+	DITHER,
+
+	EYEDROPPER
 }
 
 

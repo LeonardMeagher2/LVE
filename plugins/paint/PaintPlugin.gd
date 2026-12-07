@@ -11,6 +11,7 @@ var _settings := preload("./PaintSettings.tres")
 @onready var _fill_tool := preload("./FillTool.tscn").instantiate()
 @onready var _spray_tool := preload("./SprayTool.tscn").instantiate()
 @onready var _dither_tool := preload("./DitherTool.tscn").instantiate()
+@onready var _eyedropper_tool := preload("./EyedropperTool.tscn").instantiate()
 
 var _tool: Node3D
 var _active := false
@@ -25,7 +26,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
-		for node in [_toolbar, _options, _paintbrush_tool, _fill_tool, _spray_tool, _dither_tool]:
+		for node in [_toolbar, _options, _paintbrush_tool, _fill_tool, _spray_tool, _dither_tool, _eyedropper_tool]:
 			if is_instance_valid(node):
 				node.free()
 
@@ -63,5 +64,7 @@ func _set_tool(tool: int) -> void:
 			_tool = _spray_tool
 		_settings.Tools.DITHER:
 			_tool = _dither_tool
+		_settings.Tools.EYEDROPPER:
+			_tool = _eyedropper_tool
 		_:
 			_tool = _paintbrush_tool

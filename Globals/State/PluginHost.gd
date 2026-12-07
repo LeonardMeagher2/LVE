@@ -6,7 +6,6 @@ const PLUGIN_PATHS := [
 	"res://plugins/brush/BrushPlugin.gd",
 	"res://plugins/Primitive/PrimitivePlugin.gd",
 	"res://plugins/Stamp/StampPlugin.gd",
-	"res://plugins/Eyedropper/EyedropperPlugin.gd",
 	"res://plugins/paint/PaintPlugin.gd",
 	"res://plugins/Terrain/TerrainPlugin.gd",
 	"res://plugins/Deform/DeformPlugin.gd",
