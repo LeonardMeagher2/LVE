@@ -542,27 +542,36 @@ class Chunk extends RefCounted:
 			return
 		var key := face_key(cell_position, face)
 		if VoxelFrame.is_empty(cell_material):
-			face_materials.erase(key)
-			_refresh_shared_materials()
+			if face_materials.erase(key):
+				_refresh_shared_materials_if_no_faces()
 			return
 		var override_id := _material_row(cell_material)
 		if override_id == base_id:
-			face_materials.erase(key)
-		else:
-			face_materials[key] = override_id
-		_refresh_shared_materials()
+			if face_materials.erase(key):
+				_refresh_shared_materials_if_no_faces()
+			return
+		face_materials[key] = override_id
+		shared_materials = true
 
 
 	func clear_face_material(cell_position: Vector3i, face: int) -> void:
-		face_materials.erase(face_key(cell_position, face))
-		_refresh_shared_materials()
+		if face_materials.erase(face_key(cell_position, face)):
+			_refresh_shared_materials_if_no_faces()
 
 
 	func clear_face_materials(cell_position: Vector3i) -> void:
 		var slot := cell_slot(cell_position - origin())
+		var removed := false
 		for face in VoxelFrame.FACE_SLOTS:
-			face_materials.erase(slot * VoxelFrame.FACE_SLOTS + face)
-		_refresh_shared_materials()
+			if face_materials.erase(slot * VoxelFrame.FACE_SLOTS + face):
+				removed = true
+		if removed:
+			_refresh_shared_materials_if_no_faces()
+
+
+	func _refresh_shared_materials_if_no_faces() -> void:
+		if face_materials.is_empty():
+			_refresh_shared_materials()
 
 
 	func _material_row(cell_material: PackedFloat32Array) -> int:
@@ -726,6 +735,8 @@ class Chunk extends RefCounted:
 			face_materials.erase(slot * VoxelFrame.FACE_SLOTS + face)
 		if materials.size() > occupied_count * MATERIAL_STRIDE * 2:
 			_compact()
+		else:
+			_refresh_shared_materials_if_no_faces()
 
 
 
@@ -1609,6 +1620,8 @@ static func validate_storage(data: Variant, voxel_limit := MAX_STORED_VOXELS) ->
 					if key < 0 or key >= CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE * FACE_SLOTS or seen_faces.has(key):
 						return -1
 					if material_id < 1 or material_id >= value_count:
+						return -1
+					if cell_ids[key / FACE_SLOTS] == 0:
 						return -1
 					if material_id == cell_ids[key / FACE_SLOTS]:
 						return -1
