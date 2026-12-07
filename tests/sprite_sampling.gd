@@ -27,6 +27,10 @@ func _ready() -> void:
 	test("light energy scales the lit face", _energy_run, "light_energy")
 	test("emission adds to the shaded color", _emission_run, "emission")
 	test("the sprite follows the document light", _view_lighting_run, "view_lighting")
+	test("a block casts a hard shadow on the plate", _shadow_overhang_run, "shadow_overhang")
+	test("a wall casts a shadow at its base", _shadow_wall_run, "shadow_wall")
+	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
+	test("a view-locked light keeps its shadow", _shadow_locked_run, "shadow_locked")
 
 
 func before_test() -> void:
@@ -49,7 +53,7 @@ func after_test() -> void:
 				DirAccess.remove_absolute(ProjectSettings.globalize_path("user://" + file))
 
 
-func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient := Color.BLACK, ambient_energy := 0.0) -> Dictionary:
+func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient := Color.BLACK, ambient_energy := 0.0, shadows := false) -> Dictionary:
 	var z := direction.normalized()
 	var x := z.cross(Vector3.UP)
 	if x.length() < 0.001:
@@ -62,7 +66,7 @@ func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient 
 		"energy": energy,
 		"ambient_color": ambient,
 		"ambient_energy": ambient_energy,
-		"shadows": false,
+		"shadows": shadows,
 		"shaded": true,
 		"view_locked": false,
 		"view_basis": Basis.IDENTITY,
@@ -524,6 +528,125 @@ func _view_lighting_run() -> void:
 		var pixel: Color = green.image.get_pixel(2, 2)
 		expect(pixel.r8 == 0 and pixel.g8 == 255 and pixel.b8 == 0, "the sprite reads the document light at render time")
 	)
+
+
+func _shadow_overhang_run() -> void:
+	step("Given a plate and a tall block beside it", func():
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
+		for z in 4:
+			for y in range(1, 4):
+				State.document.set_cell(0, Vector3i(2, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var light := _lighting(Vector3(1.0, 0.35, 0.0))
+	var shadow_light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var plain: Dictionary = await _export("shadow_plain", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
+	var shadowed: Dictionary = await _export("shadow_overhang", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": shadow_light})
+	step("Then the block shadow uses the ambient term and the plain sheet stays lit", func():
+		expect(int(plain.error) == OK and int(shadowed.error) == OK, "both sheets export")
+		expect(plain.image != null and shadowed.image != null, "both sheets load")
+		if plain.image == null or shadowed.image == null:
+			return
+		var plain_black := _black_pixels(plain.image)
+		var shadow_black := _black_pixels(shadowed.image)
+		expect(plain_black.is_empty(), "the unshadowed top sheet has no black pixels")
+		expect(not shadow_black.is_empty(), "the block casts a shadow on the plate")
+		if shadow_black.is_empty():
+			return
+		var point: Vector2i = shadow_black[0]
+		var pixel: Color = shadowed.image.get_pixel(point.x, point.y)
+		expect(pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the shadowed plate pixel is the ambient term")
+		var plain_pixel: Color = plain.image.get_pixel(point.x, point.y)
+		expect(plain_pixel.r8 == 255 and plain_pixel.g8 == 255 and plain_pixel.b8 == 255, "the same plate pixel is lit without shadows")
+	)
+
+
+func _shadow_wall_run() -> void:
+	step("Given a ground plate and a wall", func():
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
+		for x in 4:
+			for y in range(1, 4):
+				State.document.set_cell(0, Vector3i(x, y, 2), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var light := _lighting(Vector3(0.0, 0.35, 1.0))
+	var shadow_light := _lighting(Vector3(0.0, 0.35, 1.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var plain: Dictionary = await _export("wall_plain", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
+	var shadowed: Dictionary = await _export("wall_shadow", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": shadow_light})
+	step("Then the wall shadows the ground at its base", func():
+		expect(int(plain.error) == OK and int(shadowed.error) == OK, "both sheets export")
+		expect(plain.image != null and shadowed.image != null, "both sheets load")
+		if plain.image == null or shadowed.image == null:
+			return
+		expect(_black_pixels(plain.image).is_empty(), "the unshadowed ground is lit")
+		expect(not _black_pixels(shadowed.image).is_empty(), "the wall shadows the ground at its base")
+	)
+
+
+func _shadow_transparent_run() -> void:
+	step("Given a plate under a transparent block", func():
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
+		for z in 4:
+			for y in range(1, 4):
+				State.document.set_cell(0, Vector3i(2, y, z), VoxelFrame.material(Color(1.0, 1.0, 1.0, 0.5)))
+		State.frames_changed.emit()
+	)
+	var shadow_light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var result: Dictionary = await _export("shadow_transparent", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": shadow_light})
+	step("Then the transparent block casts no shadow", func():
+		expect(int(result.error) == OK and result.image != null, "the sheet exports")
+		if result.image == null:
+			return
+		expect(_black_pixels(result.image).is_empty(), "the plate stays lit through the transparent block")
+	)
+
+
+func _shadow_locked_run() -> void:
+	step("Given the overhang and a view-locked light", func():
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
+		for z in 4:
+			for y in range(1, 4):
+				State.document.set_cell(0, Vector3i(2, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var pose: Dictionary = PIXEL_SPRITES.poses("top", 1, {}, Vector3.ZERO)[0]
+	var camera_basis := Basis(pose.right, pose.up, -pose.forward)
+	var relative: Vector3 = camera_basis.inverse() * Vector3(1.0, 0.35, 0.0).normalized()
+	light.view_locked = true
+	light.view_basis = Basis.looking_at(-relative, Vector3.UP)
+	var result: Dictionary = await _export("shadow_locked", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
+	step("Then each turntable view keeps a shadow", func():
+		expect(int(result.error) == OK and result.image != null, "the turntable sheet exports")
+		if result.image == null:
+			return
+		var image: Image = result.image
+		var tile := (image.get_width() - SPRITE_GAP) / 2
+		var first := image.get_region(Rect2i(0, 0, tile, image.get_height()))
+		var second := image.get_region(Rect2i(tile + SPRITE_GAP, 0, tile, image.get_height()))
+		expect(not _black_pixels(first).is_empty(), "the first view holds a shadow")
+		expect(not _black_pixels(second).is_empty(), "the rotated view holds a shadow")
+	)
+
+
+func _black_pixels(image: Image) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if image == null:
+		return result
+	for y in image.get_height():
+		for x in image.get_width():
+			var pixel := image.get_pixel(x, y)
+			if pixel.a8 == 255 and pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0:
+				result.append(Vector2i(x, y))
+	return result
 
 
 func _document_lighting(lighting: Dictionary) -> Dictionary:
