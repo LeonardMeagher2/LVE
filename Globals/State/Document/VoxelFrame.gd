@@ -57,6 +57,12 @@ static func face_index(direction: Vector3i) -> int:
 	return axis * 2 + (1 if direction[axis] > 0 else 0)
 
 
+static func mirror_face(face: int, axes: int) -> int:
+	if face < 0 or (axes & (1 << (face >> 1))) == 0:
+		return face
+	return face ^ 1
+
+
 static var _occupancy_lock := Mutex.new()
 
 
@@ -183,6 +189,24 @@ class EditContext extends RefCounted:
 			if job and completed % 4096 == 0 and not job.checkpoint(completed):
 				return {}
 		return expanded
+
+
+	func expand_faces(cells: Dictionary, face: int, frame: VoxelFrame, job: EditJob = null) -> Array:
+		var targets: Array = []
+		var masks: Array[int] = []
+		for mask in 8:
+			if (mask & ~axes) == 0:
+				masks.append(mask)
+		var completed := 0
+		for cell: Vector3i in cells:
+			for mask in masks:
+				var destination := reflect(cell, mask)
+				if allows(destination) and frame.has(destination):
+					targets.append([destination, VoxelFrame.mirror_face(face, mask)])
+				completed += 1
+				if job != null and completed % 4096 == 0 and not job.checkpoint(completed):
+					return []
+		return targets
 
 
 	func reflect(cell: Vector3i, mask: int) -> Vector3i:
@@ -1154,6 +1178,7 @@ func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_m
 			chunks.erase(chunk_location)
 			_shared_chunks.erase(chunk_location)
 		else:
+			_clear_erased_faces(chunk, chunk_slots)
 			chunk.voxel_revision += 1
 			chunk.serialized_record.clear()
 			chunk.positions_by_color.clear()
@@ -1170,6 +1195,20 @@ func set_change_set(changes: VoxelChangeSet, edit_job: EditJob = null, uniform_m
 	_profile_set_cells_us += Time.get_ticks_usec() - started
 	_profile_cell_writes += changes.write_count
 	return changed_chunks
+
+
+static func _clear_erased_faces(chunk: Chunk, written_slots: PackedInt32Array) -> void:
+	if chunk.face_materials.is_empty():
+		return
+	var removed := false
+	for slot in written_slots:
+		if chunk.grid[slot] != 0:
+			continue
+		for face in FACE_SLOTS:
+			if chunk.face_materials.erase(slot * FACE_SLOTS + face):
+				removed = true
+	if removed:
+		chunk._refresh_shared_materials_if_no_faces()
 
 
 func _apply_changes_native(start: Chunk, chunk_slots: PackedInt32Array, chunk_ids: PackedInt32Array, set_materials: PackedFloat32Array, uniform_material: Variant, chunk_origin: Vector3i, copy_for_write: Callable) -> Array:
