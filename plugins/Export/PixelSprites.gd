@@ -269,10 +269,11 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		int(settings.get("ramp_steps", 4)),
 		float(settings.get("ambient", SHADE_AMBIENT)),
 		bool(settings.get("dither", false)),
-		bool(settings.get("shade", true))
+		bool(settings.get("shade", true)),
+		bool(settings.get("smooth_normals", false))
 	)
 	var kernel_us := Time.get_ticks_usec() - started
-	if result.size() != 5:
+	if result.size() != 6:
 		push_error("The native sprite kernel returned no buffers")
 		return {}
 	return {
@@ -281,6 +282,7 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		"depths": result[2],
 		"materials": result[3],
 		"table": result[4],
+		"normals": result[5],
 		"kernel_us": kernel_us,
 	}
 
@@ -344,13 +346,6 @@ static func _darken_seam(rgba: PackedByteArray, faces: PackedInt32Array, depths:
 		return
 
 
-static func threshold_alpha(rgba: PackedByteArray) -> void:
-	var offset := 3
-	while offset < rgba.size():
-		rgba[offset] = 255 if rgba[offset] >= 128 else 0
-		offset += 4
-
-
 static func quantise(rgba: PackedByteArray, palette: RefCounted) -> void:
 	if palette == null or palette.is_empty():
 		return
@@ -374,18 +369,21 @@ static func to_image(rgba: PackedByteArray, tile: Vector2i) -> Image:
 	return image
 
 
-static func normal_image(faces: PackedInt32Array, pose: Dictionary, tile: Vector2i) -> Image:
+static func normal_image(normals: PackedFloat32Array, faces: PackedInt32Array, pose: Dictionary, tile: Vector2i) -> Image:
 	var data := PackedByteArray()
 	data.resize(tile.x * tile.y * 4)
 	var right: Vector3 = pose.right
 	var up: Vector3 = pose.up
 	var forward: Vector3 = pose.forward
 	for index in tile.x * tile.y:
-		var face := faces[index]
+		var face := faces[index] if index < faces.size() else -1
 		if face < 0:
 			continue
 		var normal := Vector3.ZERO
-		normal[face / 2] = -1.0 if face % 2 == 0 else 1.0
+		if (index + 1) * 3 <= normals.size():
+			normal = Vector3(normals[index * 3], normals[index * 3 + 1], normals[index * 3 + 2])
+		if normal == Vector3.ZERO:
+			normal[face / 2] = -1.0 if face % 2 == 0 else 1.0
 		var encoded := Vector3(
 			clampf(normal.dot(right) * 0.5 + 0.5, 0.0, 1.0),
 			clampf(normal.dot(up) * 0.5 + 0.5, 0.0, 1.0),

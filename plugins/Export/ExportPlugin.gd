@@ -7,11 +7,12 @@ const EXPORT_PALETTE := preload("./ExportPalette.gd")
 const PIXEL_SPRITES := preload("./PixelSprites.gd")
 const VIEWS := ["3D preview", "Isometric", "Front", "Back", "Left", "Right", "Top", "Bottom"]
 const VIEW_KEYS := ["current", "isometric", "front", "back", "left", "right", "top", "bottom"]
-const PREVIEW_DELAY_MS := 200
+const PREVIEW_DELAY_MS := 400
 const SPRITE_GAP := 1
 const MIN_VIEWS := 2
 const MAX_VIEWS := 64
 const DEFAULT_PIXELS_PER_VOXEL := 2
+const PREVIEW_MAX_TILE := 384
 const MIN_PIXELS_PER_VOXEL := 1
 const MAX_PIXELS_PER_VOXEL := 16
 const SPRITE_OPTION_DEFAULTS := {
@@ -19,7 +20,7 @@ const SPRITE_OPTION_DEFAULTS := {
 	"pixel_art": true,
 	"ramp_steps": 4,
 	"dither": false,
-	"outline": true,
+	"outline": false,
 	"outline_color": Color(0.0, 0.0, 0.0, 1.0),
 	"palette": false,
 	"palette_size": 32,
@@ -146,6 +147,7 @@ func _ready() -> void:
 	_sheet_settings.get_node("TurntableRow/Views").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Pixels").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Reset").pressed.connect(_reset_sprite_size)
+	_sheet_settings.get_node("StyleRow/Outline").toggled.connect(_on_outline_toggled)
 	_sheet_settings.get_node("TurntableRow/Turntable").toggled.connect(_sheet_settings_changed.unbind(1))
 	_controls.get_node("ExportRow/Metadata").toggled.connect(_save_export_settings.unbind(1))
 	_model.get_node("AnimationRow/Center").toggled.connect(_model_settings_changed.unbind(1))
@@ -214,6 +216,7 @@ func _restore_export_settings() -> void:
 	for key in ["pixel_art", "ramp_steps", "dither", "outline", "outline_color", "palette", "palette_size"]:
 		if saved.has(key):
 			_sprite_options[key] = saved[key]
+	_sheet_settings.get_node("StyleRow/Outline").set_pressed_no_signal(bool(_sprite_options.outline))
 	_sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(saved.get("turntable", true))
 	_sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(saved.get("views", 8))
 	_controls.get_node("ExportRow/Metadata").set_pressed_no_signal(saved.get("metadata", false))
@@ -370,6 +373,11 @@ func _on_document_changed() -> void:
 
 func _reset_sprite_size() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(DEFAULT_PIXELS_PER_VOXEL)
+	_sheet_settings_changed()
+
+
+func _on_outline_toggled(pressed: bool) -> void:
+	_sprite_options.outline = pressed
 	_sheet_settings_changed()
 
 
@@ -644,6 +652,7 @@ func _sync() -> void:
 	for path in ["FrameRow/Frames", "ViewRow/View", "ViewRow/Center"]:
 		_sheet_settings.get_node(path).disabled = busy
 	_sheet_settings.get_node("SizeRow/Pixels").editable = not busy
+	_sheet_settings.get_node("StyleRow/Outline").disabled = busy
 	_controls.get_node("ExportRow/Metadata").disabled = busy
 	_sheet_settings.get_node("SizeRow/Reset").disabled = busy
 	_sheet_settings.get_node("TurntableRow/Turntable").disabled = busy
@@ -875,12 +884,32 @@ func _sprite_scale(view_key: String, poses: Array[Dictionary], bounds: AABB, set
 	return k
 
 
+func _cap_preview_scale(k: int, poses: Array[Dictionary], bounds: AABB, view_key: String, max_tile: int) -> int:
+	if max_tile <= 0:
+		return k
+	var padding := PIXEL_SPRITES.PIXEL_PADDING * 2
+	var minimum := 2 if view_key == "isometric" else 1
+	while k > minimum:
+		var widest := 0
+		for pose in poses:
+			var box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, k)
+			widest = maxi(widest, maxi(int(box.size.x), int(box.size.y)))
+		if widest + padding <= max_tile:
+			return k
+		k -= 1
+		if view_key == "isometric" and k % 2 != 0 and k > minimum:
+			k -= 1
+	return maxi(minimum, k)
+
+
 func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], settings: Dictionary) -> Dictionary:
 	var bounds := State.document.bounds()
 	var pivot := bounds.get_center()
 	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot)
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
+	if fixed <= 0:
+		k = _cap_preview_scale(k, poses, bounds, view_key, int(settings.get("max_tile", 0)))
 	var contents: Array = []
 	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
 	for pose in poses:
@@ -957,6 +986,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		"ambient": PIXEL_SPRITES.SHADE_AMBIENT,
 		"dither": bool(settings.get("dither", false)) and bool(settings.get("pixel_art", true)),
 		"shade": bool(settings.get("shade", true)),
+		"smooth_normals": bool(settings.get("smooth_normals", document.smooth_normals if document != null else false)),
 	}
 	var palette: RefCounted = null
 	if bool(settings.get("palette", false)):
@@ -1006,14 +1036,13 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 				State.update_operation(_preview_operation_id if revision >= 0 else _operation_id, capture_index, capture_count, label)
 				var image: Image
 				if output == "normal":
-					image = PIXEL_SPRITES.normal_image(sampled.faces, pose, tile)
+					image = PIXEL_SPRITES.normal_image(sampled.normals, sampled.faces, pose, tile)
 				elif output == "specular":
 					image = _specular_sheet_image(PIXEL_SPRITES.specular_image(sampled.materials, sampled.table, tile))
 				else:
 					var rgba: PackedByteArray = sampled.rgba
 					if bool(settings.get("outline", true)):
 						PIXEL_SPRITES.outline(rgba, sampled.faces, sampled.depths, tile, settings.get("outline_color", Color.BLACK), bool(settings.get("seam", false)))
-					PIXEL_SPRITES.threshold_alpha(rgba)
 					if palette != null:
 						PIXEL_SPRITES.quantise(rgba, palette)
 					image = PIXEL_SPRITES.to_image(rgba, tile)
@@ -1090,6 +1119,7 @@ func _update_sheet_preview() -> void:
 	for index in range(frame_range.x, frame_range.y + 1):
 		frames.append(State.get_voxel_frame(index).copy_frame())
 	var options := _sprite_settings()
+	options.max_tile = PREVIEW_MAX_TILE
 	var plan := _sprite_plan(view_key, views, frames, options)
 	var layout: Dictionary = plan.layout
 	if layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:

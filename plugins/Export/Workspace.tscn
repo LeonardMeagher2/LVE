@@ -283,8 +283,18 @@ tooltip_text = "Restore two pixels per voxel"
 icon = ExtResource("6_reset")
 icon_alignment = 1
 
-[node name="TurntableRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=1783773433]
+[node name="StyleRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings"]
 layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Outline" type="CheckButton" parent="Panels/SheetPanel/Margin/Sheet/Settings/StyleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Draw a one-pixel outline around the sprite. New documents start with this off."
+text = "Outline"
+button_pressed = false
+
+[node name="TurntableRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=1783773433]layout_mode = 2
 size_flags_horizontal = 3
 
 [node name="Turntable" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/TurntableRow" unique_id=46986535]
