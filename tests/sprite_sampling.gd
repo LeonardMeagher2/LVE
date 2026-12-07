@@ -392,8 +392,14 @@ func _determinism_run() -> void:
 
 
 func _legacy_outline_run() -> void:
+	var path := prefix + "_legacy.lve"
 	step("Given a document saved with the old outline keys", func():
 		State.document.export_settings = {"outline": true, "outline_color": Color.BLACK, "seam": true}
+		expect(State.document.save_file(path) == OK, "the legacy document saves")
+		var loaded := VoxelDocument.load_file(path)
+		expect(loaded != null, "the legacy document loads")
+		if loaded != null:
+			State.document = loaded
 		exporter._restore_export_settings()
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
 		State.frames_changed.emit()
