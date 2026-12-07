@@ -67,6 +67,8 @@ class BrushJob extends VoxelFrame.EditJob:
 
 	var material_pattern := {}
 
+	var face_pattern := {}
+
 	var replace_materials := false
 
 	var diameter := 1
@@ -163,6 +165,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			stage("Applying brush", change_set.write_count)
 			if checkpoint(0):
 				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
+				_apply_face_pattern()
 			return
 		for center in centers:
 			var use: Array = offsets
@@ -204,8 +207,11 @@ class BrushJob extends VoxelFrame.EditJob:
 				cell_changes = change_set
 			if checkpoint(0):
 				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
+				_apply_face_pattern()
 			return
 		changed_chunks = apply_change_set(edited_frame, change_set, paint_existing, null, surface_only)
+		if checkpoint(0):
+			_apply_face_pattern()
 
 
 	func _run_faces() -> void:
@@ -248,6 +254,37 @@ class BrushJob extends VoxelFrame.EditJob:
 		changed_chunks.clear()
 		changed_chunks.assign(touched.keys())
 		applied_cells = affected
+
+
+	func _apply_face_pattern() -> void:
+		if face_pattern.is_empty():
+			return
+		var touched := {}
+		var completed := 0
+		for center in centers:
+			for offset: Vector3i in face_pattern:
+				var cell_position := center + offset
+				var faces: Dictionary = face_pattern[offset]
+				if edit_context != null and edit_context.axes != 0:
+					var destination_faces := {}
+					for face: int in faces:
+						for target: Array in edit_context.expand_faces({cell_position: true}, face, edited_frame, self):
+							var destination: Vector3i = target[0]
+							var destination_map: Dictionary = destination_faces.get(destination, {})
+							destination_map[target[1]] = faces[face]
+							destination_faces[destination] = destination_map
+					for destination: Vector3i in destination_faces:
+						edited_frame.set_face_overrides(destination, destination_faces[destination])
+						touched[VoxelFrame.chunk_position(destination)] = true
+				elif (edit_context == null or edit_context.allows(cell_position)) and edited_frame.has(cell_position):
+					edited_frame.set_face_overrides(cell_position, faces)
+					touched[VoxelFrame.chunk_position(cell_position)] = true
+				completed += 1
+				if completed % 4096 == 0 and not checkpoint(completed):
+					return
+		for location: Vector3i in touched:
+			if not changed_chunks.has(location):
+				changed_chunks.append(location)
 
 
 	static func _uncovered_offsets(offsets: Array, pattern: Dictionary, delta: Vector3i) -> Array:
