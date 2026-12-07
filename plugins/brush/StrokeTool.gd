@@ -687,6 +687,8 @@ func _show_brush_shape(axis: int) -> void:
 	if pattern.is_empty() and _settings.shape != _settings.BrushShape.STAMP:
 		if _hover_job == null:
 			_hover_job = _settings.create_pattern_job()
+			if _hover_job == null:
+				return
 			_hover_job.diameter = _settings.diameter
 			_hover_job.shape = _settings.shape
 			_hover_operation_id = State.begin_operation("Preparing brush preview", _settings.estimated_size(), false, self)
