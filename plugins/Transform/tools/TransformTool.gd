@@ -15,13 +15,16 @@ var _track_selection := false
 var _cells: Array[Vector3i] = []
 var _colors := {}
 var _materials := {}
+var _faces := {}
 var _source_bounds := AABB()
 var _dest_cells: Array[Vector3i] = []
 var _dest_colors := {}
 var _dest_materials := {}
+var _dest_faces := {}
 var _destination_bounds := AABB()
 var _covered := {}
 var _covered_materials := {}
+var _covered_faces := {}
 var _source_document: VoxelDocument
 var _source_frame: VoxelFrame
 var _preview_revision := 0
@@ -38,6 +41,7 @@ var _has_base := false
 var _base_cells: Array[Vector3i] = []
 var _base_colors := {}
 var _base_materials := {}
+var _base_faces := {}
 var _base_bounds := AABB()
 var _dialog = null
 var _dialog_open_values := {}
@@ -63,6 +67,7 @@ class SourceJob extends VoxelFrame.EditJob:
 	var cell_positions: Array[Vector3i] = []
 	var cell_colors := {}
 	var cell_materials := {}
+	var cell_faces := {}
 	var bounds := AABB()
 
 	func run() -> void:
@@ -74,6 +79,7 @@ class SourceJob extends VoxelFrame.EditJob:
 				if color != Color.TRANSPARENT:
 					cell_colors[cell_position] = color
 					cell_materials[cell_position] = VoxelFrame.material(color, source_frame.get_emission(cell_position), source_frame.get_metallic(cell_position), source_frame.get_roughness(cell_position))
+					_collect_faces(cell_position)
 				_include_bounds(cell_position)
 				if cell_positions.size() % 4096 == 0 and not checkpoint(cell_positions.size()):
 					return
@@ -85,9 +91,22 @@ class SourceJob extends VoxelFrame.EditJob:
 					var cell_material: PackedFloat32Array = chunk.get_material(cell_position)
 					cell_colors[cell_position] = VoxelFrame.material_color(cell_material)
 					cell_materials[cell_position] = cell_material
+					_collect_faces(cell_position)
 					_include_bounds(cell_position)
 				if not checkpoint(cell_positions.size()):
 					return
+
+	func _collect_faces(cell_position: Vector3i) -> void:
+		var overrides := source_frame.face_overrides(cell_position)
+		if overrides.is_empty():
+			return
+		var base: PackedFloat32Array = cell_materials.get(cell_position, PackedFloat32Array())
+		var kept := {}
+		for face in overrides:
+			if base.is_empty() or overrides[face] != base:
+				kept[face] = overrides[face]
+		if not kept.is_empty():
+			cell_faces[cell_position] = kept
 
 	func _include_bounds(cell_position: Vector3i) -> void:
 		var cell_bounds := AABB(Vector3(cell_position) - Vector3.ONE * 0.5, Vector3.ONE)
@@ -97,19 +116,23 @@ class TransformJob extends VoxelFrame.EditJob:
 	var source_positions: Array[Vector3i] = []
 	var source_colors := {}
 	var source_materials := {}
+	var source_faces := {}
 	var source_bounds := AABB()
 	var old_positions: Array[Vector3i] = []
 	var previous_covered := {}
 	var previous_covered_materials := {}
+	var previous_covered_faces := {}
 	var edited_frame: VoxelFrame
 	var track_selection := false
 	var destination_colors := {}
 	var destination_materials := {}
+	var destination_faces := {}
 	var destination_positions: Array[Vector3i] = []
 	var destination_selection := {}
 	var destination_bounds := AABB()
 	var covered := {}
 	var covered_materials := {}
+	var covered_faces := {}
 	var changed_chunks: Array[Vector3i] = []
 	var offset := Vector3i.ZERO
 	var symmetry_axes := 0
@@ -129,15 +152,20 @@ class TransformJob extends VoxelFrame.EditJob:
 		stage("Preparing transform", old_positions.size() + destination_colors.size())
 		covered = previous_covered.duplicate()
 		covered_materials = previous_covered_materials.duplicate()
+		covered_faces = previous_covered_faces.duplicate()
 		var old_shape := {}
 		var changes := {}
+		var restore_faces := {}
 		var completed := 0
 		for cell_position in old_positions:
 			old_shape[cell_position] = true
 			if not destination_colors.has(cell_position):
 				changes[cell_position] = covered_materials.get(cell_position, VoxelFrame.material(Color.TRANSPARENT))
+				if covered.has(cell_position):
+					restore_faces[cell_position] = covered_faces.get(cell_position, {})
 				covered_materials.erase(cell_position)
 				covered.erase(cell_position)
+				covered_faces.erase(cell_position)
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
 				return
@@ -147,6 +175,7 @@ class TransformJob extends VoxelFrame.EditJob:
 				if previous_color != Color.TRANSPARENT:
 					covered[cell_position] = previous_color
 					covered_materials[cell_position] = VoxelFrame.material(previous_color, edited_frame.get_emission(cell_position), edited_frame.get_metallic(cell_position), edited_frame.get_roughness(cell_position))
+					covered_faces[cell_position] = edited_frame.face_overrides(cell_position)
 			changes[cell_position] = destination_materials.get(cell_position, VoxelFrame.material(destination_colors[cell_position]))
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
@@ -162,6 +191,33 @@ class TransformJob extends VoxelFrame.EditJob:
 				return
 		stage("Applying transform", changes.size())
 		changed_chunks = edited_frame.set_cells(changes, self)
+		_apply_face_overrides(destination_colors.keys(), destination_faces)
+		_apply_face_overrides(restore_faces.keys(), restore_faces)
+
+	func _apply_face_overrides(cells: Array, face_maps: Dictionary) -> void:
+		var completed := 0
+		for cell_position: Vector3i in cells:
+			var location := VoxelFrame.chunk_position(cell_position)
+			var faces: Dictionary = face_maps.get(cell_position, {})
+			var chunk: VoxelFrame.Chunk = edited_frame.chunks.get(location)
+			if faces.is_empty() and (chunk == null or not _cell_has_face(chunk, cell_position)):
+				completed += 1
+				continue
+			edited_frame.set_face_overrides(cell_position, faces)
+			if not changed_chunks.has(location):
+				changed_chunks.append(location)
+			completed += 1
+			if completed % 4096 == 0 and not checkpoint(completed):
+				return
+
+	func _cell_has_face(chunk: VoxelFrame.Chunk, cell_position: Vector3i) -> bool:
+		if chunk.face_materials.is_empty():
+			return false
+		var slot := VoxelFrame.Chunk.cell_slot(cell_position - chunk.origin())
+		for face in VoxelFrame.FACE_SLOTS:
+			if chunk.face_materials.has(slot * VoxelFrame.FACE_SLOTS + face):
+				return true
+		return false
 
 	func compute_destination() -> void:
 		stage("Calculating transform", source_positions.size())
@@ -173,9 +229,30 @@ class TransformJob extends VoxelFrame.EditJob:
 				destination_colors[cell_position + offset] = source_colors[cell_position]
 				if source_materials.has(cell_position):
 					destination_materials[cell_position + offset] = source_materials[cell_position]
+				if source_faces.has(cell_position):
+					destination_faces[cell_position + offset] = source_faces[cell_position]
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
 				return
+
+	func _mirrored_face_map(faces: Dictionary, axes: int) -> Dictionary:
+		if axes == 0:
+			return faces
+		var mirrored := {}
+		for face: int in faces:
+			mirrored[VoxelFrame.mirror_face(face, axes)] = faces[face]
+		return mirrored
+
+	func face_map_basis(faces: Dictionary, basis: Basis) -> Dictionary:
+		var mapped := {}
+		for face: int in faces:
+			var normal := Vector3.ZERO
+			normal[face >> 1] = 1.0 if (face & 1) == 1 else -1.0
+			var direction: Vector3 = basis * normal
+			var index := VoxelFrame.face_index(Vector3i(roundi(direction.x), roundi(direction.y), roundi(direction.z)))
+			if index >= 0:
+				mapped[index] = faces[face]
+		return mapped
 
 	func _symmetry_context() -> VoxelFrame.EditContext:
 		var context := VoxelFrame.EditContext.new()
@@ -190,6 +267,7 @@ class TransformJob extends VoxelFrame.EditJob:
 		var reduced_positions: Array[Vector3i] = []
 		var reduced_colors := {}
 		var reduced_materials := {}
+		var reduced_faces := {}
 		var seen := {}
 		for cell_position in source_positions:
 			var canonical := context.reflect(cell_position, _canonical_mask(cell_position))
@@ -201,14 +279,21 @@ class TransformJob extends VoxelFrame.EditJob:
 				reduced_colors[canonical] = source_colors[cell_position]
 				if source_materials.has(cell_position):
 					reduced_materials[canonical] = source_materials[cell_position]
+				if source_faces.has(cell_position):
+					reduced_faces[canonical] = _mirrored_face_map(source_faces[cell_position], _canonical_mask(cell_position))
 		for canonical: Vector3i in reduced_colors:
 			if source_colors.has(canonical):
 				reduced_colors[canonical] = source_colors[canonical]
 				if source_materials.has(canonical):
 					reduced_materials[canonical] = source_materials[canonical]
+				if source_faces.has(canonical):
+					reduced_faces[canonical] = source_faces[canonical]
+				else:
+					reduced_faces.erase(canonical)
 		source_positions = reduced_positions
 		source_colors = reduced_colors
 		source_materials = reduced_materials
+		source_faces = reduced_faces
 
 	func _canonical_mask(cell_position: Vector3i) -> int:
 		var mask := 0
@@ -226,6 +311,25 @@ class TransformJob extends VoxelFrame.EditJob:
 		destination_materials = context.expand(destination_materials, edited_frame, false, null, self)
 		if track_selection:
 			destination_selection = context.expand(destination_selection, edited_frame, false, null, self)
+		var mirrored_faces: Dictionary = destination_faces.duplicate(true)
+		for cell_position: Vector3i in destination_faces:
+			for mask in _symmetry_masks():
+				var destination := context.reflect(cell_position, mask)
+				if not context.allows(destination):
+					continue
+				var existing: Dictionary = mirrored_faces.get(destination, {})
+				var mapped := _mirrored_face_map(destination_faces[cell_position], mask)
+				for face: int in mapped:
+					existing[face] = mapped[face]
+				mirrored_faces[destination] = existing
+		destination_faces = mirrored_faces
+
+	func _symmetry_masks() -> Array[int]:
+		var masks: Array[int] = []
+		for mask in 8:
+			if (mask & ~symmetry_axes) == 0:
+				masks.append(mask)
+		return masks
 
 
 func handle_input(event: InputEvent, pos: Vector2) -> bool:
@@ -396,6 +500,7 @@ func _press(origin: Vector3, dir: Vector3) -> void:
 		_cells = job.cell_positions
 		_colors = job.cell_colors
 		_materials = job.cell_materials
+		_faces = job.cell_faces
 		_source_bounds = job.bounds
 		if _symmetry_scope.slice_axis >= 0:
 			_keep_slice_sources()
@@ -423,6 +528,7 @@ func _keep_slice_sources() -> void:
 	var kept: Array[Vector3i] = []
 	var kept_colors := {}
 	var kept_materials := {}
+	var kept_faces := {}
 	var bounds := AABB()
 	for cell_position in _cells:
 		if not _symmetry_scope.allows(cell_position):
@@ -432,11 +538,14 @@ func _keep_slice_sources() -> void:
 			kept_colors[cell_position] = _colors[cell_position]
 		if _materials.has(cell_position):
 			kept_materials[cell_position] = _materials[cell_position]
+		if _faces.has(cell_position):
+			kept_faces[cell_position] = _faces[cell_position]
 		var cell_bounds := AABB(Vector3(cell_position) - Vector3.ONE * 0.5, Vector3.ONE)
 		bounds = bounds.merge(cell_bounds) if bounds.has_volume() else cell_bounds
 	_cells = kept
 	_colors = kept_colors
 	_materials = kept_materials
+	_faces = kept_faces
 	_source_bounds = bounds
 
 
@@ -454,10 +563,12 @@ func _reanchor() -> void:
 	_cells = _dest_cells
 	_colors = _dest_colors
 	_materials = _dest_materials
+	_faces = _dest_faces
 	_source_bounds = _destination_bounds
 	_dest_cells = []
 	_dest_colors = {}
 	_dest_materials = {}
+	_dest_faces = {}
 
 
 func _release() -> void:
@@ -505,10 +616,12 @@ func _apply_preview() -> void:
 		job.source_positions = _cells
 		job.source_colors = _colors
 		job.source_materials = _materials
+		job.source_faces = _faces
 		job.source_bounds = _source_bounds
 		job.old_positions.assign(_dest_colors.keys() if not _dest_cells.is_empty() else _colors.keys())
 		job.previous_covered = _covered
 		job.previous_covered_materials = _covered_materials
+		job.previous_covered_faces = _covered_faces
 		job.edited_frame = VoxelFrame.job_frame(_source_frame)
 		job.track_selection = _track_selection
 		_active_preview_job = job
@@ -524,9 +637,11 @@ func _apply_preview() -> void:
 		_source_frame.apply_published(job.changed_chunks, job.edited_frame)
 		_covered = job.covered
 		_covered_materials = job.covered_materials
+		_covered_faces = job.covered_faces
 		_dest_cells = job.destination_positions
 		_dest_colors = job.destination_colors
 		_dest_materials = job.destination_materials
+		_dest_faces = job.destination_faces
 		_destination_bounds = job.destination_bounds
 		_refresh_gizmo()
 		if not job.changed_chunks.is_empty():
@@ -616,15 +731,18 @@ func _clear_grab() -> void:
 	_cells = []
 	_colors = {}
 	_materials = {}
+	_faces = {}
 	_dest_cells = []
 	_dest_colors = {}
 	_dest_materials = {}
+	_dest_faces = {}
 	_source_bounds = AABB()
 	_destination_bounds = AABB()
 	_gizmo_grab_ready = false
 	_set_gizmo_dragging(false)
 	_covered = {}
 	_covered_materials = {}
+	_covered_faces = {}
 	_source_document = null
 	_source_frame = null
 	_was_pending = false
@@ -632,6 +750,7 @@ func _clear_grab() -> void:
 	_base_cells.clear()
 	_base_colors.clear()
 	_base_materials.clear()
+	_base_faces.clear()
 	_dialog_open_values = {}
 	_dialog_open_had_pending = false
 	_dialog_dirty = false
@@ -642,6 +761,7 @@ func _stash_grab_baseline() -> void:
 	_base_cells.assign(_cells)
 	_base_colors = _colors.duplicate()
 	_base_materials = _materials.duplicate()
+	_base_faces = _faces.duplicate(true)
 	_base_bounds = _source_bounds
 	_has_base = true
 
@@ -651,13 +771,16 @@ func _restore_grab_baseline() -> void:
 	pending_dest_cells.assign(_cells)
 	var pending_dest_colors := _colors.duplicate()
 	var pending_dest_materials := _materials.duplicate()
+	var pending_dest_faces := _faces.duplicate(true)
 	_cells.assign(_base_cells)
 	_colors = _base_colors.duplicate()
 	_materials = _base_materials.duplicate()
+	_faces = _base_faces.duplicate(true)
 	_source_bounds = _base_bounds
 	_dest_cells.assign(pending_dest_cells)
 	_dest_colors = pending_dest_colors
 	_dest_materials = pending_dest_materials
+	_dest_faces = pending_dest_faces
 	_did_restore_baseline()
 	_refresh_gizmo()
 
