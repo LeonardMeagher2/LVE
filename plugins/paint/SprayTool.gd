@@ -71,7 +71,6 @@ var _shown_face := -1
 var _shown_spots := {}
 var _shown_witness := {}
 var _sample_face_masks := {}
-var _pending_faces: Array = []
 
 var _sample_job: SpraySamplingJob = null
 var _sample_operation_id := 0
@@ -236,7 +235,6 @@ func open_stroke() -> VoxelEditTransaction:
 	_stroke_diameter = 1
 	_stroke_shape = StampSettings.BrushShape.CUBE
 	_stroke_pattern_size = 1
-	_pending_faces = []
 	return tx
 
 
@@ -312,7 +310,6 @@ func _apply_stroke_to(_to: Vector3i) -> void:
 
 func _cancel_edit() -> void:
 	_pending_end = false
-	_pending_faces = []
 	_cancel_samples()
 	_invalidate_batch()
 	_clear_cursor_preview()
@@ -325,7 +322,6 @@ func _on_settings_changed() -> void:
 
 
 func _on_history_changed() -> void:
-	_pending_faces = []
 	_cancel_samples()
 	_invalidate_batch()
 	_clear_cursor_preview()
@@ -919,14 +915,7 @@ func _face_preview_payload(cells: Array[Vector3i], face: int) -> VoxelPreview.So
 	return VoxelPreview.build_face_payload(materials, faces)
 
 
-func _queue_centers(centers: Array[Vector3i]) -> void:
-	if _stroke_faces:
-		for cell in centers:
-			_pending_faces.append(_face_for(cell))
-	super._queue_centers(centers)
-
-
-func _face_for(cell: Vector3i) -> int:
+func _face_for_center(cell: Vector3i) -> int:
 	if _stroke_face < 0:
 		return -1
 	var mask: int = _batch_face_masks.get(cell, 0)
@@ -937,7 +926,4 @@ func _build_job() -> BrushJob:
 	var job := super._build_job()
 	job.previous_center = Vector3i.MAX
 	job.centers_are_final = true
-	if _stroke_faces:
-		job.faces = _pending_faces
-	_pending_faces = []
 	return job
