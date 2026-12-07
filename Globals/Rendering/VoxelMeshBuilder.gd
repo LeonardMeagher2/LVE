@@ -203,7 +203,7 @@ static func neighbor_offsets(use_smooth_normals: bool) -> Array[Vector3i]:
 static func _face_ids_for(center: VoxelFrame.Chunk, materials: PackedFloat32Array) -> Array:
 	var canonical := {}
 	for id in range(1, materials.size() / VoxelFrame.MATERIAL_STRIDE):
-		canonical[materials.slice((id - 1) * VoxelFrame.MATERIAL_STRIDE, id * VoxelFrame.MATERIAL_STRIDE)] = id
+		canonical[materials.slice(id * VoxelFrame.MATERIAL_STRIDE, (id + 1) * VoxelFrame.MATERIAL_STRIDE)] = id
 	var face_ids := center.face_snapshot()
 	for key: int in center.face_materials:
 		var row: int = center.face_materials[key]

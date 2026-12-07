@@ -149,6 +149,7 @@ func _storage_run() -> void:
 		expect(VoxelFrame.validate_storage([4, [[Vector3i.ZERO, table, nodes, PackedInt32Array([faces_key, 1, faces_key, 1])]]]) == -1, "a face key must not repeat")
 		expect(VoxelFrame.validate_storage([4, [[Vector3i.ZERO, table, nodes, PackedInt32Array([4096 * 6, 1])]]]) == -1, "a face key must stay in range")
 		expect(VoxelFrame.validate_storage([4, [[Vector3i.ZERO, table, nodes, PackedInt32Array([faces_key, 0])]]]) == -1, "a face id must be positive")
+		expect(VoxelFrame.validate_storage([4, [[Vector3i.ZERO, table, PackedInt32Array([0]), PackedInt32Array([faces_key, 1])]]]) == -1, "a face must sit on an occupied cell")
 		table.append_array(VoxelFrame.material(BLUE))
 		expect(VoxelFrame.validate_storage([4, [[Vector3i.ZERO, table, nodes, PackedInt32Array([faces_key, 2])]]]) == 4096, "a distinct face material is valid")
 	)
@@ -197,6 +198,18 @@ func _mesh_run() -> void:
 		var left_uv: Variant = MESH_SAMPLES.uv_at(face.surface_arrays, Vector3(-0.5, 0.0, 0.0), Vector3.LEFT)
 		expect(right_uv != null and albedo.get_pixelv(Vector2i(right_uv * Vector2(face.atlas_size))).is_equal_approx(BLUE), "the plus X face holds the override color")
 		expect(left_uv != null and albedo.get_pixelv(Vector2i(left_uv * Vector2(face.atlas_size))).is_equal_approx(RED), "the minus X face keeps the base color")
+	)
+	step("Then a face override reuses its matching base row", func():
+		var pair := VoxelFrame.new()
+		pair.set_cell(Vector3i.ZERO, VoxelFrame.material(RED))
+		pair.set_cell(Vector3i.RIGHT, VoxelFrame.material(BLUE))
+		pair.set_face_material(Vector3i.RIGHT, VoxelFrame.face_index(Vector3i.UP), VoxelFrame.material(RED))
+		var builder := _build(pair)
+		var uv: Variant = MESH_SAMPLES.uv_at(builder.surface_arrays, Vector3(1.0, 0.5, 0.0), Vector3.UP)
+		expect(uv != null, "the blue cell emits its plus Y face")
+		if uv != null:
+			var albedo := _albedo(builder)
+			expect(albedo.get_pixelv(Vector2i(uv * Vector2(builder.atlas_size))).is_equal_approx(RED), "the override reads the red base row, not the blue base row")
 	)
 	step("When two adjacent plus Z faces share one override material", func():
 		var plain_two := VoxelFrame.new()
