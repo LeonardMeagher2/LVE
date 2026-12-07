@@ -74,6 +74,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `get_map` | Read a coarse occupancy grid. Use it to locate content in a large frame |
 | `get_changes` | Read cells changed since a revision. Use the revision from a read or a write |
 | `get_cells` | Read occupied cells in a box as x-runs. Omit min and max to use the frame bounds. Pass next back as cursor to continue |
+| `get_faces` | Read face materials in a box as `[x, y, z, face, material_index]` records with a materials table. Omit min and max to use the frame bounds |
 | `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options |
 | `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot` |
 | `new_document` | Open an empty document in a new tab |
@@ -105,6 +106,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `fill` | Fill a connected or matching region from a seed |
 | `build_shape` | Build a box, ellipsoid, or cone from SDF primitives. Add, subtract, or intersect. One call is one undo action |
 | `write_cells` | Write or erase cells, boxes, or runs, one form per call, with optional per-cell materials and frames. A later call overwrites what it covers. One call is one undo action |
+| `paint_face` | Paint one face of one occupied cell in one undo action. Set clear to remove the override |
 | `set_selection` | Set, add, subtract, or clear the shared selection from cells or boxes. One call is one undo action |
 
 The tools use integer cell coordinates. Cell `c` covers `[c - 0.5, c + 0.5]`. Y is up.
@@ -175,6 +177,14 @@ Provide exactly one of `cells`, `boxes`, or `runs`. Call the tool again to layer
 `get_state` returns a compact state. It omits the camera and other detail that editing does not need. `selection` is the selected cell count. `selection_bounds` is the inclusive box around the selected cells, or null when the selection is empty.
 
 `set_selection` sets the shared selection that the user sees. It accepts the same `cells` and `boxes` forms as `write_cells`. Set `mode` to `replace`, `add`, or `subtract`. Set `mode` to `clear` to empty the selection. A selection can hold cells outside the current frame. One call is one undo action, and undo and redo restore the earlier selection.
+
+## Face materials
+
+A cell has six faces. The face order is left, right, down, up, forward, back. The directions are -X, +X, -Y, +Y, -Z, +Z. The face index is the position in that order, from 0 to 5.
+
+`get_faces` reads only the cells that hold a face override. A face record is `[x, y, z, face, material_index]`. The `material_index` points into the `materials` table. The table uses the same `key` as `get_cells`. The server sorts the records by z, then y, then x, then face. The default cap is 512 records. Set `max_cells` up to 4096. Omit `min` and `max` to read the frame bounds.
+
+`paint_face` sets one face on one occupied cell. Pass `face` as a name, or as a direction array such as `[-1, 0, 0]`. Pass `material` as a color string, or as an object with `color`, `emission`, `metallic`, and `roughness`. Set `clear` true to remove the override. The face then uses the cell material. The call applies the drawing symmetry. An empty cell is an error. One call is one undo action.
 
 ## Primitive shapes
 

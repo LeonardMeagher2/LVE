@@ -146,6 +146,25 @@ const TOOLS := [
 		},
 	},
 	{
+		"name": "get_faces",
+		"description": "Read face materials in an inclusive box. A face record is [x, y, z, face, material_index]. The material_index points into the returned materials list. The face order is left, right, down, up, forward, back. Omit min and max to read the frame bounds. Guide: `lve://guide/read`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"min": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"max": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"max_cells": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4096,
+					"description": "Face-record cap. Defaults to 512.",
+				},
+				"frame": {"type": "integer", "minimum": 0},
+			},
+			"additionalProperties": false,
+		},
+	},
+	{
 		"name": "screenshot",
 		"description": "Save a PNG and return its absolute path. Set path to choose the file. The default is mcp_screenshot.png in the user directory. Render one frame, a multi-view contact sheet, or a frame storyboard. Pass focus to frame a detail, or a far cell shrinks the model. Set orthographic, environment, shadows, shaded, or wireframe to change the view. Set inline true to also return the image. Guide: `lve://guide/write`.",
 		"inputSchema": {
@@ -542,6 +561,43 @@ const TOOLS := [
 				"metallic": {"type": "number", "minimum": 0, "maximum": 1},
 				"roughness": {"type": "number", "minimum": 0, "maximum": 1},
 			},
+			"additionalProperties": false,
+		},
+	},
+	{
+		"name": "paint_face",
+		"description": "Paint one face of one occupied cell. face is a name from left, right, down, up, forward, back, or a direction array. material is a color or a material object. Set clear true to remove the override. The call applies the drawing symmetry. An empty cell is an error. One call is one undo action. Guide: `lve://guide/write`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"position": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+				"face": {
+					"oneOf": [
+						{"type": "string", "enum": ["left", "right", "down", "up", "forward", "back"]},
+						{"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+					],
+					"description": "A face name, or an axis direction such as [-1, 0, 0].",
+				},
+				"material": {
+					"oneOf": [
+						{"type": "string", "description": "#rrggbb or #rrggbbaa"},
+						{
+							"type": "object",
+							"properties": {
+								"color": {"type": "string", "description": "#rrggbb or #rrggbbaa"},
+								"emission": {"type": "string", "description": "#rrggbb or #rrggbbaa"},
+								"metallic": {"type": "number", "minimum": 0, "maximum": 1},
+								"roughness": {"type": "number", "minimum": 0, "maximum": 1},
+							},
+							"required": ["color"],
+							"additionalProperties": false,
+						},
+					],
+				},
+				"clear": {"type": "boolean", "description": "Remove the face override. The face uses the cell material."},
+				"frame": {"type": "integer", "minimum": 0},
+			},
+			"required": ["position", "face"],
 			"additionalProperties": false,
 		},
 	},
@@ -994,6 +1050,31 @@ const OUTPUT_SCHEMAS := {
 			"material": {"type": "string"},
 		},
 	},
+	"get_faces": {
+		"type": "object",
+		"properties": {
+			"revision": {"type": "integer"},
+			"frame": {"type": "integer"},
+			"count": {"type": "integer"},
+			"truncated": {"type": "boolean"},
+			"faces": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}},
+			"materials": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"properties": {
+						"color": {"type": "string"},
+						"metallic": {"type": "number"},
+						"roughness": {"type": "number"},
+						"emission": {"type": "string"},
+						"key": {"type": "string"},
+					},
+				},
+			},
+			"scanned_bounds": SCHEMA_BOUNDS,
+			"returned_bounds": SCHEMA_BOUNDS,
+		},
+	},
 	"screenshot": {
 		"type": "object",
 		"properties": {
@@ -1222,6 +1303,18 @@ const OUTPUT_SCHEMAS := {
 	"set_material": {
 		"type": "object",
 		"properties": {"material": SCHEMA_MATERIAL},
+	},
+	"paint_face": {
+		"type": "object",
+		"properties": {
+			"frame": {"type": "integer"},
+			"face": {"type": "integer"},
+			"changed_cells": {"type": "integer"},
+			"chunks": {"type": "integer"},
+			"cleared": {"type": "boolean"},
+			"revision": {"type": "integer"},
+			"action": {"type": "string"},
+		},
 	},
 	"set_palette": {
 		"type": "object",

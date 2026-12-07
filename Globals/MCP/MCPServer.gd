@@ -369,6 +369,8 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, _get_changes(args))
 		"get_cells":
 			return _result_response(id, _get_cells(args))
+		"get_faces":
+			return _result_response(id, _get_faces(args))
 		"screenshot":
 			return _result_response(id, await _screenshot(args))
 		"model_sheet":
@@ -421,6 +423,8 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, _set_tool(args))
 		"set_material":
 			return _result_response(id, _set_material(args))
+		"paint_face":
+			return _result_response(id, _paint_face(args))
 		"set_palette":
 			return _result_response(id, _set_palette(args))
 		"stroke":
@@ -638,6 +642,133 @@ func _get_cells(args: Dictionary) -> Dictionary:
 		data["next"] = MCPJson.json_cell(next_cell)
 	if not material_filter.is_empty():
 		data["material"] = material_filter
+	return _tool_ok(data)
+
+
+func _get_faces(args: Dictionary) -> Dictionary:
+	var frame_index := State.current_frame
+	var frame_value: Variant = args.get("frame", null)
+	if frame_value is int or frame_value is float:
+		frame_index = int(frame_value)
+	var frame: VoxelFrame = State.get_voxel_frame(frame_index)
+	if frame == null:
+		return _tool_error(_frame_error(frame_index))
+	var frame_bounds := _frame_cell_bounds(frame)
+	var min_value: Variant = MCPJson.parse_cell(args.get("min", null))
+	var max_value: Variant = MCPJson.parse_cell(args.get("max", null))
+	if args.has("min") and min_value == null:
+		return _tool_error("min must be [x, y, z].")
+	if args.has("max") and max_value == null:
+		return _tool_error("max must be [x, y, z].")
+	var min_cell: Vector3i
+	var max_cell: Vector3i
+	if min_value == null and max_value == null:
+		if frame_bounds.is_empty():
+			return _tool_ok({
+				"revision": _revision,
+				"frame": frame_index,
+				"count": 0,
+				"truncated": false,
+				"faces": [],
+				"materials": [],
+				"scanned_bounds": null,
+				"returned_bounds": null,
+			})
+		min_cell = frame_bounds[0]
+		max_cell = frame_bounds[1]
+	elif min_value == null:
+		if frame_bounds.is_empty():
+			return _tool_error("min is required for an empty frame.")
+		min_cell = frame_bounds[0]
+		max_cell = max_value
+	elif max_value == null:
+		if frame_bounds.is_empty():
+			return _tool_error("max is required for an empty frame.")
+		min_cell = min_value
+		max_cell = frame_bounds[1]
+	else:
+		min_cell = min_value
+		max_cell = max_value
+	if min_cell.x > max_cell.x or min_cell.y > max_cell.y or min_cell.z > max_cell.z:
+		return _tool_error("min must not exceed max on any axis.")
+	var extent := max_cell - min_cell + Vector3i.ONE
+	if extent.x > MAX_BOX_CELLS or extent.y > MAX_BOX_CELLS or extent.z > MAX_BOX_CELLS:
+		return _tool_error("The box is too large. Scan at most %d cells. Use get_map to locate content." % MAX_BOX_CELLS)
+	var volume := extent.x * extent.y * extent.z
+	if volume > MAX_BOX_CELLS:
+		return _tool_error("The box is too large. Scan at most %d cells. Use get_map to locate content." % MAX_BOX_CELLS)
+	var limit := MAX_GET_CELLS
+	var limit_value: Variant = args.get("max_cells", MAX_GET_CELLS)
+	if limit_value is int or limit_value is float:
+		limit = clampi(int(limit_value), 1, 4096)
+	var candidates: Array = []
+	for location: Vector3i in frame.chunks:
+		var chunk: VoxelFrame.Chunk = frame.chunks[location]
+		if chunk.face_materials.is_empty():
+			continue
+		var chunk_origin := location * VoxelFrame.CHUNK_SIZE
+		for key: int in chunk.face_materials:
+			var slot := key / VoxelFrame.FACE_SLOTS
+			var face := key % VoxelFrame.FACE_SLOTS
+			var cell_position := chunk_origin + Vector3i(
+				slot % VoxelFrame.CHUNK_SIZE,
+				(slot / VoxelFrame.CHUNK_SIZE) % VoxelFrame.CHUNK_SIZE,
+				slot / (VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE)
+			)
+			if cell_position.x < min_cell.x or cell_position.x > max_cell.x:
+				continue
+			if cell_position.y < min_cell.y or cell_position.y > max_cell.y:
+				continue
+			if cell_position.z < min_cell.z or cell_position.z > max_cell.z:
+				continue
+			candidates.append([cell_position, face, chunk.face_material(cell_position, face)])
+	candidates.sort_custom(func(a: Array, b: Array) -> bool:
+		var first: Vector3i = a[0]
+		var second: Vector3i = b[0]
+		if first.z != second.z:
+			return first.z < second.z
+		if first.y != second.y:
+			return first.y < second.y
+		if first.x != second.x:
+			return first.x < second.x
+		return int(a[1]) < int(b[1])
+	)
+	var truncated := candidates.size() > limit
+	var faces: Array = []
+	var materials: Array = []
+	var material_keys := {}
+	var returned_min := Vector3i.MAX
+	var returned_max := Vector3i.MIN
+	for index in mini(candidates.size(), limit):
+		var candidate: Array = candidates[index]
+		var cell_position: Vector3i = candidate[0]
+		var face: int = candidate[1]
+		var face_material: PackedFloat32Array = candidate[2]
+		var material_key := MCPJson.material_key(face_material)
+		var material_index := -1
+		if material_keys.has(material_key):
+			material_index = int(material_keys[material_key])
+		else:
+			material_index = materials.size()
+			material_keys[material_key] = material_index
+			var material_data := MCPJson.material_json(face_material)
+			material_data["key"] = material_key
+			materials.append(material_data)
+		faces.append([cell_position.x, cell_position.y, cell_position.z, face, material_index])
+		returned_min = Vector3i(mini(returned_min.x, cell_position.x), mini(returned_min.y, cell_position.y), mini(returned_min.z, cell_position.z))
+		returned_max = Vector3i(maxi(returned_max.x, cell_position.x), maxi(returned_max.y, cell_position.y), maxi(returned_max.z, cell_position.z))
+	var data := {
+		"revision": _revision,
+		"frame": frame_index,
+		"count": faces.size(),
+		"truncated": truncated,
+		"faces": faces,
+		"materials": materials,
+		"scanned_bounds": {"min": MCPJson.json_cell(min_cell), "max": MCPJson.json_cell(max_cell)},
+		"returned_bounds": null,
+	}
+	if not faces.is_empty():
+		data["returned_bounds"] = {"min": MCPJson.json_cell(returned_min), "max": MCPJson.json_cell(returned_max)}
 	return _tool_ok(data)
 
 
@@ -2586,6 +2717,138 @@ func _set_material(args: Dictionary) -> Dictionary:
 		return _tool_error("The material values must be between 0 and 1.")
 	State.set_material(material)
 	return _tool_ok({"material": MCPJson.material_json(material)})
+
+
+func _paint_face(args: Dictionary) -> Dictionary:
+	if State.active_edit() != null or State.edit_busy():
+		return _tool_error("The editor is busy with another edit. Retry.")
+	var frame_index := State.current_frame
+	var frame_value: Variant = args.get("frame", null)
+	if frame_value is int or frame_value is float:
+		frame_index = int(frame_value)
+	var frame: VoxelFrame = State.get_voxel_frame(frame_index)
+	if frame == null:
+		return _tool_error(_frame_error(frame_index))
+	var position_value: Variant = MCPJson.parse_cell(args.get("position", null))
+	if position_value == null:
+		return _tool_error("position must be [x, y, z].")
+	var position: Vector3i = position_value
+	if not frame.has(position):
+		return _tool_error("The cell is empty. paint_face needs an occupied cell.")
+	var face := _face_index_arg(args.get("face", null))
+	if face < 0:
+		return _tool_error("face must be left, right, down, up, forward, back, or a direction array such as [-1, 0, 0].")
+	var clear := _bool_arg(args, "clear", false)
+	var material: PackedFloat32Array = VoxelFrame.material(Color.TRANSPARENT)
+	if not clear:
+		var material_value: Variant = args.get("material", null)
+		if material_value == null:
+			return _tool_error("Provide material as a color or a material object.")
+		if material_value is String:
+			var color_value: Variant = MCPJson.parse_color(material_value)
+			if not (color_value is Color):
+				return _tool_error("material must be a color, for example #ff0000.")
+			material = VoxelFrame.material(color_value)
+		elif material_value is Dictionary:
+			var material_args: Dictionary = material_value
+			if not material_args.has("color"):
+				return _tool_error("material must hold a color.")
+			var parsed: Variant = _parse_material(material_args, State.current_material)
+			if not (parsed is PackedFloat32Array):
+				return _tool_error("material must hold a valid color, emission, metallic, or roughness.")
+			material = parsed
+		else:
+			return _tool_error("material must be a color string or an object.")
+		if not VoxelDocument.valid_material(material):
+			return _tool_error("The material values must be between 0 and 1.")
+	var tx := State.begin_edit(frame_index)
+	if tx == null:
+		return _tool_error("The editor is busy with another edit. Retry.")
+	var targets: Array = State.drawing_context().expand_faces({position: true}, face, frame)
+	var touched: Array[Vector3i] = []
+	var seen_chunks := {}
+	var changed_cells := 0
+	var changed_seen := {}
+	var seen_faces := {}
+	for target in targets:
+		var cell_position: Vector3i = target[0]
+		var target_face: int = target[1]
+		var face_mask: int = int(seen_faces.get(cell_position, 0))
+		var face_bit := 1 << target_face
+		if face_mask & face_bit:
+			continue
+		seen_faces[cell_position] = face_mask | face_bit
+		var changed := false
+		if clear:
+			changed = frame.face_overrides(cell_position).has(target_face)
+		else:
+			changed = frame.face_material(cell_position, target_face) != material
+		if clear:
+			frame.clear_face_material(cell_position, target_face)
+		else:
+			frame.set_face_material(cell_position, target_face, material)
+		if not changed:
+			continue
+		if not changed_seen.has(cell_position):
+			changed_seen[cell_position] = true
+			changed_cells += 1
+		var chunk_location := VoxelFrame.chunk_position(cell_position)
+		if not seen_chunks.has(chunk_location):
+			seen_chunks[chunk_location] = true
+			touched.append(chunk_location)
+	if not touched.is_empty():
+		State.chunks_changed.emit(frame_index, touched)
+	if not changed_seen.is_empty():
+		var affected: Array[Vector3i] = []
+		for cell_position: Vector3i in changed_seen:
+			affected.append(cell_position)
+		State.cells_changed.emit(frame_index, affected)
+	State.finish_edit(tx, "Paint face")
+	return _tool_ok({
+		"frame": frame_index,
+		"face": face,
+		"changed_cells": changed_cells,
+		"chunks": touched.size(),
+		"cleared": clear,
+		"revision": _revision,
+		"action": "Paint face",
+	})
+
+
+func _face_index_arg(value: Variant) -> int:
+	if value is String:
+		var text: String = value
+		match text.to_lower():
+			"left":
+				return 0
+			"right":
+				return 1
+			"down":
+				return 2
+			"up":
+				return 3
+			"forward":
+				return 4
+			"back":
+				return 5
+		return -1
+	if not (value is Array):
+		return -1
+	var components: Array = value
+	if components.size() != 3:
+		return -1
+	var direction: Variant = MCPJson.parse_vector(value)
+	if direction == null:
+		return -1
+	var vector: Vector3 = direction
+	var x := roundi(vector.x)
+	var y := roundi(vector.y)
+	var z := roundi(vector.z)
+	if not is_equal_approx(vector.x, x) or not is_equal_approx(vector.y, y) or not is_equal_approx(vector.z, z):
+		return -1
+	if absi(x) + absi(y) + absi(z) != 1:
+		return -1
+	return VoxelFrame.face_index(Vector3i(x, y, z))
 
 
 func _set_palette(args: Dictionary) -> Dictionary:
