@@ -5,6 +5,8 @@ var light: DirectionalLight3D
 var environment: Environment
 var _relative := Basis.IDENTITY
 var _unlocked := Basis.IDENTITY
+var _lighting_events := 0
+var _main_restores := 0
 
 
 func _ready() -> void:
@@ -12,6 +14,8 @@ func _ready() -> void:
 	test("the saved document lighting applies to a light and environment", _saved_lighting, "saved_lighting")
 	test("the light lock follows the camera and resets with the document", _lock_run)
 	test("the environment row owns the light widget and shading controls", _environment_run)
+	test("the export panel and the editor share one document light", _shared_light, "shared_light")
+	test("one light edit saves once and restores once", _light_loop, "light_loop")
 
 
 func _prepare() -> void:
@@ -169,6 +173,65 @@ func _environment_run() -> void:
 		expect(not scene.get_node("%LockView").button_pressed, "the lock turns off")
 		expect(scene.get_node("%Shaded").button_pressed, "shading turns on")
 	)
+
+
+func _shared_light() -> void:
+	var exporter: Node = plugin("ExportPlugin")
+	var export_scene: Node = exporter._model_scene
+	step("Given the editor and the export panel", func():
+		_prepare()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+	)
+	step("When the export panel changes the light color", func():
+		export_scene.get_node("%LightColor").color_changed.emit(Color(1.0, 0.0, 0.0))
+	)
+	step("Then the document and the editor light use the color", func():
+		var saved: Color = State.document.lighting_settings.color
+		expect(Color(saved.r, saved.g, saved.b).is_equal_approx(Color(1.0, 0.0, 0.0)), "the document stores the export edit")
+		expect(light.light_color.is_equal_approx(Color(1.0, 0.0, 0.0)), "the editor light uses the export edit")
+	)
+	step("When the editor changes the light color", func():
+		scene.get_node("%LightColor").color_changed.emit(Color(0.0, 1.0, 0.0))
+	)
+	step("Then the export panel follows the editor light", func():
+		expect(export_scene.get_node("%LightColor").color.is_equal_approx(Color(0.0, 1.0, 0.0)), "the export panel follows the editor light")
+		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.0, 1.0, 0.0, 1.0)), "the document stores the editor edit")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _light_loop() -> void:
+	_lighting_events = 0
+	_main_restores = 0
+	var exporter: Node = plugin("ExportPlugin")
+	var export_scene: Node = exporter._model_scene
+	step("Given the export tab with counters on the shared lighting signal", func():
+		_prepare()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+		State.lighting_changed.connect(_count_lighting_event)
+		scene.lighting_changed.connect(_count_main_restore)
+	)
+	step("When the export panel changes the light color once", func():
+		export_scene.get_node("%LightColor").color_changed.emit(Color(0.3, 0.6, 0.9))
+	)
+	step("Then one save and one restore happen", func():
+		expect(_lighting_events == 1, "one edit emits one shared notification")
+		expect(_main_restores == 1, "the editor restores once")
+		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.3, 0.6, 0.9, 1.0)), "the document holds the edit")
+	)
+	State.lighting_changed.disconnect(_count_lighting_event)
+	scene.lighting_changed.disconnect(_count_main_restore)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _count_lighting_event() -> void:
+	_lighting_events += 1
+
+
+func _count_main_restore() -> void:
+	_main_restores += 1
 
 
 func _saved_lighting() -> void:

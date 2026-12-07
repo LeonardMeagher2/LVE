@@ -378,7 +378,7 @@ func _specular_light_run() -> void:
 			"view_locked": false,
 			"view_basis": Basis.IDENTITY,
 		}
-		exporter._apply_model_lighting()
+		State.lighting_changed.emit()
 		exporter._sheet_settings_changed()
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
