@@ -28,6 +28,7 @@ struct SpriteResult {
 	std::vector<float> depths;
 	std::vector<int32_t> material_ids;
 	std::vector<float> materials;
+	std::vector<float> normals;
 };
 
 void sprite_sample(
@@ -45,6 +46,7 @@ void sprite_sample(
 		float p_ambient,
 		bool p_dither,
 		bool p_shade,
+		bool p_smooth_normals,
 		SpriteResult &r_out);
 
 } // namespace lve

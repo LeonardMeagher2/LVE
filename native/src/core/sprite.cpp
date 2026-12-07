@@ -35,6 +35,32 @@ struct LocationKeyHash {
 	}
 };
 
+struct CornerKey {
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t z = 0;
+
+	bool operator==(const CornerKey &p_other) const {
+		return x == p_other.x && y == p_other.y && z == p_other.z;
+	}
+};
+
+struct CornerKeyHash {
+	size_t operator()(const CornerKey &p_key) const {
+		uint64_t hash = 1469598103934665603ull;
+		hash = (hash ^ (uint32_t)p_key.x) * 1099511628211ull;
+		hash = (hash ^ (uint32_t)p_key.y) * 1099511628211ull;
+		hash = (hash ^ (uint32_t)p_key.z) * 1099511628211ull;
+		return (size_t)hash;
+	}
+};
+
+struct CornerNormal {
+	float x = 0.0f;
+	float y = 0.0f;
+	float z = 0.0f;
+};
+
 struct MaterialKey {
 	float values[SPRITE_MATERIAL_STRIDE];
 
@@ -133,6 +159,7 @@ void sprite_sample(
 		float p_ambient,
 		bool p_dither,
 		bool p_shade,
+		bool p_smooth_normals,
 		SpriteResult &r_out) {
 	const int64_t pixel_count = (int64_t)p_width * (int64_t)p_height;
 	r_out.rgba.assign((size_t)(pixel_count * 4), 0);
@@ -140,6 +167,7 @@ void sprite_sample(
 	r_out.depths.assign((size_t)pixel_count, 0.0f);
 	r_out.material_ids.assign((size_t)pixel_count, -1);
 	r_out.materials.clear();
+	r_out.normals.assign((size_t)(pixel_count * 3), 0.0f);
 	if (p_chunks == nullptr || p_rays == nullptr || p_chunk_count <= 0 ||
 			p_width <= 0 || p_height <= 0 || p_ray_count != pixel_count) {
 		return;
@@ -165,6 +193,7 @@ void sprite_sample(
 	}
 
 	std::unordered_map<MaterialKey, int, MaterialKeyHash> material_ids;
+	std::unordered_map<CornerKey, CornerNormal, CornerKeyHash> corner_cache;
 	const int steps = p_ramp_steps;
 	const float ambient = p_ambient < 0.0f ? 0.0f : (p_ambient > 1.0f ? 1.0f : p_ambient);
 	float light[3] = { p_light[0], p_light[1], p_light[2] };
@@ -174,6 +203,64 @@ void sprite_sample(
 			light[axis] /= light_length;
 		}
 	}
+
+	auto occupied_cell = [&](int32_t p_x, int32_t p_y, int32_t p_z) -> bool {
+		const LocationKey key = { chunk_coordinate(p_x), chunk_coordinate(p_y), chunk_coordinate(p_z) };
+		const auto found = chunk_index.find(key);
+		if (found == chunk_index.end()) {
+			return false;
+		}
+		const SpriteChunk &chunk = p_chunks[found->second];
+		const int32_t local_x = p_x - chunk.location[0] * CHUNK;
+		const int32_t local_y = p_y - chunk.location[1] * CHUNK;
+		const int32_t local_z = p_z - chunk.location[2] * CHUNK;
+		if (local_x < 0 || local_y < 0 || local_z < 0 || local_x >= CHUNK || local_y >= CHUNK || local_z >= CHUNK) {
+			return false;
+		}
+		return cell_row(chunk, local_x + CHUNK * (local_y + CHUNK * local_z)) > 0;
+	};
+	auto corner_normal = [&](const int32_t p_base[3], float p_out[3]) {
+		const CornerKey key = { p_base[0], p_base[1], p_base[2] };
+		const auto cached = corner_cache.find(key);
+		if (cached != corner_cache.end()) {
+			p_out[0] = cached->second.x;
+			p_out[1] = cached->second.y;
+			p_out[2] = cached->second.z;
+			return;
+		}
+		float nx = 0.0f;
+		float ny = 0.0f;
+		float nz = 0.0f;
+		for (int z = 0; z < 2; z++) {
+			for (int y = 0; y < 2; y++) {
+				for (int x = 0; x < 2; x++) {
+					if (occupied_cell(p_base[0] + x, p_base[1] + y, p_base[2] + z)) {
+						nx += 0.5f - (float)x;
+						ny += 0.5f - (float)y;
+						nz += 0.5f - (float)z;
+					}
+				}
+			}
+		}
+		const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+		if (length > 0.00001f) {
+			nx /= length;
+			ny /= length;
+			nz /= length;
+		} else {
+			nx = 0.0f;
+			ny = 0.0f;
+			nz = 0.0f;
+		}
+		CornerNormal value;
+		value.x = nx;
+		value.y = ny;
+		value.z = nz;
+		corner_cache.emplace(key, value);
+		p_out[0] = nx;
+		p_out[1] = ny;
+		p_out[2] = nz;
+	};
 
 	for (int64_t pixel = 0; pixel < pixel_count; pixel++) {
 		const float *ray = p_rays + pixel * 6;
@@ -317,6 +404,51 @@ void sprite_sample(
 							if (face >= 0) {
 								normal[face / 2] = (face % 2 == 0) ? -1.0f : 1.0f;
 							}
+							if (p_smooth_normals && face >= 0) {
+								const int axis = face / 2;
+								const int u = (axis + 1) % 3;
+								const int v = (axis + 2) % 3;
+								const bool positive = step[axis] > 0;
+								int32_t plane_corner[3] = { cell[0], cell[1], cell[2] };
+								plane_corner[axis] = positive ? cell[axis] : cell[axis] + 1;
+								float fu = (float)((double)shifted_origin[u] + (double)p_direction[u] * t) - (float)cell[u];
+								float fv = (float)((double)shifted_origin[v] + (double)p_direction[v] * t) - (float)cell[v];
+								fu = fu < 0.0f ? 0.0f : (fu > 1.0f ? 1.0f : fu);
+								fv = fv < 0.0f ? 0.0f : (fv > 1.0f ? 1.0f : fv);
+								const float weights[4] = {
+									(1.0f - fu) * (1.0f - fv),
+									fu * (1.0f - fv),
+									(1.0f - fu) * fv,
+									fu * fv,
+								};
+								const int32_t offsets_u[4] = { 0, 1, 0, 1 };
+								const int32_t offsets_v[4] = { 0, 0, 1, 1 };
+								float nx = 0.0f;
+								float ny = 0.0f;
+								float nz = 0.0f;
+								for (int corner = 0; corner < 4; corner++) {
+									int32_t point[3] = { plane_corner[0], plane_corner[1], plane_corner[2] };
+									point[u] = cell[u] + offsets_u[corner];
+									point[v] = cell[v] + offsets_v[corner];
+									const int32_t base[3] = { point[0] - 1, point[1] - 1, point[2] - 1 };
+									float corner_value[3];
+									corner_normal(base, corner_value);
+									if (corner_value[0] == 0.0f && corner_value[1] == 0.0f && corner_value[2] == 0.0f) {
+										corner_value[0] = normal[0];
+										corner_value[1] = normal[1];
+										corner_value[2] = normal[2];
+									}
+									nx += corner_value[0] * weights[corner];
+									ny += corner_value[1] * weights[corner];
+									nz += corner_value[2] * weights[corner];
+								}
+								const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+								if (length > 0.00001f) {
+									normal[0] = nx / length;
+									normal[1] = ny / length;
+									normal[2] = nz / length;
+								}
+							}
 							float factor = 1.0f;
 							const bool emissive = material[4] > 0.0f || material[5] > 0.0f || material[6] > 0.0f;
 							if (p_shade && !emissive) {
@@ -360,6 +492,9 @@ void sprite_sample(
 							r_out.faces[(size_t)pixel] = face;
 							r_out.depths[(size_t)pixel] = (float)t;
 							r_out.material_ids[(size_t)pixel] = global_id;
+							r_out.normals[(size_t)pixel * 3] = normal[0];
+							r_out.normals[(size_t)pixel * 3 + 1] = normal[1];
+							r_out.normals[(size_t)pixel * 3 + 2] = normal[2];
 							break;
 						}
 					}

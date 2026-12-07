@@ -28,7 +28,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 9;
+constexpr int LVE_NATIVE_VERSION = 10;
 
 namespace {
 
@@ -68,7 +68,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "face_ids", "smooth_normals"), &LVENative::build_surface);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
-	ClassDB::bind_method(D_METHOD("sprite_sample", "locations", "grids", "sparse_slots", "sparse_values", "materials", "face_keys", "face_rows", "bounds_position", "bounds_size", "rays", "origin_offset", "width", "height", "light", "ramp_steps", "ambient", "dither", "shade"), &LVENative::sprite_sample);
+	ClassDB::bind_method(D_METHOD("sprite_sample", "locations", "grids", "sparse_slots", "sparse_values", "materials", "face_keys", "face_rows", "bounds_position", "bounds_size", "rays", "origin_offset", "width", "height", "light", "ramp_steps", "ambient", "dither", "shade", "smooth_normals"), &LVENative::sprite_sample);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
@@ -510,7 +510,7 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	LVE_GUARD_END("build_outline", Array())
 }
 
-Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light, int p_ramp_steps, float p_ambient, bool p_dither, bool p_shade) const {
+Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light, int p_ramp_steps, float p_ambient, bool p_dither, bool p_shade, bool p_smooth_normals) const {
 	LVE_GUARD_BEGIN("sprite_sample")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_width <= 0 || p_height <= 0) {
@@ -611,6 +611,7 @@ Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array 
 			p_ambient,
 			p_dither,
 			p_shade,
+			p_smooth_normals,
 			sampled);
 
 	PackedByteArray rgba;
@@ -638,12 +639,18 @@ Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array 
 	if (!sampled.materials.empty()) {
 		std::memcpy(materials.ptrw(), sampled.materials.data(), sampled.materials.size() * sizeof(float));
 	}
+	PackedFloat32Array normals;
+	normals.resize((int64_t)sampled.normals.size());
+	if (!sampled.normals.empty()) {
+		std::memcpy(normals.ptrw(), sampled.normals.data(), sampled.normals.size() * sizeof(float));
+	}
 
 	result.append(rgba);
 	result.append(faces);
 	result.append(depths);
 	result.append(material_ids);
 	result.append(materials);
+	result.append(normals);
 	return result;
 	LVE_GUARD_END("sprite_sample", Array())
 }
