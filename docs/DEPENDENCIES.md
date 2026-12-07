@@ -80,7 +80,7 @@ flowchart TD
   VR -->|"mesh arrays, no kernel call"| VMB
 
   K -->|"Array of Packed arrays, Callable"| B
-  K -.->|"requires native_version 7"| B
+  K -.->|"requires native_version 8"| B
   B -->|"Ptr into packed arrays, std vector"| CORE
   B -->|"PackedXArray, Variant, Callable"| GC
   GC -->|"class registration, engine calls"| ENG
@@ -104,7 +104,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 7. The binding reports `LVE_NATIVE_VERSION`, which is 7 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
+`Globals/Native/Kernels.gd` line 6 requires native version 8. The binding reports `LVE_NATIVE_VERSION`, which is 8 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 
@@ -175,7 +175,7 @@ flowchart LR
   end
 
   VMB -->|"10 args"| BSN["build_snapshot: 10 -> 5 colors, ids, materials, planes, reads"]
-  NG -->|"5 args"| BGR["build_greedy: 5 -> 4 positions, normals, colors, indices"]
+  NG -->|"6 args"| BGR["build_greedy: 6 -> 4 positions, normals, colors, indices"]
   NS -->|"6 args"| BSU["build_surface: 6 -> 6 positions, normals, indices, patch ids, patch materials, 3 stats"]
   NU -->|"4 args"| AUV["assign_uvs: 4 -> PackedVector2Array"]
   NP -->|"5 args"| RPO["region_polygons: 5 -> 6 points, indices, 4 offset tables"]
@@ -187,7 +187,7 @@ flowchart LR
 
 `build_surface` returns 6 slots. `VoxelSurface.run_native` stores slot 3 in `Mesh.ARRAY_TEX_UV` as patch ids, and `_finish_uvs` replaces them with the `assign_uvs` output.
 
-`build_surface` takes `face_ids` after `occupied_planes`. The array is empty or holds `4096 * 6` entries. A positive entry replaces the cell material id on that face. The mesher copies a face override into the snapshot material table before the call.
+`build_surface` and `build_greedy` take `face_ids` after `occupied_planes`. The array is empty or holds `4096 * 6` entries. A positive entry replaces the cell material id on that face. The mesher copies a face override into the snapshot material table before the call. The greedy merge stops at a face material border.
 
 `finish_surface` has no binding. `build_surface` is its only caller.
 
