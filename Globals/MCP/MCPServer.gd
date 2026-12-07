@@ -1869,7 +1869,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 			else:
 				var angles := _view_angles(tile_view)
 				VoxelImageRenderer.frame_camera(camera, bounds, angles.x, angles.y, orthographic)
-			VoxelImageRenderer.apply_directional_shadow(light, camera)
+			VoxelImageRenderer.apply_directional_shadow(light, camera, bounds)
 			await get_tree().process_frame
 			var deadline := Time.get_ticks_msec() + 10000
 			while not renderer.is_settled() and Time.get_ticks_msec() < deadline:

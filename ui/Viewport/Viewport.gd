@@ -33,7 +33,6 @@ var _loading_document_view := false
 var _view_light_basis := Basis.IDENTITY
 var _lighting_document: VoxelDocument
 var _view_document: VoxelDocument
-var _camera_shadow_projection := Camera3D.PROJECTION_PERSPECTIVE
 const LIGHT_HANDLE_RADIUS := 12.0
 const WHEEL_ZOOM_FACTOR := 0.85
 
@@ -73,6 +72,17 @@ func _ready() -> void:
 		State.document_changed.connect(_restore_document_view)
 		State.workspace_capture_requested.connect(_save_document_view)
 		_restore_document_view()
+	_apply_shadow_range()
+
+
+func _shadow_bounds() -> AABB:
+	if %CameraRig.bounds_provider.is_valid():
+		return %CameraRig.bounds_provider.call()
+	return State.document.bounds() if State.document != null else AABB()
+
+
+func _apply_shadow_range() -> void:
+	VoxelImageRenderer.apply_directional_shadow($Light, %CameraRig, _shadow_bounds())
 
 
 func _on_slice_changed() -> void:
@@ -125,6 +135,7 @@ func _restore_document_lighting() -> void:
 	set_lighting_settings(settings)
 	_loading_document_lighting = false
 	_lighting_document = State.document
+	_apply_shadow_range()
 
 func _on_camera_view_changed() -> void:
 	_sync_field_of_view()
@@ -132,10 +143,7 @@ func _on_camera_view_changed() -> void:
 		$Light.basis = %CameraRig.basis * _view_light_basis
 		_update_light_handle()
 		_save_document_lighting()
-	if %CameraRig.projection == _camera_shadow_projection:
-		return
-	_camera_shadow_projection = %CameraRig.projection
-	VoxelImageRenderer.apply_directional_shadow($Light, %CameraRig)
+	_apply_shadow_range()
 
 
 func _on_camera_index_pressed(index:int) -> void:

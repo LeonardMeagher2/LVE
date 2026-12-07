@@ -4,6 +4,9 @@ extends Node
 signal frame_rendered(frame_index: int, texture: ImageTexture)
 
 const VIEWPORT_SCENE := preload("res://Globals/VoxelImageRenderer/RendererViewport.tscn")
+const SHADOW_MIN_DISTANCE := 100.0
+const SHADOW_MAX_DISTANCE := 16384.0
+const SHADOW_DISTANCE_MARGIN := 1.15
 
 var parked_transform := Transform3D.IDENTITY
 
@@ -109,11 +112,27 @@ func _frame_camera(document_bounds: AABB) -> void:
 		_thumbnail_camera.transform = parked_transform
 		return
 	frame_camera(_thumbnail_camera, document_bounds, yaw_degrees, pitch_degrees, orthographic)
-	apply_directional_shadow(_thumbnail_viewport.get_node("Node3D/Light"), _thumbnail_camera)
+	apply_directional_shadow(_thumbnail_viewport.get_node("Node3D/Light"), _thumbnail_camera, document_bounds)
 
 
-func apply_directional_shadow(light: DirectionalLight3D, camera: Camera3D) -> void:
+func apply_directional_shadow(light: DirectionalLight3D, camera: Camera3D, bounds := AABB()) -> void:
 	light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if camera.projection == Camera3D.PROJECTION_ORTHOGONAL else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	light.directional_shadow_max_distance = shadow_max_distance(camera, bounds)
+
+
+func shadow_max_distance(camera: Camera3D, bounds: AABB) -> float:
+	if not bounds.has_volume():
+		return SHADOW_MIN_DISTANCE
+	var forward: Vector3 = -camera.global_transform.basis.z
+	var origin: Vector3 = camera.global_position
+	var farthest := 0.0
+	for index in 8:
+		var corner: Vector3 = bounds.position + Vector3(
+			bounds.size.x if index & 1 else 0.0,
+			bounds.size.y if index & 2 else 0.0,
+			bounds.size.z if index & 4 else 0.0)
+		farthest = maxf(farthest, (corner - origin).dot(forward))
+	return clampf(farthest * SHADOW_DISTANCE_MARGIN, SHADOW_MIN_DISTANCE, SHADOW_MAX_DISTANCE)
 
 
 func frame_camera(camera: Camera3D, document_bounds: AABB, yaw: float, pitch: float, use_orthographic: bool) -> void:
@@ -170,7 +189,7 @@ func render_document_preview(document: VoxelDocument) -> Image:
 	var environment := environment_node.environment
 	apply_saved_lighting(light, environment, document.lighting_settings)
 	frame_camera(camera, renderer.source_frame.get_bounds(), yaw_degrees, pitch_degrees, true)
-	apply_directional_shadow(light, camera)
+	apply_directional_shadow(light, camera, renderer.source_frame.get_bounds())
 	while not renderer.is_settled():
 		await get_tree().process_frame
 		if document != State.document:

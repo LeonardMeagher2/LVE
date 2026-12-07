@@ -15,6 +15,8 @@ func _ready() -> void:
 	test("the light lock follows the camera and resets with the document", _lock_run)
 	test("a document load restores the locked light", _lock_load, "lock_load")
 	test("the export panel cannot change the shared lock basis", _export_lock, "export_lock")
+	test("the shadow range covers the document bounds", _shadow_range, "shadow_range")
+	test("the export preview gets the shadow range", _export_shadow_range, "export_shadow_range")
 	test("the environment row owns the light widget and shading controls", _environment_run)
 	test("the export panel and the editor share one document light", _shared_light, "shared_light")
 	test("one light edit saves once and restores once", _light_loop, "light_loop")
@@ -175,6 +177,69 @@ func _export_lock() -> void:
 		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
 		expect(State.document.lighting_settings.view_basis.is_equal_approx(view_basis), "the export lock keeps the stored basis")
 	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _shadow_range() -> void:
+	var camera := Camera3D.new()
+	var shadow_light := DirectionalLight3D.new()
+	add_child(camera)
+	add_child(shadow_light)
+	var large := AABB(Vector3(-400, -200, -400), Vector3(800, 400, 800))
+	var small := AABB(Vector3(-1, -1, -1), Vector3(2, 2, 2))
+	step("Given a far camera on a large bounds", func():
+		camera.position = Vector3(0, 0, 500)
+		VoxelImageRenderer.apply_directional_shadow(shadow_light, camera, large)
+	)
+	step("Then the range reaches the far side of the bounds", func():
+		expect(shadow_light.directional_shadow_max_distance >= 900.0, "the far side is inside the shadow range")
+		expect(shadow_light.directional_shadow_max_distance <= VoxelImageRenderer.SHADOW_MAX_DISTANCE, "the range stops at the maximum")
+	)
+	step("When the camera is near a small bounds", func():
+		camera.position = Vector3(0, 0, 10)
+		VoxelImageRenderer.apply_directional_shadow(shadow_light, camera, small)
+	)
+	step("Then the range keeps the default minimum", func():
+		expect(shadow_light.directional_shadow_max_distance == VoxelImageRenderer.SHADOW_MIN_DISTANCE, "the range keeps the default minimum")
+	)
+	step("When the camera is orthographic at two zooms", func():
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = 4.0
+		VoxelImageRenderer.apply_directional_shadow(shadow_light, camera, large)
+		var small_mode: int = shadow_light.directional_shadow_mode
+		camera.size = 400.0
+		VoxelImageRenderer.apply_directional_shadow(shadow_light, camera, large)
+		expect(small_mode == DirectionalLight3D.SHADOW_ORTHOGONAL, "the orthographic mode holds at a small size")
+		expect(shadow_light.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL, "the orthographic mode holds at a large size")
+	)
+	step("When the camera is perspective", func():
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		VoxelImageRenderer.apply_directional_shadow(shadow_light, camera, large)
+		expect(shadow_light.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "the perspective mode uses four splits")
+	)
+	camera.free()
+	shadow_light.free()
+
+
+func _export_shadow_range() -> void:
+	var exporter: Node = plugin("ExportPlugin")
+	var export_scene: Node = exporter._model_scene
+	var rig := export_scene.get_node("%CameraRig")
+	var export_light := export_scene.get_node("Light")
+	step("Given the export preview with a large bounds and a far camera", func():
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+		rig.bounds_provider = func(): return AABB(Vector3(-400, -200, -400), Vector3(800, 400, 800))
+		rig._target = Vector3.ZERO
+		rig._yaw = 0.0
+		rig._pitch = 0.0
+		rig._dist = 900.0
+		rig._update()
+	)
+	step("Then the export light covers the same range", func():
+		expect(export_light.directional_shadow_max_distance >= 900.0, "the export light covers the far side")
+	)
+	rig.bounds_provider = Callable()
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
 
