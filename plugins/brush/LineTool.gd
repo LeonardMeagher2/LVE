@@ -174,7 +174,14 @@ func _start_preview() -> void:
 	_job.shape = _stroke_shape
 	_job.material = _stroke_material
 	_job.edit_context = _edit_context
-	_job.edited_frame = VoxelFrame.job_frame(_line_snapshot)
+	var snapshot := _line_snapshot
+	if snapshot == null:
+		var current := State.get_current_voxel_frame()
+		if current == null:
+			return
+		snapshot = current.copy_frame()
+		_line_snapshot = snapshot
+	_job.edited_frame = VoxelFrame.job_frame(snapshot)
 	_job.revision = _revision
 	var work := _job.estimate_work(_job.centers.size() * _stroke_pattern_size)
 	if work <= INLINE_EDIT_LIMIT:
