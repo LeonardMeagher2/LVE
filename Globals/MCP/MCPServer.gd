@@ -1418,7 +1418,7 @@ func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
 
 
 func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
-	for key in ["pixel_art", "dither", "outline", "palette"]:
+	for key in ["pixel_art", "dither", "outline", "palette", "use_view_lighting"]:
 		if args.has(key):
 			var flag: Variant = args[key]
 			if not flag is bool:
@@ -2369,6 +2369,7 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"outline": bool(settings.get("outline", true)),
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
+		"use_view_lighting": bool(settings.get("use_view_lighting", true)),
 		"frames": frames,
 		"views": views,
 		"view": view,
@@ -2451,6 +2452,7 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		"outline": bool(settings.get("outline", true)),
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
+		"use_view_lighting": bool(settings.get("use_view_lighting", true)),
 		"frames": last - first + 1,
 		"views": views,
 		"view": view,
