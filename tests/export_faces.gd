@@ -12,6 +12,7 @@ func _ready() -> void:
 	test("the palette export keeps the face and base materials", _palette_face, "export_faces_palette")
 	test("a face-only frame change reaches the second frame atlas", _animated_face, "export_faces_animated", {"timeout": 30.0})
 	test("a face override in a second chunk samples its material", _second_chunk, "export_faces_second_chunk")
+	test("the palette export splits a merged plane at a face material", _palette_split, "export_faces_palette_split")
 
 
 func _base_material() -> PackedFloat32Array:
@@ -123,6 +124,47 @@ func _second_chunk() -> void:
 		_expect_face_material(job.frame_surfaces[0], Vector3(0.5, 0.0, 0.0), Vector3.RIGHT, _base_material(), "the near cube plus X face")
 	)
 	job = null
+
+
+func _palette_split() -> void:
+	step("Given two adjacent cells with the same base and different plus Z faces", func():
+		frame = VoxelFrame.new()
+		frame.set_cell(Vector3i(3, 3, 3), _base_material())
+		frame.set_cell(Vector3i(4, 3, 3), _base_material())
+		frame.set_face_material(Vector3i(3, 3, 3), VoxelFrame.face_index(Vector3i.BACK), _override_material())
+		frame.set_face_material(Vector3i(4, 3, 3), VoxelFrame.face_index(Vector3i.BACK), _other_material())
+		job = EXPORT.ExportJob.new()
+		job.frames.append(frame)
+		job.textured = false
+		job.center_origin = false
+	)
+	step("When the frame exports with one palette texel per material", func():
+		job.run()
+	)
+	step("Then each plus Z face keeps its own patch and color", func():
+		expect(job.error == OK, "the palette split export completes")
+		expect(job.shared_atlas.patches.size() == 3, "the palette holds the base and both face materials (%d)" % job.shared_atlas.patches.size())
+		var first: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[0], Vector3(3, 3, 3.5), Vector3.BACK)
+		var second: Variant = MESH_SAMPLES.uv_at(job.frame_surfaces[0], Vector3(4, 3, 3.5), Vector3.BACK)
+		expect(first != null and second != null, "both plus Z faces have a UV")
+		if first != null and second != null:
+			expect(_patch_index(first as Vector2) != _patch_index(second as Vector2), "the two plus Z faces use different patches")
+		_expect_face_material(job.frame_surfaces[0], Vector3(3, 3, 3.5), Vector3.BACK, _override_material(), "the first plus Z face")
+		_expect_face_material(job.frame_surfaces[0], Vector3(4, 3, 3.5), Vector3.BACK, _other_material(), "the second plus Z face")
+		_expect_face_material(job.frame_surfaces[0], Vector3(3, 3, 2.5), Vector3.FORWARD, _base_material(), "the minus Z face")
+	)
+	job = null
+
+
+func _patch_index(uv: Vector2) -> int:
+	var point := uv * Vector2(job.shared_atlas.size)
+	for index in job.shared_atlas.patches.size():
+		var patch: Dictionary = job.shared_atlas.patches[index]
+		var position: Vector2i = patch.position
+		var size: Vector2i = patch.size
+		if point.x >= position.x and point.y >= position.y and point.x < position.x + size.x and point.y < position.y + size.y:
+			return index
+	return -1
 
 
 func _expect_face_material(arrays: Array, point: Vector3, normal: Vector3, material: PackedFloat32Array, label: String) -> void:

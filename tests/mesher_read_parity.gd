@@ -11,6 +11,7 @@ func _ready() -> void:
 	timeout = 120.0
 	test("the rewritten read path keeps every mesh invariant on each case", _parity, "mesher_read_parity")
 	test("the textured path keeps its index, UV, normal, and atlas invariants", _textured_invariants, "textured_invariants")
+	test("the greedy mesher splits a plane at a face material", _greedy_face_plane, "greedy_face_materials")
 
 
 func _parity() -> void:
@@ -381,6 +382,40 @@ func _textured_invariants() -> void:
 			expect(builder.surface_arrays[Mesh.ARRAY_VERTEX].size() == 0, "the empty textured build emits no vertex")
 		expect(builder.atlas_size == Vector2i.ZERO, "the empty textured build bakes a zero-size atlas")
 	)
+
+
+func _greedy_face_plane() -> void:
+	var base := VoxelFrame.material(Color.from_rgba8(90, 160, 220))
+	var left := VoxelFrame.material(Color.from_rgba8(220, 60, 60))
+	var right := VoxelFrame.material(Color.from_rgba8(60, 220, 120))
+	step("Given two adjacent cells with the same base material", func():
+		var plain := VoxelFrame.new()
+		plain.set_cells({Vector3i(3, 3, 3): base, Vector3i(4, 3, 3): base})
+		var builder := _build(plain, Vector3i.ZERO, false)
+		expect(_vertices(builder).size() == 24, "the plain cell pair emits six quads (%d vertices)" % _vertices(builder).size())
+		expect(_count_normals(_normals(builder), Vector3.BACK) == 4, "the plain plus Z plane merges into one quad (%d vertices)" % _count_normals(_normals(builder), Vector3.BACK))
+	)
+	step("When each cell paints its plus Z face with a different material", func():
+		var split := VoxelFrame.new()
+		split.set_cells({Vector3i(3, 3, 3): base, Vector3i(4, 3, 3): base})
+		split.set_face_material(Vector3i(3, 3, 3), VoxelFrame.face_index(Vector3i.BACK), left)
+		split.set_face_material(Vector3i(4, 3, 3), VoxelFrame.face_index(Vector3i.BACK), right)
+		var builder := _build(split, Vector3i.ZERO, false)
+		expect(_vertices(builder).size() == 28, "the face split emits seven quads (%d vertices)" % _vertices(builder).size())
+		expect(_count_normals(_normals(builder), Vector3.BACK) == 8, "the plus Z plane splits into one quad per face material (%d vertices)" % _count_normals(_normals(builder), Vector3.BACK))
+		var colors := _plane_colors(builder, Vector3.BACK)
+		expect(colors.size() == 2, "the split plus Z plane holds two face colors (%d)" % colors.size())
+	)
+
+
+func _plane_colors(builder: VoxelMeshBuilder, direction: Vector3) -> Array:
+	var colors: PackedColorArray = builder.surface_arrays[Mesh.ARRAY_COLOR]
+	var normals: PackedVector3Array = builder.surface_arrays[Mesh.ARRAY_NORMAL]
+	var found: Array = []
+	for index in normals.size():
+		if normals[index].is_equal_approx(direction) and not found.has(colors[index]):
+			found.append(colors[index])
+	return found
 
 
 func _textured_build(frame: VoxelFrame, location: Vector3i, smooth: bool) -> VoxelMeshBuilder:
