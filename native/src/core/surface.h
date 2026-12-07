@@ -36,6 +36,7 @@ bool build_surface_plan(
 		const float *p_materials,
 		int64_t p_material_count,
 		const int32_t *p_occupied_planes,
+		const int32_t *p_face_ids,
 		TriangulateFn p_triangulate,
 		SurfacePlan &r_out);
 

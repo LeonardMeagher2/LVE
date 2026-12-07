@@ -209,6 +209,7 @@ bool build_surface_plan(
 		const float *p_materials,
 		int64_t p_material_count,
 		const int32_t *p_occupied_planes,
+		const int32_t *p_face_ids,
 		TriangulateFn p_triangulate,
 		SurfacePlan &r_out) {
 	r_out.groups.clear();
@@ -258,7 +259,18 @@ bool build_surface_plan(
 						if (!(neighbor[3] < 1.0f) || colors_equal(neighbor, voxel)) {
 							continue;
 						}
-						const int32_t id = p_padded_ids[sample];
+						int32_t id = p_padded_ids[sample];
+						if (p_face_ids != nullptr) {
+							int32_t coord[3];
+							coord[axis] = layer;
+							coord[column_axis] = column;
+							coord[row_axis] = row;
+							const int local_slot = coord[0] + CHUNK * (coord[1] + CHUNK * coord[2]);
+							const int32_t override = p_face_ids[local_slot * 6 + (axis * 2 + side)];
+							if (override > 0) {
+								id = override;
+							}
+						}
 						if (id < 0 || id >= p_material_count) {
 							return false;
 						}

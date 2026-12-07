@@ -49,6 +49,13 @@ func run() -> void:
 	var padded_cell_materials: PackedInt32Array = snapshot[1]
 	var materials: PackedFloat32Array = snapshot[2]
 	var occupied_planes: PackedInt32Array = snapshot[3]
+	var face_ids := PackedInt32Array()
+	if frame != null:
+		var center: VoxelFrame.Chunk = frame.chunks.get(chunk_location)
+		if center != null and not center.face_materials.is_empty():
+			var face_data := _face_ids_for(center, materials)
+			face_ids = face_data[0]
+			materials = face_data[1]
 	if profile:
 		snapshot_us += Time.get_ticks_usec() - snapshot_started_us
 		var reads: Array = snapshot[4]
@@ -60,7 +67,7 @@ func run() -> void:
 	if texture_materials and frame != null:
 		var surface := SURFACE.new()
 		var native_started_us := Time.get_ticks_usec() if profile else 0
-		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
+		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, face_ids, smooth_normals)
 		if profile:
 			finish_us += Time.get_ticks_usec() - native_started_us
 			group_count += surface.group_count
@@ -191,6 +198,23 @@ static func neighbor_offsets(use_smooth_normals: bool) -> Array[Vector3i]:
 				if offset != Vector3i.ZERO:
 					offsets.append(offset)
 	return offsets
+
+
+static func _face_ids_for(center: VoxelFrame.Chunk, materials: PackedFloat32Array) -> Array:
+	var canonical := {}
+	for id in range(1, materials.size() / VoxelFrame.MATERIAL_STRIDE):
+		canonical[materials.slice((id - 1) * VoxelFrame.MATERIAL_STRIDE, id * VoxelFrame.MATERIAL_STRIDE)] = id
+	var face_ids := center.face_snapshot()
+	for key: int in center.face_materials:
+		var row: int = center.face_materials[key]
+		var material := center.materials.slice((row - 1) * VoxelFrame.MATERIAL_STRIDE, row * VoxelFrame.MATERIAL_STRIDE)
+		var id: int = canonical.get(material, -1)
+		if id < 0:
+			id = materials.size() / VoxelFrame.MATERIAL_STRIDE
+			canonical[material] = id
+			materials.append_array(material)
+		face_ids[key] = id
+	return [face_ids, materials]
 
 
 static func _snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:

@@ -165,7 +165,7 @@ func _empty_slice_mesh() -> void:
 		if snapshot.size() != 5:
 			return
 		var surface := SURFACE.new()
-		surface.run_native(snapshot[0], snapshot[1], snapshot[2], snapshot[3], false)
+		surface.run_native(snapshot[0], snapshot[1], snapshot[2], snapshot[3], PackedInt32Array(), false)
 		expect(surface.error == OK, "the textured surface reports no error when the layer holds no cell")
 		if surface.error == OK:
 			expect(surface.atlas.size == Vector2i.ZERO, "the textured surface bakes no atlas for the empty layer")

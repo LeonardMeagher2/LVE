@@ -13,14 +13,14 @@ var cell_materials := {}
 var group_count := 0
 
 
-func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool, checkpoint := Callable()) -> void:
+func run_native(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, face_ids: PackedInt32Array, smooth_normals: bool, checkpoint := Callable()) -> void:
 	arrays = []
 	error = OK
 	group_count = 0
 	if not LVENativeKernels.available():
 		error = ERR_UNAVAILABLE
 		return
-	var result: Array = LVENativeKernels.build_surface(padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	var result: Array = LVENativeKernels.build_surface(padded_colors, padded_ids, materials, occupied_planes, face_ids, smooth_normals)
 	if result.size() != 6 or not (result[0] is PackedVector3Array) or not (result[4] is PackedFloat32Array):
 		error = ERR_UNAVAILABLE
 		return
