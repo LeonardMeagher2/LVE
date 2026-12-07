@@ -11,6 +11,7 @@
 #include "core/region.h"
 #include "core/snapshot.h"
 #include "core/spray.h"
+#include "core/sprite.h"
 #include "core/surface.h"
 #include "core/terrain.h"
 
@@ -27,7 +28,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 8;
+constexpr int LVE_NATIVE_VERSION = 9;
 
 namespace {
 
@@ -67,6 +68,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "face_ids", "smooth_normals"), &LVENative::build_surface);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
+	ClassDB::bind_method(D_METHOD("sprite_sample", "locations", "grids", "sparse_slots", "sparse_values", "materials", "face_keys", "face_rows", "bounds_position", "bounds_size", "rays", "origin_offset", "width", "height", "light", "ramp_steps", "ambient", "dither", "shade"), &LVENative::sprite_sample);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
@@ -506,6 +508,144 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	result.append(vertices);
 	return result;
 	LVE_GUARD_END("build_outline", Array())
+}
+
+Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light, int p_ramp_steps, float p_ambient, bool p_dither, bool p_shade) const {
+	LVE_GUARD_BEGIN("sprite_sample")
+	Array result;
+	if (p_locations.size() % 3 != 0 || p_width <= 0 || p_height <= 0) {
+		return result;
+	}
+	const int chunk_count = (int)(p_locations.size() / 3);
+	if (p_grids.size() != chunk_count ||
+			p_sparse_slots.size() != chunk_count ||
+			p_sparse_values.size() != chunk_count ||
+			p_materials.size() != chunk_count ||
+			p_face_keys.size() != chunk_count ||
+			p_face_rows.size() != chunk_count) {
+		return result;
+	}
+	const int64_t pixel_count = (int64_t)p_width * (int64_t)p_height;
+	if (p_rays.size() != pixel_count * 6) {
+		return result;
+	}
+
+	std::vector<PackedInt32Array> grid_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> slot_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> sparse_values((size_t)chunk_count);
+	std::vector<PackedFloat32Array> material_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> face_key_values((size_t)chunk_count);
+	std::vector<PackedInt32Array> face_row_values((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		const Variant &grid_variant = p_grids[index];
+		const Variant &slots_variant = p_sparse_slots[index];
+		const Variant &values_variant = p_sparse_values[index];
+		const Variant &materials_variant = p_materials[index];
+		const Variant &keys_variant = p_face_keys[index];
+		const Variant &rows_variant = p_face_rows[index];
+		if (grid_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				slots_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				values_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				materials_variant.get_type() != Variant::PACKED_FLOAT32_ARRAY ||
+				keys_variant.get_type() != Variant::PACKED_INT32_ARRAY ||
+				rows_variant.get_type() != Variant::PACKED_INT32_ARRAY) {
+			return result;
+		}
+		grid_values[index] = grid_variant;
+		slot_values[index] = slots_variant;
+		sparse_values[index] = values_variant;
+		material_values[index] = materials_variant;
+		face_key_values[index] = keys_variant;
+		face_row_values[index] = rows_variant;
+		if (grid_values[index].size() != 0 && grid_values[index].size() != PICK_GRID_CELLS) {
+			return result;
+		}
+		if (slot_values[index].size() != sparse_values[index].size()) {
+			return result;
+		}
+		if (material_values[index].size() % lve::SPRITE_MATERIAL_STRIDE != 0) {
+			return result;
+		}
+		if (face_key_values[index].size() != face_row_values[index].size()) {
+			return result;
+		}
+	}
+
+	const int32_t *locations = p_locations.ptr();
+	std::vector<lve::SpriteChunk> chunks((size_t)chunk_count);
+	for (int index = 0; index < chunk_count; index++) {
+		lve::SpriteChunk &chunk = chunks[index];
+		chunk.location[0] = locations[index * 3];
+		chunk.location[1] = locations[index * 3 + 1];
+		chunk.location[2] = locations[index * 3 + 2];
+		chunk.grid_size = grid_values[index].size();
+		chunk.grid = chunk.grid_size > 0 ? grid_values[index].ptr() : nullptr;
+		chunk.sparse_size = slot_values[index].size();
+		chunk.sparse_slots = chunk.sparse_size > 0 ? slot_values[index].ptr() : nullptr;
+		chunk.sparse_values = chunk.sparse_size > 0 ? sparse_values[index].ptr() : nullptr;
+		chunk.materials = material_values[index].size() > 0 ? material_values[index].ptr() : nullptr;
+		chunk.materials_size = material_values[index].size();
+		chunk.face_size = face_key_values[index].size();
+		chunk.face_keys = chunk.face_size > 0 ? face_key_values[index].ptr() : nullptr;
+		chunk.face_rows = chunk.face_size > 0 ? face_row_values[index].ptr() : nullptr;
+	}
+
+	const float bounds_position[3] = { p_bounds_position.x, p_bounds_position.y, p_bounds_position.z };
+	const float bounds_size[3] = { p_bounds_size.x, p_bounds_size.y, p_bounds_size.z };
+	const float origin_offset[3] = { p_origin_offset.x, p_origin_offset.y, p_origin_offset.z };
+	const float light[3] = { p_light.x, p_light.y, p_light.z };
+
+	lve::SpriteResult sampled;
+	lve::sprite_sample(
+			chunks.data(),
+			chunk_count,
+			bounds_position,
+			bounds_size,
+			p_rays.size() > 0 ? p_rays.ptr() : nullptr,
+			pixel_count,
+			origin_offset,
+			p_width,
+			p_height,
+			light,
+			p_ramp_steps,
+			p_ambient,
+			p_dither,
+			p_shade,
+			sampled);
+
+	PackedByteArray rgba;
+	rgba.resize((int64_t)sampled.rgba.size());
+	if (!sampled.rgba.empty()) {
+		std::memcpy(rgba.ptrw(), sampled.rgba.data(), sampled.rgba.size() * sizeof(uint8_t));
+	}
+	PackedInt32Array faces;
+	faces.resize((int64_t)sampled.faces.size());
+	if (!sampled.faces.empty()) {
+		std::memcpy(faces.ptrw(), sampled.faces.data(), sampled.faces.size() * sizeof(int32_t));
+	}
+	PackedFloat32Array depths;
+	depths.resize((int64_t)sampled.depths.size());
+	if (!sampled.depths.empty()) {
+		std::memcpy(depths.ptrw(), sampled.depths.data(), sampled.depths.size() * sizeof(float));
+	}
+	PackedInt32Array material_ids;
+	material_ids.resize((int64_t)sampled.material_ids.size());
+	if (!sampled.material_ids.empty()) {
+		std::memcpy(material_ids.ptrw(), sampled.material_ids.data(), sampled.material_ids.size() * sizeof(int32_t));
+	}
+	PackedFloat32Array materials;
+	materials.resize((int64_t)sampled.materials.size());
+	if (!sampled.materials.empty()) {
+		std::memcpy(materials.ptrw(), sampled.materials.data(), sampled.materials.size() * sizeof(float));
+	}
+
+	result.append(rgba);
+	result.append(faces);
+	result.append(depths);
+	result.append(material_ids);
+	result.append(materials);
+	return result;
+	LVE_GUARD_END("sprite_sample", Array())
 }
 
 Array LVENative::ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const {
