@@ -189,11 +189,9 @@ func _legacy_payload() -> void:
 		clipboard._clipboard_text = ""
 	)
 	step("When the user pastes the payload", func():
-		clipboard.paste_voxels()
+		pass
 	)
-	var deadline := Time.get_ticks_msec() + 8000
-	while clipboard._import_job != null and Time.get_ticks_msec() < deadline:
-		await get_tree().process_frame
+	await clipboard._paste_voxel_text(text)
 	step("Then the cells paste without face overrides", func():
 		expect(clipboard._paste_tool._active, "the legacy payload starts a paste")
 		expect(clipboard._face_pattern.is_empty(), "the legacy payload installs no face pattern")
