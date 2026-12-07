@@ -173,7 +173,7 @@ static func in_slice(cells: Array[Vector3i], axis: int, index: int, count: int) 
 	return kept
 
 
-static func sample(center: Vector3i, frame: VoxelFrame, context: VoxelFrame.EditContext, spot_size: int, search_size: int, speed: int, rng: RandomNumberGenerator, material: PackedFloat32Array, cache: ShapeCache, job: VoxelFrame.EditJob = null, report: Dictionary = {}, selection_index: RefCounted = null) -> Array[Vector3i]:
+static func sample(center: Vector3i, frame: VoxelFrame, context: VoxelFrame.EditContext, spot_size: int, search_size: int, speed: int, rng: RandomNumberGenerator, material: PackedFloat32Array, cache: ShapeCache, job: VoxelFrame.EditJob = null, report: Dictionary = {}, selection_index: RefCounted = null, record_face_masks := false) -> Array[Vector3i]:
 	var search_spans := sphere_spans(cache, search_size)
 	var surface := SprayIndex.SurfaceIndex.new()
 	surface.frame = frame
@@ -215,7 +215,11 @@ static func sample(center: Vector3i, frame: VoxelFrame, context: VoxelFrame.Edit
 	report["row_ops"] = int(report.get("rows", 0)) + int(report.get("rank_rows", 0)) + int(report.get("footprint_rows", 0)) + int(report.get("selection_work", 0))
 	if job and not job.checkpoint(0):
 		return []
-	return _expanded_cells(changes, frame, context, job, true)
+	var face_masks: Variant = {} if record_face_masks else null
+	var cells := _expanded_cells(changes, frame, context, job, true, face_masks)
+	if face_masks != null:
+		report["face_masks"] = face_masks
+	return cells
 
 
 class Occupancy extends RefCounted:
@@ -246,21 +250,25 @@ class Occupancy extends RefCounted:
 		return chunk.cell_id_at_slot(local.x + VoxelFrame.CHUNK_SIZE * (local.y + VoxelFrame.CHUNK_SIZE * local.z))
 
 
-static func expand_occupied(changes: Dictionary, occupancy: Occupancy, axes: int, origin_twice: Vector3i, selection: Dictionary, job: VoxelFrame.EditJob = null, surface_only := false) -> Dictionary:
+static func expand_occupied(changes: Dictionary, occupancy: Occupancy, axes: int, origin_twice: Vector3i, selection: Dictionary, job: VoxelFrame.EditJob = null, surface_only := false, masks = null) -> Dictionary:
 	var expanded := {}
-	var masks: Array[int] = []
+	var recorded: Dictionary = masks if masks != null else {}
+	var record := masks != null
+	var masks_by_axis: Array[int] = []
 	for mask in 8:
 		if (mask & ~axes) == 0:
-			masks.append(mask)
+			masks_by_axis.append(mask)
 	var filtered := not selection.is_empty()
 	var completed := 0
 	for cell: Vector3i in changes:
 		var value: PackedFloat32Array = changes[cell]
-		for mask in masks:
+		for mask in masks_by_axis:
 			var destination := _reflect(cell, mask, origin_twice)
 			var held := occupancy.exposed(destination) if surface_only else occupancy.occupied(destination)
 			if (not filtered or selection.has(destination)) and held:
 				expanded[destination] = value
+				if record:
+					recorded[destination] = mask
 			completed += 1
 			if job and completed % 4096 == 0 and not job.checkpoint(completed):
 				return {}
@@ -270,6 +278,8 @@ static func expand_occupied(changes: Dictionary, occupancy: Occupancy, axes: int
 		var held := occupancy.exposed(cell) if surface_only else occupancy.occupied(cell)
 		if (not filtered or selection.has(cell)) and held:
 			expanded[cell] = changes[cell]
+			if record:
+				recorded[cell] = 0
 		completed += 1
 		if job and completed % 4096 == 0 and not job.checkpoint(completed):
 			return {}
@@ -479,7 +489,7 @@ static func _emit_chunk_row(changes: Dictionary, chunk: VoxelFrame.Chunk, index:
 	return visits
 
 
-static func _expanded_cells(changes: Dictionary, frame: VoxelFrame, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob, surface_only := false) -> Array[Vector3i]:
+static func _expanded_cells(changes: Dictionary, frame: VoxelFrame, context: VoxelFrame.EditContext, job: VoxelFrame.EditJob, surface_only := false, masks = null) -> Array[Vector3i]:
 	var cells: Array[Vector3i] = []
 	if context.axes == 0 and context.selection.is_empty():
 		if job and not job.checkpoint(0):
@@ -488,7 +498,7 @@ static func _expanded_cells(changes: Dictionary, frame: VoxelFrame, context: Vox
 		return cells
 	var occupancy := Occupancy.new()
 	occupancy.frame = frame
-	cells.assign(expand_occupied(changes, occupancy, context.axes, context.origin_twice, context.selection, job, surface_only).keys())
+	cells.assign(expand_occupied(changes, occupancy, context.axes, context.origin_twice, context.selection, job, surface_only, masks).keys())
 	return cells
 
 

@@ -33,6 +33,8 @@ var footprint_visits := 0
 var request_epoch := 0
 var cells: Array[Vector3i] = []
 var witness := {}
+var face_masks := {}
+var record_face_masks := false
 var preview_payload: VoxelPreview.SolidPayload
 var local_estimate := 0
 var candidate_count := 0
@@ -46,8 +48,9 @@ func run() -> void:
 	rng.state = sample_state
 	stage("Sampling spray", local_estimate)
 	var report := {}
-	cells = SpraySampler.sample(center, frame, context, spot_size, search_size, speed, rng, material, shape_cache, self, report, selection_index)
+	cells = SpraySampler.sample(center, frame, context, spot_size, search_size, speed, rng, material, shape_cache, self, report, selection_index, record_face_masks)
 	cells = SpraySampler.in_slice(cells, slice_axis, slice_index, slice_count)
+	face_masks = report.get("face_masks", {})
 	candidate_count = report.get("candidates", 0)
 	built_selection_index = report.get("selection_index")
 	index_builds = report.get("index_builds", 0)

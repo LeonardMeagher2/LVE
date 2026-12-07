@@ -35,6 +35,7 @@ var _stroke_existing_only := false
 
 var _stroke_erases := false
 var _stroke_faces := false
+var _stroke_clear_faces := false
 var _stroke_face := -1
 var _edit_context: VoxelFrame.EditContext
 var _job: BrushJob
@@ -86,6 +87,8 @@ class BrushJob extends VoxelFrame.EditJob:
 	var paint_faces := false
 
 	var face := -1
+
+	var faces: Array = []
 
 	var edited_frame: VoxelFrame
 
@@ -215,24 +218,34 @@ class BrushJob extends VoxelFrame.EditJob:
 
 
 	func _run_faces() -> void:
-		if face < 0:
+		if face < 0 and faces.is_empty():
 			return
-		var cells := {}
+		var dither_enabled := dither_density >= 0.0
+		var collected := {}
+		var collected_faces := {}
 		var completed := 0
+		var center_index := 0
 		for center in centers:
-			for offset: Vector3i in offsets:
+			var center_face: int = faces[center_index] if center_index < faces.size() else face
+			center_index += 1
+			var use: Array = offsets
+			if dither_enabled:
+				use = DitherMask.select_offsets(offsets, center, dither_density, edited_frame, dither_origin, center_face)
+			for offset: Vector3i in use:
 				var cell_position := center + offset
 				if edited_frame.has(cell_position):
-					cells[cell_position] = true
+					collected[cell_position] = true
+					collected_faces[cell_position] = center_face
 				completed += 1
 				if completed % 4096 == 0 and not checkpoint(completed):
 					return
 		var targets: Array = []
-		if edit_context != null:
-			targets = edit_context.expand_faces(cells, face, edited_frame, self)
+		if edit_context != null and not centers_are_final:
+			targets = edit_context.expand_faces(collected, face, edited_frame, self)
 		else:
-			for cell: Vector3i in cells:
-				targets.append([cell, face])
+			for cell: Vector3i in collected:
+				if edit_context == null or edit_context.allows(cell):
+					targets.append([cell, collected_faces[cell]])
 		if targets.is_empty() or not checkpoint(0):
 			return
 		stage("Painting faces", targets.size())
@@ -312,6 +325,14 @@ func _paints_existing() -> bool:
 
 
 func _paints_faces() -> bool:
+	return false
+
+
+func _clears_faces() -> bool:
+	return false
+
+
+func _submit_world_cursor(_center: Vector3i, _pattern: Dictionary) -> bool:
 	return false
 
 
@@ -433,6 +454,7 @@ func open_stroke() -> VoxelEditTransaction:
 	_stroke_erases = _erases()
 	_stroke_existing_only = _paints_existing() or _stroke_erases
 	_stroke_faces = _paints_faces()
+	_stroke_clear_faces = _stroke_faces and _clears_faces()
 	_stroke_face = -1
 
 
@@ -507,7 +529,7 @@ func _build_job() -> BrushJob:
 	job.shape = _stroke_shape
 	job.material = _stroke_material
 	job.paint_existing = _stroke_existing_only
-	job.erase_existing = _stroke_erases
+	job.erase_existing = _stroke_erases or _stroke_clear_faces
 	job.paint_faces = _stroke_faces
 	job.face = _stroke_face
 	job.edit_context = _edit_context
@@ -673,6 +695,9 @@ func _show_brush_shape(axis: int) -> void:
 	pattern = _cursor_pattern(pattern)
 	if _cursor_uses_world_cells():
 		var center := _last_pick.target if _last_pick != null else VoxelPicking.NONE
+		if _submit_world_cursor(center, pattern):
+			_cursor_axis = axis
+			return
 		var world := _cursor_world_cells(center, pattern)
 		$Cursor.set_brush_material(State.current_material)
 

@@ -18,13 +18,16 @@ static func threshold(cell: Vector3i, origin: Vector3i) -> int:
 	return (BAYER_2[low] << 3) + BAYER_2[high]
 
 
-static func select_offsets(offsets: Array, center: Vector3i, density: float, frame, origin: Vector3i) -> Array:
+static func select_offsets(offsets: Array, center: Vector3i, density: float, frame, origin: Vector3i, face := -1) -> Array:
 	if frame == null or offsets.is_empty():
 		return []
 	var candidates := []
 	for cell_offset: Vector3i in offsets:
 		var cell := center + cell_offset
-		if not SurfaceMask.is_exposed(frame, cell):
+		if face >= 0:
+			if not SurfaceMask.is_face_exposed(frame, cell, face):
+				continue
+		elif not SurfaceMask.is_exposed(frame, cell):
 			continue
 		candidates.append([threshold(cell, origin), cell_offset])
 	if candidates.is_empty():
@@ -54,9 +57,9 @@ static func select_offsets(offsets: Array, center: Vector3i, density: float, fra
 	return selected
 
 
-static func filter_pattern(pattern: Dictionary, center: Vector3i, density: float, frame, origin: Vector3i) -> Dictionary:
+static func filter_pattern(pattern: Dictionary, center: Vector3i, density: float, frame, origin: Vector3i, face := -1) -> Dictionary:
 	var kept := {}
-	var selected := select_offsets(pattern.keys(), center, density, frame, origin)
+	var selected := select_offsets(pattern.keys(), center, density, frame, origin, face)
 	for cell_offset: Vector3i in selected:
 		kept[cell_offset] = pattern[cell_offset]
 	return kept
