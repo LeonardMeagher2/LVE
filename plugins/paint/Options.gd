@@ -22,6 +22,8 @@ func _sync() -> void:
 		shape = _settings.BrushShape.CUBE
 	shape_buttons[shape].button_pressed = true
 	$Brush/PixelPerfect.set_pressed_no_signal(_settings.pixel_perfect)
+	$Brush/Faces.visible = tool == _settings.Tools.PAINTBRUSH
+	$Brush/Faces.set_pressed_no_signal(_settings.faces)
 	var dither := tool == _settings.Tools.DITHER
 	$Brush/DitherSeparator.visible = dither
 	$Brush/DitherDensity.visible = dither
@@ -46,6 +48,10 @@ func _on_sphere_pressed() -> void:
 
 func _on_pixel_perfect_toggled(toggled_on: bool) -> void:
 	_settings.pixel_perfect = toggled_on
+
+
+func _on_faces_toggled(toggled_on: bool) -> void:
+	_settings.faces = toggled_on
 
 
 func _on_dither_density_changed(value: float) -> void:

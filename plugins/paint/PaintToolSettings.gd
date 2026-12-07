@@ -80,6 +80,14 @@ var spray_radius: int :
 		emit_changed()
 
 
+@export var faces := false:
+	set(value):
+		if value == faces:
+			return
+		faces = value
+		emit_changed()
+
+
 func _build_pattern(brush_diameter: int, brush_shape: int) -> Dictionary:
 	return PatternJob.build_pattern(brush_diameter, brush_shape)
 
