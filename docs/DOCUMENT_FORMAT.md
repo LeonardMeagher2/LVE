@@ -185,14 +185,16 @@ Workspace changes do not mark the document as edited.
 
 Export settings support these keys.
 
-- `view`, `automatic_size`, and `frame_size`
+- `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `outline`, `outline_color`, `palette`, and `palette_size`
 - `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, `center`, and `textured`
 - `model_tag` and `sheet_tag`, with `-1` for all tags
 - `lighting` and `camera`
 
-Older files can also hold `sprite_ortho`, `unlit`, and `ao`.
+Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, and `ao`.
 The editor accepts these keys and ignores them.
+A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
+The `center` and `sprite_center` choices do not change a sampled sprite.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 

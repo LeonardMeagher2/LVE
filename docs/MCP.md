@@ -124,7 +124,7 @@ Each tool description ends with the guide topic for its workflow. The topic hold
 - `camera`: `yaw`, `pitch`, `distance`, `initial_distance`, `target` as `[x, y, z]`, and `fov` in degrees. Angles are radians. The editor uses 10 to 135 degrees. An export camera also accepts `orthographic`.
 - `lighting`: `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, `shaded`, `view_locked`, and `view_basis`. A basis is three vectors: x, y, then z.
 - `view`: `grid`, `wireframe`, `orthographic`, and `view_mode`.
-- `export`: the export tab settings. It holds `view`, `frame_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, `lighting`, and `camera`.
+- `export`: the export tab settings. It holds `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `outline`, `outline_color`, `palette`, `palette_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, `lighting`, and `camera`. The legacy `frame_size` is accepted and ignored.
 - `playing`: a boolean. A saved document with `playing` true runs its active tag when it opens.
 
 An export `lighting` entry must be complete. It needs `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`. The document stores each editor strength in the color alpha. Write `energy` and `ambient_energy` instead of an alpha value.
@@ -241,17 +241,21 @@ The server logs one line per tool call with its response bytes in `user://mcp_se
 
 ## Export
 
-`get_export_settings` reads the values the export tab uses now: the sheet view, the tile size, the tag, the normal and specular sheet choices, and the model options.
+`get_export_settings` reads the values the export tab uses now: the sheet view, the pixels per voxel, the derived tile, the tag, the normal and specular sheet choices, and the model options. It also returns the shade, outline, and palette settings.
 
-`export_model` writes a `.glb` or `.gltf` file. It accepts `center`, `tag`, `smooth_normals`, `textured`, and `unlit`. Set `textured` true to bake the full chart atlas. The default is one atlas texel per material with split geometry. It exports lit materials by default. `export_sprite_sheet` writes a PNG and optional Aseprite JSON metadata. It accepts `first_frame`, `last_frame`, `tag`, `tile_size`, `view`, `views`, `orthographic`, `center`, `metadata`, `normal`, and `specular`. `export_gif` writes an animated GIF that loops forever and uses each frame delay. It accepts `first_frame`, `last_frame`, `tag`, `tile_size`, `view`, `views`, `orthographic`, and `center`. `tag` is a tag index, and -1 uses `first_frame` and `last_frame`. `views` is the number of turntable views per frame, so 8 views over 4 frames gives 32 tiles. The sprite projection defaults to the export camera. Omit `path` on any export tool to write beside the document. An unsaved document exports to the user directory. `get_export_settings` returns the default document, model, and sprite paths.
+`export_model` writes a `.glb` or `.gltf` file. It accepts `center`, `tag`, `smooth_normals`, `textured`, and `unlit`. Set `textured` true to bake the full chart atlas. The default is one atlas texel per material with split geometry. It exports lit materials by default. `export_sprite_sheet` writes a PNG and optional Aseprite JSON metadata. It accepts `first_frame`, `last_frame`, `tag`, `pixels_per_voxel`, `tile_size`, `view`, `views`, `orthographic`, `center`, `metadata`, `normal`, `specular`, `pixel_art`, `ramp_steps`, `dither`, `outline`, `outline_color`, `palette`, and `palette_size`. `export_gif` writes an animated GIF that loops forever and uses each frame delay. It accepts the same keys without the map and metadata keys. `tag` is a tag index, and -1 uses `first_frame` and `last_frame`. `views` is the number of turntable views per frame, so 8 views over 4 frames gives 32 tiles. The sprite projection defaults to the export camera. Omit `path` on any export tool to write beside the document. An unsaved document exports to the user directory. `get_export_settings` returns the default document, model, and sprite paths.
 
-Set `normal` true to write a normal sheet beside the color sheet. The file is `<name>_normal.png`. It uses the same tile grid as the color sheet. The RGB channels hold the view-space normal in the +x, +y, +z convention. Alpha is 1 on a drawn pixel and 0 on an empty pixel. The sidecar names the file under `meta.lve.normal`.
+`pixels_per_voxel` is a whole number from 1 to 16. The tile follows from the projected content and one pixel of padding. One `k` and one anchor apply to the whole sheet, so animation frames keep a constant scale. `tile_size` is a legacy fixed tile. It overrides `pixels_per_voxel` and derives `k = max(1, floor(tile_size / span))`. `sprite_center` and `center` do not change a sampled sprite.
+
+`pixel_art` true quantises the shading into `ramp_steps` steps. False uses smooth shading. `dither` dithers between the two nearest steps. `outline` draws a one-pixel outline in `outline_color`. `palette` true quantises the sheet to the document palette, up to `palette_size` colors. All of these default to the export tab value.
+
+Every view uses a CPU voxel sample. The axis views are parallel projections on an integer pixel grid. The isometric view uses the two-to-one pixel projection. Only a 90 degree turntable turn keeps the grid exact. The map sheets and the GIF also work headless.
+
+Set `normal` true to write a normal sheet beside the color sheet. The file is `<name>_normal.png`. It uses the same tile grid as the color sheet. The RGB channels hold the view-space normal in the +x, +y, +z convention. Alpha is 1 on a sampled face and 0 on an empty pixel. The outline has no normal. The sidecar names the file under `meta.lve.normal`.
 
 Set `specular` true to write a specular sheet. The file is `<name>_specular.png`. The RGB channels hold the metallic mask. The alpha channel holds shininess, which is `1 - roughness`. Set the `CanvasTexture.specular_shininess` value below 1 to enable the map. The sidecar names the file under `meta.lve.specular`. The color sheet keeps the baked lighting. In the editor, the Light toggle enables both the normal and specular sheets. The Specular value button changes only the preview light strength. `get_export_settings` reports that preview value as `specular_intensity`. The exported sheet keeps the full mask. A GIF holds color frames only.
 
 Pass a key only when the call needs a value that differs from the export tab. The call does not change the document or the saved export settings. Every export tool returns the resolved path and the resolved values.
-
-The sheet and the GIF need a visible editor window. A headless run returns an unavailable error.
 
 ## Editing rules
 

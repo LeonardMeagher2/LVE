@@ -20,7 +20,7 @@ Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads
 | Fill and wand | `FillTool.handle_input`, `WandSelectTool.handle_input` | `search_region`, `apply_change_set`, `build_outline` |
 | Terrain drag | `TerrainTool.handle_input` | `terrain_sample_map`, `terrain_surface_batch`, `terrain_surface_along`, `terrain_collect_steps`, `terrain_build_steps`, `terrain_smooth_fields` |
 | Outline and picking | `SelectionPlugin._on_selection_changed`, `VoxelPicking.start_pick` | `build_outline`, `ray_voxel` |
-| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_greedy`, `assign_uvs`, both `gif_*` kernels |
+| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_greedy`, `assign_uvs`, `sprite_sample`, both `gif_*` kernels |
 | Undo and redo | `State.undo`, `State.redo` | none on the restore path |
 
 ---
@@ -311,9 +311,11 @@ flowchart TD
 
 ## 5. Export
 
-Three exporters share the kernels. The GLTF path builds a blocky mesh for each frame in C++ and projects it into an atlas. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
+Three exporters share the kernels. The GLTF path builds a blocky mesh for each frame in C++ and projects it into an atlas. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF sample the voxels on the CPU. `PixelSprites` builds one ray for each output pixel. `sprite_sample` marches the frame and returns the color, the entry face, the depth, and the material of each pixel. No viewport, mesher, or GPU is involved, so the sprite export works headless.
 
 The turntable count comes from the sheet settings. With the turntable off, `ExportPlugin._view_count` returns 1. With it on, `_view_count` clamps the count to `MIN_VIEWS` 2 through `MAX_VIEWS` 64. The sprite sheet and the GIF read `views` from the settings dictionary and reject only a count below 1.
+
+`sprite_center` and `center` do not change a sampled sprite. The tile follows the content bounds, so a translation of the model does not move the sample.
 
 ### 5.1 GLTF
 
@@ -345,30 +347,40 @@ The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs
 
 When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by its face material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
-### 5.2 GIF
+### 5.2 Sprite sheet and GIF
 
 ```mermaid
 flowchart TD
   classDef native fill:#123f63,stroke:#08283f,color:#ffffff
 
-  IN["ExportPlugin.export_gif_settings"] --> RS["ExportPlugin._sheet_render_settings"]
-  RS --> RF["ExportPlugin._render_gif_frames"]
-  RF --> VR["VoxelRenderer over a SubViewport"]
-  VR --> IMG["viewport texture get_image"]
-  IMG --> FIT["ExportPlugin._fit_frames"]
-  FIT --> PAL["ExportPalette.adaptive_colors"]
-  PAL --> ENC["GifEncoder.new"]
+  IN["ExportPlugin.export_sprite_sheet_settings"] --> PLAN["ExportPlugin._sprite_plan"]
+  PLAN --> POSES["PixelSprites.poses"]
+  PLAN --> BOX["PixelSprites.content_box"]
+  PLAN --> RAYS["PixelSprites.build_rays"]
+  PLAN --> LAYOUT["ExportPlugin.sheet_layout_tiles"]
+  IN --> RS["ExportPlugin._render_sheet"]
+  RS --> SMP["PixelSprites.sample"]:::native
+  RS --> OUT["PixelSprites.outline"]
+  RS --> NORM["PixelSprites.normal_image"]
+  RS --> SPEC["PixelSprites.specular_image"]
+  RS -- "tiles" --> SIG["ExportPalette.adaptive_colors"]
+  SIG --> ENC["GifEncoder.new"]
   ENC --> FRAME["GifEncoder.add_frame"]
-  FRAME --> IDX["GifEncoder._index_image"]
-  IDX --> KIDX["LVENativeKernels.gif_index_image"]:::native
+  FRAME --> IDX["LVENativeKernels.gif_index_image"]:::native
   FRAME --> WRITE["GifEncoder._write_frame"]
   WRITE --> LZW["GifEncoder.lzw_encode"]
   LZW --> KLZW["LVENativeKernels.gif_lzw_encode"]:::native
-  RF -- "no error" --> FIN["GifEncoder.finish"]
+  ENC -- "no error" --> FIN["GifEncoder.finish"]
   FIN --> FILE["ExportPlugin.export_gif_settings writes the file"]
 ```
 
-Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file.
+`_sprite_plan` owns one `k` and one anchor for the whole sheet. It builds a pose for each turntable angle. The content box comes from the document bounds, so every frame shares the same anchor. The tile is the largest content box plus one pixel of padding on each side. An explicit `tile_size` overrides the derived tile and derives `k = max(1, floor(tile_size / span))`.
+
+Each axis pose is a parallel projection. The isometric pose is the two-to-one pixel projection, not a camera. Only a 90 degree turntable turn keeps a voxel corner on a pixel boundary. The current view reads the model camera transform, so a perspective camera gives one ray direction for each pixel.
+
+`sprite_sample` returns the RGBA bytes, the entry face, the depth, the material row, and the material table. It stops at the first cell whose material alpha is one, so a translucent cell passes the ray. Its shade steps run from the ambient value to white. The GDScript passes then add the outline, threshold the alpha, and quantise to the document palette. The normal sheet encodes the view-space face normal. The specular sheet holds the material metallic and shininess.
+
+Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file. `sprite_sampling` checks the sampled pixels, the projections, the palette, the layout, and the byte-for-byte repeat.
 
 ---
 
