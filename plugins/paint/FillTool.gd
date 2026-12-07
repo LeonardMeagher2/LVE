@@ -328,6 +328,17 @@ func _paints_faces() -> bool:
 	return true
 
 
+func pick_drag(request: PickRequest) -> PickResult:
+	return VoxelPicking.start_pick(request.origin, request.direction, request.frame, request.forward, State.slice_enabled)
+
+
+func _pick_drag(origin: Vector3, dir: Vector3) -> PickResult:
+	var pick := super._pick_drag(origin, dir)
+	if _paints_faces() and pick.hit != VoxelPicking.NONE:
+		_stroke_face = _pick_face(pick)
+	return pick
+
+
 func _pick_face(pick: PickResult) -> int:
 	if not _paints_faces() or pick.hit == VoxelPicking.NONE:
 		return -1
