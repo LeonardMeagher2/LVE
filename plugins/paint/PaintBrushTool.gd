@@ -1,7 +1,8 @@
 extends "res://plugins/brush/StrokeTool.gd"
 
 
-const VoxelPreviewScript := preload("res://Globals/Rendering/VoxelPreview.gd")
+const FacePreviewScript := preload("res://plugins/paint/FacePreview.gd")
+
 const VoxelBrushSize := preload("res://Globals/State/Tools/VoxelBrushSize.gd")
 
 
@@ -18,14 +19,6 @@ var _preview_job: SurfacePreviewJob = null
 var _retired_preview_jobs: Array[SurfacePreviewJob] = []
 
 var last_preview_inline := true
-
-
-var last_face_preview_fallback := false
-
-
-var _last_world := {}
-
-var _last_world_frame: VoxelFrame
 
 
 class SurfacePreviewJob extends VoxelFrame.EditJob:
@@ -46,7 +39,7 @@ class SurfacePreviewJob extends VoxelFrame.EditJob:
 
 	var key: Array = []
 
-	var payload = null
+	var quads = null
 
 
 	func run() -> void:
@@ -58,20 +51,16 @@ class SurfacePreviewJob extends VoxelFrame.EditJob:
 		var targets := context.expand_faces(cells, face, frame, self)
 		if not checkpoint(0) or targets.is_empty():
 			return
-		var cell_materials := {}
-		var faces := {}
-		for target: Array in targets:
-			var target_cell: Vector3i = target[0]
-			if not frame.has(target_cell):
-				continue
-			cell_materials[target_cell] = frame.get_material(target_cell)
-			if not clear_faces:
-				faces[target_cell] = {target[1]: material}
-		payload = VoxelPreviewScript.build_face_payload(cell_materials, faces)
+		quads = FacePreviewScript.build_quads(targets, self)
 
 
 func _init() -> void:
 	_settings = preload("./PaintSettings.tres")
+
+
+func _ready() -> void:
+	super._ready()
+	$Cursor.hide()
 
 
 func _process(delta: float) -> void:
@@ -88,8 +77,6 @@ func _notification(what: int) -> void:
 func _exit_tree() -> void:
 	_teardown_surface_preview()
 	_preview_key = []
-	_last_world = {}
-	_last_world_frame = null
 	super._exit_tree()
 
 
@@ -154,23 +141,14 @@ func _show_face_cursor(center: Vector3i, pattern: Dictionary) -> void:
 	if frame == null or context == null:
 		_clear_face_cursor()
 		return
-	var key := _preview_key_for(center)
-	if key != _preview_key:
-		_preview_key = key
+	_preview_key = _preview_key_for(center)
 	var estimate := pattern.size() * _symmetry_mask_count(context.axes)
 	last_preview_inline = estimate <= INLINE_SURFACE_PREVIEW_LIMIT
 	if not last_preview_inline:
 		_request_surface_preview(center, pattern, frame, context)
 		return
 	var targets := _face_targets(center, pattern, frame, context, face)
-	var world := {}
-	for target: Array in targets:
-		world[target[0]] = true
-	world.make_read_only()
-	_last_world = world
-	_last_world_frame = frame
-	last_face_preview_fallback = targets.is_empty()
-	_install_face_targets(targets, frame)
+	_install_face_quads(FacePreviewScript.build_quads(targets), _preview_clears_face(), State.current_material)
 
 
 func _face_targets(center: Vector3i, pattern: Dictionary, frame: VoxelFrame, context: VoxelFrame.EditContext, face: int) -> Array:
@@ -180,32 +158,12 @@ func _face_targets(center: Vector3i, pattern: Dictionary, frame: VoxelFrame, con
 	return context.expand_faces(cells, face, frame, null)
 
 
-func _install_face_targets(targets: Array, frame: VoxelFrame) -> void:
-	var cell_materials := {}
-	var faces := {}
-	var clear := _preview_clears_face()
-	var material := State.current_material
-	for target: Array in targets:
-		var cell: Vector3i = target[0]
-		if not frame.has(cell):
-			continue
-		cell_materials[cell] = frame.get_material(cell)
-		if not clear:
-			faces[cell] = {target[1]: material}
-	if cell_materials.is_empty():
-		_clear_face_cursor()
-		return
-	var payload := VoxelPreviewScript.build_face_payload(cell_materials, faces)
-	$Cursor.set_brush_material(material)
-	$Cursor.mirrors_enabled = false
-	position = Vector3.ZERO
-	$Cursor.submit_prepared(payload)
+func _install_face_quads(quads, clear: bool, material: PackedFloat32Array) -> void:
+	$FacePreview.show_quads(quads, material, clear)
 
 
 func _clear_face_cursor() -> void:
-	_last_world = {}
-	_last_world_frame = null
-	$Cursor.show_selection(null)
+	$FacePreview.hide_preview()
 
 
 func update_visual(pick: PickResult) -> void:
@@ -227,8 +185,6 @@ func _on_color_changed(color: Color) -> void:
 func _on_history_changed() -> void:
 	_cancel_surface_preview()
 	_preview_key = []
-	_last_world = {}
-	_last_world_frame = null
 	_cursor_axis = -1
 	super._on_history_changed()
 	if _edit == null and _last_pick != null:
@@ -261,6 +217,7 @@ func _preview_key_for(target: Vector3i) -> Array:
 		context.bounded_axes, context.bounds_min, context.bounds_max,
 		selection_revision, size,
 		_preview_face(), State.current_material, _preview_clears_face(),
+		_settings.pattern(),
 	]
 
 
@@ -305,16 +262,10 @@ func _pump_surface_preview() -> void:
 	job.worker_task_id = -1
 	_preview_job = null
 	if job.checkpoint(0) and job.key == _preview_key:
-		if job.payload != null:
-			$Cursor.submit_prepared(job.payload)
-			_last_world = job.payload.spots
-			_last_world_frame = _current_preview_frame()
-			last_face_preview_fallback = false
+		if job.quads != null and not job.quads.vertices.is_empty():
+			_install_face_quads(job.quads, job.clear_faces, job.material)
 		else:
-			$Cursor.show_selection(null)
-			_last_world = {}
-			_last_world_frame = _current_preview_frame()
-			last_face_preview_fallback = job.face >= 0
+			_clear_face_cursor()
 	_start_surface_preview()
 
 
