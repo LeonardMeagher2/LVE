@@ -6,6 +6,8 @@ const APPLY_SLICE_MIN := 64
 const APPLY_SLICE_MAX := 512
 const NOTIFY_MIN_FRAMES := 3
 const NOTIFY_MIN_INTERVAL_US := 20000
+const CELL_INLINE_LIMIT := 4096
+const FACE_INLINE_LIMIT := 2048
 const SurfaceMask := preload("res://Globals/State/Tools/SurfaceMask.gd")
 
 var _settings := preload("./PaintSettings.tres")
@@ -39,6 +41,8 @@ class FillJob extends VoxelFrame.EditJob:
 	var apply_changes := true
 	var matching_cells := {}
 	var batch_queue: VoxelRegionSearch.BatchQueue
+	var _face_links: Array = []
+	var prepared_chunks := {}
 
 	func run() -> void:
 		if face >= 0:
@@ -69,66 +73,113 @@ class FillJob extends VoxelFrame.EditJob:
 		stage("Finding connected faces" if connected else "Finding matching faces", -1 if connected else source_frame.count())
 		var face_material := source_frame.face_material(seed_cell, face)
 		var field := build_face_field(face_material)
-		if field == null or not checkpoint(0):
+		if field.is_empty():
 			return
+		stage("Searching faces", field.size())
 		var changes := {}
 		var stream: Callable = Callable(self, "_stream_face_batch") if batch_queue != null else Callable()
+		if not search_faces(field, changes, stream):
+			return
+		if not apply_changes:
+			return
+		stage("Applying fill", changes.size())
+		changed_chunks = write_faces(changes.keys(), source_frame)
+
+	func build_face_field(face_material: PackedFloat32Array) -> Dictionary:
+		var field := {}
 		var slice_axis := edit_context.slice_axis if edit_context else -1
 		var slice_index := edit_context.slice_index if edit_context else 0
 		var slice_count := edit_context.slice_count if edit_context else 1
-		if not VoxelRegionSearch.find(changes, field, seed_cell, face_material, connected, true, selection_mask, self, stream, slice_axis, slice_index, slice_count):
-			return
-		matching_cells = changes
-		if apply_changes:
-			stage("Applying fill", changes.size())
-			changed_chunks = write_faces(changes.keys(), source_frame)
-
-	func build_face_field(face_material: PackedFloat32Array) -> VoxelFrame:
-		var axis := face >> 1
-		var layer := seed_cell[axis]
-		var layer_chunk := layer >> VoxelFrame.CHUNK_SHIFT
-		var local_layer := layer & (VoxelFrame.CHUNK_SIZE - 1)
-		var cells := {}
 		var completed := 0
 		for chunk: VoxelFrame.Chunk in source_frame.chunks.values():
-			if chunk.location[axis] != layer_chunk:
-				continue
-			var first_axis := 0 if axis != 0 else 1
-			var second_axis := 2 if axis != 2 else 1
-			var origin := chunk.origin()
-			for first in VoxelFrame.CHUNK_SIZE:
-				for second in VoxelFrame.CHUNK_SIZE:
-					var local := Vector3i.ZERO
-					local[axis] = local_layer
-					local[first_axis] = first
-					local[second_axis] = second
-					var slot := VoxelFrame.Chunk.cell_slot(local)
-					var base_id := chunk.cell_id_at_slot(slot)
-					if base_id == 0:
+			for cell_position: Vector3i in chunk.world_cells():
+				completed += 1
+				if completed % 1024 == 0 and not checkpoint(completed):
+					return {}
+				if edit_context != null and not edit_context.allows(cell_position):
+					continue
+				for face_index in VoxelFrame.FACE_SLOTS:
+					if not SurfaceMask.is_face_exposed(source_frame, cell_position, face_index, slice_axis, slice_index, slice_count):
 						continue
-					var override_id: int = chunk.face_materials.get(slot * VoxelFrame.FACE_SLOTS + face, 0)
-					var effective: int = override_id if override_id > 0 else base_id
-					if not chunk.id_matches_material(effective, face_material):
+					if not chunk.id_matches_material(chunk.face_material_id(cell_position, face_index), face_material):
 						continue
-					var cell_position := origin + local
-					if not SurfaceMask.is_face_exposed(source_frame, cell_position, face):
-						continue
-					cells[cell_position] = face_material
-					completed += 1
-					if completed % 4096 == 0 and not checkpoint(completed):
-						return null
-		if cells.is_empty():
-			return null
-		var field := VoxelFrame.new()
-		field.set_cells(cells)
+					field[Vector4i(cell_position.x, cell_position.y, cell_position.z, face_index)] = true
 		return field
 
-	func write_faces(cells: Array, target: VoxelFrame) -> Array[Vector3i]:
-		var targets := _face_targets(cells)
+	func search_faces(field: Dictionary, result: Dictionary, stream: Callable) -> bool:
+		var streaming := stream.is_valid()
+		if not connected:
+			var batch: Array = []
+			for key in field.keys():
+				if streaming:
+					batch.append(key)
+					if batch.size() >= VoxelRegionSearch.STREAM_BATCH:
+						stream.call(batch)
+						batch = []
+				else:
+					result[key] = true
+			if streaming and not batch.is_empty():
+				stream.call(batch)
+			return true
+		var start := Vector4i(seed_cell.x, seed_cell.y, seed_cell.z, face)
+		if not field.has(start):
+			return true
+		var links := face_links()
+		var queue: Array = [start]
+		field.erase(start)
+		var batch: Array = []
+		var head := 0
+		while head < queue.size():
+			var key: Vector4i = queue[head]
+			head += 1
+			if streaming:
+				batch.append(key)
+				if batch.size() >= VoxelRegionSearch.STREAM_BATCH:
+					stream.call(batch)
+					batch = []
+			else:
+				result[key] = true
+			if head % 2048 == 0 and not checkpoint(head):
+				return false
+			for link: Array in links[key.w]:
+				var step: Vector3i = link[0]
+				var next_key := Vector4i(key.x + step.x, key.y + step.y, key.z + step.z, link[1])
+				if field.has(next_key):
+					field.erase(next_key)
+					queue.append(next_key)
+		if streaming and not batch.is_empty():
+			stream.call(batch)
+		return true
+
+	func face_links() -> Array:
+		if not _face_links.is_empty():
+			return _face_links
+		for face_index in VoxelFrame.FACE_SLOTS:
+			var axis := face_index >> 1
+			var normal := Vector3i.ZERO
+			normal[axis] = 1 if (face_index & 1) == 1 else -1
+			var links: Array = []
+			for edge_axis in 3:
+				if edge_axis == axis:
+					continue
+				for direction in [-1, 1]:
+					var step := Vector3i.ZERO
+					step[edge_axis] = direction
+					links.append([step, face_index])
+					links.append([Vector3i.ZERO, edge_axis * 2 + (1 if direction > 0 else 0)])
+					links.append([step + normal, edge_axis * 2 + (1 if direction < 0 else 0)])
+			_face_links.append(links)
+		return _face_links
+
+	func write_faces(keys: Array, target: VoxelFrame) -> Array[Vector3i]:
+		var targets := _face_targets(keys)
 		var prepared := {}
 		for pair: Array in targets:
 			prepared[VoxelFrame.chunk_position(pair[0])] = true
 		for location: Vector3i in prepared:
+			if prepared_chunks.has(location):
+				continue
+			prepared_chunks[location] = true
 			target.compact_materials(location)
 		var touched := {}
 		var completed := 0
@@ -147,17 +198,25 @@ class FillJob extends VoxelFrame.EditJob:
 		chunks.assign(touched.keys())
 		return chunks
 
-	func _face_targets(cells: Array) -> Array:
+	func _face_targets(keys: Array) -> Array:
 		if edit_context == null or (edit_context.axes == 0 and edit_context.is_identity()):
 			var pairs: Array = []
-			for cell_position: Vector3i in cells:
+			for key in keys:
+				var cell_position := Vector3i(key.x, key.y, key.z)
 				if source_frame.has(cell_position):
-					pairs.append([cell_position, face])
+					pairs.append([cell_position, key.w])
 			return pairs
-		var field := {}
-		for cell_position: Vector3i in cells:
-			field[cell_position] = true
-		return edit_context.expand_faces(field, face, source_frame, self)
+		var seen := {}
+		var pairs: Array = []
+		for key in keys:
+			var cell_position := Vector3i(key.x, key.y, key.z)
+			for pair: Array in edit_context.expand_faces({cell_position: true}, key.w, source_frame, self):
+				var mirrored := Vector4i(pair[0].x, pair[0].y, pair[0].z, pair[1])
+				if seen.has(mirrored):
+					continue
+				seen[mirrored] = true
+				pairs.append([pair[0], pair[1]])
+		return pairs
 
 	func _stream_batch(cells: Array[Vector3i]) -> void:
 		var expanded := {}
@@ -167,10 +226,12 @@ class FillJob extends VoxelFrame.EditJob:
 		if not batch_queue.push(expanded):
 			cancel()
 
-	func _stream_face_batch(cells: Array[Vector3i]) -> void:
+	func _stream_face_batch(keys: Array) -> void:
 		var batch := {}
-		for cell_position in cells:
-			batch[cell_position] = true
+		for key in keys:
+			batch[key] = true
+		if batch.is_empty():
+			return
 		if not batch_queue.push(batch):
 			cancel()
 
@@ -264,12 +325,14 @@ func _enqueue_seed(seed_cell: Vector3i, face := -1) -> void:
 
 
 func _paints_faces() -> bool:
-	return _settings.faces and not State.slice_enabled
+	return _settings.faces
 
 
 func _pick_face(pick: PickResult) -> int:
 	if not _paints_faces() or pick.hit == VoxelPicking.NONE:
 		return -1
+	if pick.entry == Vector3i.ZERO:
+		return VoxelFrame.face_index(Vector3i(VoxelPicking.slice_plane().normal))
 	return VoxelFrame.face_index(pick.entry)
 
 
@@ -279,8 +342,9 @@ func _queue_seed(seed_cell: Vector3i, face := -1) -> void:
 	var frame := State.get_current_voxel_frame()
 	var chunk: VoxelFrame.Chunk = frame.chunks.get(VoxelFrame.chunk_position(seed_cell))
 	var replacement := _replacement_material if _stroke_active else State.current_material
+	var slice_axis := State.floor_axis if State.slice_enabled else -1
 	if face >= 0:
-		if not SurfaceMask.is_face_exposed(frame, seed_cell, face) or frame.face_material(seed_cell, face) == replacement:
+		if not SurfaceMask.is_face_exposed(frame, seed_cell, face, slice_axis, State.slice_first(), State.slice_count()) or frame.face_material(seed_cell, face) == replacement:
 			return
 	elif chunk.matches(seed_cell, replacement):
 		return
@@ -322,7 +386,10 @@ func _process_seeds() -> void:
 			continue
 		var chunk: VoxelFrame.Chunk = _source_frame.chunks.get(VoxelFrame.chunk_position(seed_cell))
 		if seed_face >= 0:
-			if not SurfaceMask.is_face_exposed(_source_frame, seed_cell, seed_face) or _source_frame.face_material(seed_cell, seed_face) == _replacement_material:
+			var seed_slice_axis := _edit.edit_context.slice_axis if _edit else -1
+			var seed_slice_index := _edit.edit_context.slice_index if _edit else 0
+			var seed_slice_count := _edit.edit_context.slice_count if _edit else 1
+			if not SurfaceMask.is_face_exposed(_source_frame, seed_cell, seed_face, seed_slice_axis, seed_slice_index, seed_slice_count) or _source_frame.face_material(seed_cell, seed_face) == _replacement_material:
 				continue
 		elif chunk.matches(seed_cell, _replacement_material):
 			continue
@@ -335,7 +402,8 @@ func _process_seeds() -> void:
 		search_job.target_material = _source_frame.face_material(seed_cell, seed_face) if seed_face >= 0 else _source_frame.get_material(seed_cell)
 		search_job.connected = _stroke_connected
 		search_job.replacement_material = _replacement_material
-		if search_job.estimate_work(search_job.source_frame.count()) <= 4096:
+		var inline_limit := FACE_INLINE_LIMIT if seed_face >= 0 else CELL_INLINE_LIMIT
+		if search_job.estimate_work(search_job.source_frame.count()) <= inline_limit:
 			search_job.run()
 			if not _fill_current(fill_revision):
 				break
@@ -406,9 +474,9 @@ func _apply_fill_slice(keys: Array, start: int, end: int, search_job: FillJob, f
 func _apply_face_slice(keys: Array, start: int, end: int, search_job: FillJob, fill_revision: int) -> bool:
 	if not _fill_current(fill_revision):
 		return false
-	var cells := keys.slice(start, end)
+	var faces := keys.slice(start, end)
 	var slice_started_us := Time.get_ticks_usec()
-	_mark_changed(search_job.write_faces(cells, _source_frame))
+	_mark_changed(search_job.write_faces(faces, _source_frame))
 	_retune_slice(end - start, Time.get_ticks_usec() - slice_started_us)
 	return true
 

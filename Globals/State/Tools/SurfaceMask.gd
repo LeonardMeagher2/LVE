@@ -20,9 +20,12 @@ static func is_exposed(frame, cell: Vector3i) -> bool:
 	return false
 
 
-static func is_face_exposed(frame, cell: Vector3i, face: int) -> bool:
+static func is_face_exposed(frame, cell: Vector3i, face: int, slice_axis := -1, slice_index := 0, slice_count := 1) -> bool:
 	if face < 0 or face >= NEIGHBORS.size():
 		return false
 	if not frame.has(cell):
 		return false
-	return not frame.has(cell + NEIGHBORS[face])
+	var neighbor: Vector3i = cell + NEIGHBORS[face]
+	if slice_axis >= 0 and (neighbor[slice_axis] < slice_index or neighbor[slice_axis] >= slice_index + slice_count):
+		return true
+	return not frame.has(neighbor)
