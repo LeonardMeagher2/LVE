@@ -42,6 +42,15 @@ func _run() -> void:
 				State.document.set_cell(0, Vector3i(x, 1, z), brick)
 		State.document.set_cell(0, Vector3i(4, 1, 4), steel)
 		State.document.set_cell(0, Vector3i(4, 2, 4), steel)
+		State.document.lighting_settings = {
+			"basis": _lighting(Vector3(1.0, 2.0, 3.0)).basis,
+			"color": Color(1.0, 0.86, 0.7, 1.0),
+			"ambient_color": Color(0.10, 0.12, 0.18, 1.0),
+			"shadows": false,
+			"shaded": true,
+			"view_locked": false,
+			"view_basis": Basis.IDENTITY,
+		}
 		State.frames_changed.emit()
 		expect(State.document.bounds().size == Vector3(5, 3, 5), "the sample model spans five by three by five cells")
 	)
@@ -62,10 +71,9 @@ func _run() -> void:
 		"metadata": false,
 		"normal": false,
 		"specular": false,
-		"lighting": _lighting(Vector3(1.0, 2.0, 3.0)),
 	}
-	await _save(exporter, "front.png", base, {"view": "front", "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
-	await _save(exporter, "top.png", base, {"view": "top", "lighting": _lighting(Vector3(0.0, 1.0, 0.0))})
+	await _save(exporter, "front.png", base, {"view": "front"})
+	await _save(exporter, "top.png", base, {"view": "top"})
 	await _save(exporter, "isometric.png", base, {"view": "isometric"})
 	step("When the +Y face of one step cell is painted", func():
 		State.get_voxel_frame(0).set_face_material(Vector3i(2, 1, 2), 3, VoxelFrame.material(Color8(240, 210, 90)))

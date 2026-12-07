@@ -22,6 +22,7 @@ func _ready() -> void:
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
 	test("the preview caps a large tile", _preview_cap, "preview_cap")
+	test("the view lighting flag starts on and locks the light controls", _view_lighting_flag, "view_lighting_flag")
 
 
 func _run() -> void:
@@ -444,6 +445,7 @@ func _shading_swap() -> void:
 		State.frames_changed.emit()
 		State.document_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._model.get_node("LightingRow/UseViewLighting").button_pressed = false
 	)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -556,6 +558,38 @@ func _preview_cap() -> void:
 		var export_plan: Dictionary = exporter._sprite_plan("isometric", 1, exporter._sprite_frames(), exporter._sprite_settings())
 		var export_tile: Vector2i = export_plan.tile
 		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _view_lighting_flag() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a new document in the Export tab", func():
+		exporter._restore_export_settings()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+	)
+	step("Then the view lighting box starts checked and the light controls are locked", func():
+		expect(exporter._model.get_node("LightingRow/UseViewLighting").button_pressed, "the view lighting box starts checked")
+		expect(bool(exporter.current_export_settings().sprite.use_view_lighting), "the settings report the view lighting")
+		for path in ["%LightColor", "%AmbientColor", "%Shadows", "%Shaded", "%LockView", "%Reset"]:
+			expect(exporter._model_scene.get_node(path).disabled, "the %s control is locked" % path)
+	)
+	step("When the user unchecks the box", func():
+		exporter._model.get_node("LightingRow/UseViewLighting").button_pressed = false
+	)
+	step("Then the light controls enable", func():
+		expect(not exporter._model_scene.get_node("%LightColor").disabled, "the light color enables")
+		expect(not exporter._model_scene.get_node("%Shaded").disabled, "the shaded control enables")
+		expect(not bool(exporter.current_export_settings().sprite.use_view_lighting), "the settings report the export lighting")
+	)
+	step("When an old document has no flag", func():
+		State.document.export_settings.erase("use_view_lighting")
+		exporter._restore_export_settings()
+		exporter._sync()
+	)
+	step("Then the view lighting returns", func():
+		expect(exporter._model.get_node("LightingRow/UseViewLighting").button_pressed, "an old document uses the view lighting")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 

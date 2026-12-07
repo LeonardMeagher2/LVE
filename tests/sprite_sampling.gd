@@ -26,6 +26,7 @@ func _ready() -> void:
 	test("a red light and a blue ambient reach the sample", _light_color_run, "light_color")
 	test("light energy scales the lit face", _energy_run, "light_energy")
 	test("emission adds to the shaded color", _emission_run, "emission")
+	test("the sprite follows the view light until the flag is off", _view_lighting_run, "view_lighting")
 
 
 func before_test() -> void:
@@ -63,6 +64,8 @@ func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient 
 		"ambient_energy": ambient_energy,
 		"shadows": false,
 		"shaded": true,
+		"view_locked": false,
+		"view_basis": Basis.IDENTITY,
 	}
 
 
@@ -80,6 +83,7 @@ func _settings(overrides: Dictionary) -> Dictionary:
 		"outline_color": Color(0.0, 0.0, 0.0, 1.0),
 		"palette": false,
 		"palette_size": 32,
+		"use_view_lighting": false,
 		"metadata": false,
 		"normal": false,
 		"specular": false,
@@ -501,6 +505,53 @@ func _emission_run() -> void:
 		var pixel: Color = result.image.get_pixel(2, 2)
 		expect(pixel.r8 == 51 and pixel.g8 == 0 and pixel.b8 == 0, "the emission color is the whole shade")
 	)
+
+
+func _view_lighting_run() -> void:
+	step("Given a red view light and a blue export light", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.document.lighting_settings = _document_lighting(_lighting(Vector3.RIGHT, Color(1.0, 0.0, 0.0)))
+		State.frames_changed.emit()
+	)
+	var on: Dictionary = await _export("view_light_on", {"view": "right", "lighting": _lighting(Vector3.RIGHT, Color(0.0, 0.0, 1.0)), "use_view_lighting": true})
+	var off: Dictionary = await _export("view_light_off", {"view": "right", "lighting": _lighting(Vector3.RIGHT, Color(0.0, 0.0, 1.0)), "use_view_lighting": false})
+	step("Then the flag selects the view light or the export light", func():
+		expect(int(on.error) == OK and on.image != null, "the view light sheet exports")
+		expect(int(off.error) == OK and off.image != null, "the export light sheet exports")
+		if on.image == null or off.image == null:
+			return
+		var lit: Color = on.image.get_pixel(2, 2)
+		expect(lit.r8 == 255 and lit.g8 == 0 and lit.b8 == 0, "the sprite uses the red view light")
+		var blue: Color = off.image.get_pixel(2, 2)
+		expect(blue.r8 == 0 and blue.g8 == 0 and blue.b8 == 255, "the sprite uses the blue export light")
+	)
+	step("When the view light changes to green", func():
+		State.document.lighting_settings = _document_lighting(_lighting(Vector3.RIGHT, Color(0.0, 1.0, 0.0)))
+	)
+	var changed: Dictionary = await _export("view_light_changed", {"view": "right", "use_view_lighting": true})
+	step("Then the next sprite uses the new view light", func():
+		expect(int(changed.error) == OK and changed.image != null, "the changed sheet exports")
+		if changed.image == null:
+			return
+		var pixel: Color = changed.image.get_pixel(2, 2)
+		expect(pixel.r8 == 0 and pixel.g8 == 255 and pixel.b8 == 0, "the sprite reads the view light at render time")
+	)
+
+
+func _document_lighting(lighting: Dictionary) -> Dictionary:
+	var color: Color = lighting.color
+	color.a = float(lighting.energy)
+	var ambient: Color = lighting.ambient_color
+	ambient.a = float(lighting.ambient_energy)
+	return {
+		"basis": lighting.basis,
+		"color": color,
+		"ambient_color": ambient,
+		"shadows": lighting.shadows,
+		"shaded": lighting.shaded,
+		"view_locked": lighting.view_locked,
+		"view_basis": lighting.view_basis,
+	}
 
 
 func _colors(image: Image) -> Dictionary:

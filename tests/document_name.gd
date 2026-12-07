@@ -41,6 +41,7 @@ func _run() -> void:
 		exporter._model_camera._target = Vector3(2, 3, 4)
 		exporter._model_camera.is_orthogonal = true
 		exporter._model_camera._update()
+		exporter._model.get_node("LightingRow/UseViewLighting").button_pressed = false
 		exporter._model_scene.get_node("%LightColor").color_changed.emit(Color(0, 0, 1))
 		var export_lighting: Dictionary = exporter._model_scene.get_lighting_settings()
 		export_lighting.basis = export_light_basis
