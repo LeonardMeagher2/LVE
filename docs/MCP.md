@@ -127,7 +127,7 @@ Each tool description ends with the guide topic for its workflow. The topic hold
 - `export`: the export tab settings. It holds `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `palette`, `palette_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, and `camera`. The legacy `frame_size` is accepted and ignored.
 - `playing`: a boolean. A saved document with `playing` true runs its active tag when it opens.
 
-The export tab has no separate light. The sprite and the model preview use the `lighting` section, or the live editor viewport when that section is empty. The document stores each editor strength in the color alpha.
+The export tab has no separate light. The sprite and the model preview use the `lighting` section, or the live editor viewport when that section is empty. The environment panel in either viewport edits this same light. The document stores each editor strength in the color alpha.
 
 The active editor applies the change to the viewport and the export tab. It applies the camera and view before the lighting, so a view-locked light keeps the requested values.
 
@@ -249,7 +249,7 @@ The server logs one line per tool call with its response bytes in `user://mcp_se
 
 `pixel_art` true quantises the shading into `ramp_steps` steps. False uses smooth shading. `dither` dithers between the two nearest steps. `palette` true quantises the sheet to the document palette, up to `palette_size` colors. All of these default to the export tab value.
 
-The sprite and the model preview use the document view lighting. They read `State.document.lighting_settings` at render time. When that light is empty, they use the live editor viewport. There is no export light.
+The sprite and the model preview use the document view lighting. They read `State.document.lighting_settings` at render time. When that light is empty, they use the live editor viewport. The environment panel in either viewport edits this same light. There is no export light.
 
 Every view uses a CPU voxel sample. The axis views are parallel projections on an integer pixel grid. The isometric view uses the two-to-one pixel projection. Only a 90 degree turntable turn keeps the grid exact. The map sheets and the GIF also work headless.
 
