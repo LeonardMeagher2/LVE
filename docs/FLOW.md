@@ -112,7 +112,7 @@ The surface job runs on a worker thread. `_update_surfaces` reaps a finished tas
 
 The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the flag for its solid preview from `use_material_atlas` only.
 
-`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
+`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table, the face overrides and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
 
 `VoxelMeshBuilder.run` also stops early when the chunk is enclosed. The same path serves a failed `VoxelSurface.run_native` and a greedy result of the wrong shape. Each path calls `_clear_surface` and returns, so the last cached surface stays in place.
 
