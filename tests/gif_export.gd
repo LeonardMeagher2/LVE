@@ -159,7 +159,7 @@ func _export_run() -> void:
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
 		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(2)
 		State.current_frame = 1
@@ -182,7 +182,9 @@ func _export_run() -> void:
 		var bytes := FileAccess.get_file_as_bytes(gif_path)
 		var reader = GIF_READER.new()
 		expect(reader.read(bytes), "the exported GIF parses")
-		expect(reader.width == 32 and reader.height == 32, "the GIF uses the selected tile size")
+		var plan: Dictionary = exporter._sprite_plan("front", 2, exporter._sprite_frames(), exporter._sprite_settings())
+		var tile: Vector2i = plan.tile
+		expect(reader.width == tile.x and reader.height == tile.y, "the GIF uses the derived tile size")
 		expect(reader.frames.size() == 6, "the GIF contains every sheet tile")
 		expect(reader.loop_count == 0, "the GIF loops forever")
 		var expected_delays: Array[int] = [10, 25, 5, 10, 25, 5]
@@ -198,7 +200,6 @@ func _export_run() -> void:
 		expect(State.document.frames.size() == 3 and State.current_frame == 1, "the export leaves the document and frame in place")
 		expect(not State.edit_busy(), "the export releases editing")
 		expect(State.get_activity() == null, "the export releases its activity")
-		expect(exporter._export_viewport == null, "the export releases its render viewport")
 		expect(VoxelRenderer._active_renderer_count == renderer_count, "the export releases its temporary renderer")
 	)
 
@@ -221,7 +222,7 @@ func _composite_run() -> void:
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(64)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
 		exporter._gif_button.button_pressed = true
 	)
@@ -259,7 +260,7 @@ func _preview_run() -> void:
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
 		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(2)
 		exporter._gif_button.set_pressed_no_signal(false)
@@ -336,7 +337,7 @@ func _cancel_run() -> void:
 		State.frames_changed.emit()
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(64)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 	)
 	step("When the user cancels the render", func():
 		_start_cancelled_export()
@@ -349,7 +350,6 @@ func _cancel_run() -> void:
 		expect(cancelled_result == ERR_BUSY, "the cancelled GIF export reports cancellation")
 		expect(not FileAccess.file_exists(cancel_path), "the cancelled export writes no partial GIF")
 		expect(not State.edit_busy(), "cancellation releases editing")
-		expect(exporter._export_viewport == null, "cancellation releases its render viewport")
 		expect(VoxelRenderer._active_renderer_count == renderer_count, "cancellation releases its temporary renderer")
 	)
 

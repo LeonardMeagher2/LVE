@@ -29,7 +29,7 @@ func _run() -> void:
 		lighting.color = Color.RED
 		scene.set_lighting_settings(lighting)
 		scene.get_node("%Shadows").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 24
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
@@ -84,7 +84,7 @@ func _run() -> void:
 		expect(viewport_scene().get_lighting_settings().basis.is_equal_approx(light_basis), "the editor light direction is restored")
 		expect(exporter._model_scene.get_lighting_settings().basis.is_equal_approx(export_light_basis), "the export light direction is restored")
 		expect(not viewport_scene().get_lighting_settings().shadows, "the editor restores the saved Shadows view option")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 24, "the manual frame size is restored")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 4, "the pixels per voxel is restored")
 		expect(exporter._sheet_settings.get_node("ViewRow/View").selected == 2, "the selected sprite view is restored")
 		expect(not exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed, "the saved turntable choice is restored")
 		expect(exporter._controls.get_node("ExportRow/Metadata").button_pressed, "the saved metadata choice is restored")

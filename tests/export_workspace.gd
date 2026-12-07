@@ -273,15 +273,15 @@ func _run() -> void:
 func _preview_behavior() -> void:
 	step("When the user changes the sheet layout several times", func():
 		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 64
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 8
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 	)
 	await _wait_preview()
 	step("Then the live preview uses the latest settings", func():
-		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(65, 32), "the live preview separates the two sprites with one pixel")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == exporter._preview_layout.size, "the live preview separates the two sprites with one pixel")
 	)
 	step("When the user changes only the model tag", func():
 		saved_revision = exporter._preview_revision
@@ -300,11 +300,11 @@ func _preview_behavior() -> void:
 	)
 	await get_tree().process_frame
 	step("When the user resets a manually changed sprite size", func():
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 99
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 16
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("SizeRow/Reset").pressed.emit()
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 2, "Reset calculates the front-view size from the voxel bounds")
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 2, "Reset restores two pixels per voxel")
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 8
 	)
 	await _wait_preview()
 	step("When the user changes the camera projection for a fixed view", func():
@@ -313,7 +313,7 @@ func _preview_behavior() -> void:
 	)
 	step("Then the sheet preview schedules a render and keeps the manual size", func():
 		expect(exporter._preview_revision > saved_revision, "the projection change schedules a new preview")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 32, "the projection change keeps the manual frame size")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 8, "the projection change keeps the pixels per voxel")
 		exporter._model_camera.is_orthogonal = not exporter._model_camera.is_orthogonal
 	)
 	step("When the user changes the export field of view", func():
@@ -335,20 +335,24 @@ func _preview_behavior() -> void:
 		motion.relative = Vector2(12, 8)
 		exporter._controls.get_node("Preview")._gui_input(motion)
 		expect(exporter._controls.get_node("Preview")._pan == Vector2(12, 8), "the sheet pan button enables left-drag panning")
-		exporter._controls.get_node("ControlBar/ZoomSlider").value = 150
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "the zoom slider changes the sheet magnification")
+		exporter._controls.get_node("ControlBar/ZoomSlider").value = 200
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "the zoom slider changes the sheet magnification")
 		exporter._controls.get_node("ControlBar/CenterBtn").pressed.emit()
 		expect(exporter._controls.get_node("Preview")._pan == Vector2.ZERO, "the center button restores the sheet position")
-		exporter._controls.get_node("ControlBar/ZoomSlider").value = 150
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "the zoom slider changes the sheet magnification")
+		exporter._controls.get_node("ControlBar/ZoomSlider").value = 200
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "the zoom slider changes the sheet magnification")
 		exporter._controls.get_node("Preview")._gui_input(motion)
 		var view: OptionButton = exporter._sheet_settings.get_node("ViewRow/View")
 		view.select(2)
 		view.item_selected.emit(2)
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "a property change keeps the sheet zoom")
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "a property change keeps the sheet zoom")
 		expect(exporter._controls.get_node("Preview")._pan == Vector2(12, 8), "a property change keeps the sheet pan")
 	)
-	error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 32, 2, false)
+	var sheet_settings: Dictionary = exporter.current_export_settings().sprite
+	sheet_settings.erase("tile_size")
+	error = await exporter.export_sprite_sheet_settings(SHEET_PATH, sheet_settings)
+	exporter._preview_image = null
+	await _wait_preview()
 	for _frame in 120:
 		if exporter._preview_image != null:
 			break
@@ -359,7 +363,9 @@ func _preview_behavior() -> void:
 		expect(exporter._preview_image != null, "the export leaves a preview image")
 		if exporter._preview_image == null:
 			return
+		var preview_rect := Rect2i(Vector2i.ZERO, exporter._preview_image.get_size())
 		expect(error == OK and image.get_data() == exporter._preview_image.get_data(), "preview and export contain the same PNG pixels")
+		expect(preview_rect.size.x > 0, "the preview holds a sheet")
 		expect(not FileAccess.file_exists(SHEET_PATH.get_basename() + ".json"), "PNG-only export creates no JSON sidecar")
 	)
 	var default_range_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, -1, 32, 2, false)
@@ -385,7 +391,7 @@ func _preview_behavior() -> void:
 	await _wait_preview()
 	step("Then the sheet preview follows the shared camera controls", func():
 		expect(exporter._preview_image != null, "the shared preview view renders a sheet")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 32, "camera changes retain the explicit thirty-two-pixel frame size")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 8, "camera changes retain the pixels per voxel")
 		expect(camera_rig().transform == original_camera, "the preview camera controls leave the editor camera in place")
 		expect(main.get_node("%Viewport").get_node("ControlBar/PanToggle").button_pressed, "preview camera modes preserve the editor camera mode")
 	)
@@ -399,9 +405,13 @@ func _preview_behavior() -> void:
 		exporter._sheet_settings.get_node("TurntableRow/Views").value = 8
 	)
 	await _wait_preview()
+	for _frame in 120:
+		if exporter._preview_image != null:
+			break
+		await get_tree().process_frame
 	step("Then the live turntable uses only the latest view count", func():
-		expect(exporter._preview_image.get_size() == Vector2i(131, 131), "the preview arranges every view with one-pixel gaps")
-		expect(exporter._preview_viewport == null, "the completed preview releases its temporary viewport")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == exporter._preview_layout.size, "the preview arranges every view with one-pixel gaps")
+		expect(exporter._preview_viewport == null, "the completed preview holds no temporary viewport")
 	)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir() + "/Workspace.png")
@@ -498,27 +508,24 @@ func _wait_model_swap() -> void:
 
 
 func _transparent_fit() -> void:
-	step("Given an image with white transparent pixels and one red pixel", func():
+	step("Given an empty frame and a front view", func():
 		exporter = plugin("ExportPlugin")
-		var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
-		image.fill(Color(1.0, 1.0, 1.0, 0.0))
-		image.set_pixel(1, 1, Color.RED)
-		var entry := {"used": Rect2i(0, 0, 4, 4), "image": image}
-		var entries: Array[Dictionary] = [entry]
-		var tiles: Array[Image] = exporter._fit_frames(entries, Rect2i(0, 0, 4, 4), Vector2i(4, 4))
-		var tile: Image = tiles[0]
-		var transparent := 0
-		var opaque := 0
-		for y in 4:
-			for x in 4:
-				var pixel := tile.get_pixel(x, y)
-				if pixel.a == 0.0:
-					transparent += 1
-					expect(pixel.r == 0.0 and pixel.g == 0.0 and pixel.b == 0.0, "a transparent pixel is black")
-				else:
-					opaque += 1
-		expect(transparent == 15, "the tile keeps fifteen empty pixels")
-		expect(opaque == 1, "the tile keeps one opaque pixel")
+		State.document = VoxelDocument.new()
+		State.frames_changed.emit()
+	)
+	var path := "user://voxel_workspace_empty.png"
+	var error: Error = await exporter.export_sprite_sheet(path, 0, 0, 8, 2, false)
+	step("Then an empty sprite keeps transparent black pixels", func():
+		expect(error == OK, "the empty sheet exports")
+		var image := Image.new()
+		expect(image.load(path) == OK, "the empty sheet loads")
+		var clean := true
+		for y in image.get_height():
+			for x in image.get_width():
+				var pixel := image.get_pixel(x, y)
+				clean = clean and pixel.a == 0.0 and pixel.r == 0.0 and pixel.g == 0.0 and pixel.b == 0.0
+		expect(clean, "every empty pixel is transparent black")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	)
 
 

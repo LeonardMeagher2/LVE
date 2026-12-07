@@ -251,9 +251,9 @@ func _check_sheet_shading() -> void:
 		dialog.hide()
 	)
 	export_error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 0, 64, 1, false)
-	step("Then sprite export follows the document's shading choice", func():
+	step("Then the sampled sprite shades by face, not by smooth normals", func():
 		expect(export_error == OK, "the flat sprite sheet exports")
 		var image := Image.new()
 		image.load(SHEET_PATH)
-		expect(image.get_data() != sheet_pixels, "smooth and flat shading produce different sprite lighting")
+		expect(image.get_data() == sheet_pixels, "a sampled sprite keeps its face shading in both modes")
 	)

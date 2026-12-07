@@ -2039,7 +2039,7 @@ func _workspace() -> void:
 		"camera": {"yaw": -0.6, "pitch": 0.3, "distance": 30.0, "initial_distance": 20.0, "target": [1.0, 2.0, 3.0], "fov": 60.0},
 		"lighting": {"basis": basis, "color": "#ffcc00", "energy": 2.0, "ambient_color": "#203040", "ambient_energy": 0.5, "shadows": true, "shaded": false, "view_locked": false, "view_basis": basis},
 		"view": {"grid": false, "wireframe": false, "orthographic": true, "view_mode": 0.0, "environment_open": false},
-		"export": {"view": 2.0, "frame_size": 128.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
+		"export": {"view": 2.0, "pixels_per_voxel": 3.0, "pixel_art": true, "ramp_steps": 4.0, "dither": false, "outline": true, "palette": false, "palette_size": 16.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
 		"playing": true,
 	})
 	step("Then the document, the viewport, and the export tab hold the workspace", func():
@@ -2056,7 +2056,9 @@ func _workspace() -> void:
 		expect(not bool(State.document.lighting_settings.get("shaded", true)), "the shaded flag is stored")
 		expect(bool(State.document.view_settings.get("orthographic", false)), "the view state is stored")
 		expect(int(State.document.export_settings.get("view", -1)) == 2, "the export view is stored")
-		expect(is_equal_approx(float(State.document.export_settings.get("frame_size", 0.0)), 128.0), "the export tile size is stored")
+		expect(int(State.document.export_settings.get("pixels_per_voxel", 0)) == 3, "the pixels per voxel is stored")
+		expect(int(State.document.export_settings.get("ramp_steps", 0)) == 4, "the shade steps are stored")
+		expect(int(State.document.export_settings.get("palette_size", 0)) == 16, "the palette size is stored")
 		expect(is_equal_approx(float(State.document.export_settings.get("views", 0.0)), 1.0), "the export views stay 1")
 		expect(bool(State.document.export_settings.get("normal", false)), "the normal sheet choice is stored")
 		expect(bool(State.document.export_settings.get("specular", false)), "the specular sheet choice is stored")
@@ -2071,7 +2073,9 @@ func _workspace() -> void:
 			var sprite: Dictionary = settings.get("sprite", {})
 			var model: Dictionary = settings.get("model", {})
 			expect(str(sprite.get("view", "")) == "front", "the export tab selects the saved view")
-			expect(int(sprite.get("tile_size", 0)) == 128, "the export tab uses the saved tile size")
+			expect(int(sprite.get("pixels_per_voxel", 0)) == 3, "the export tab uses the saved pixels per voxel")
+			expect(int(sprite.get("ramp_steps", 0)) == 4, "the export tab uses the saved shade steps")
+			expect(int(sprite.get("tile_size", 0)) > 0, "the export tab reports the derived tile")
 			expect(bool(sprite.get("normal", false)), "the export tab uses the saved normal choice")
 			expect(bool(sprite.get("specular", false)), "the export tab uses the saved specular choice")
 			expect(is_equal_approx(float(sprite.get("specular_intensity", 0.0)), 0.5), "the export tab uses the saved specular intensity")

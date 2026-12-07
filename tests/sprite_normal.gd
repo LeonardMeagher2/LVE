@@ -263,7 +263,7 @@ func _light_run() -> void:
 	step("Given a visible sheet preview", func():
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color(0.2, 0.2, 0.2)))
 		State.frames_changed.emit()
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._light_button.button_pressed = true
 	)
@@ -323,7 +323,9 @@ func _light_run() -> void:
 		expect(preview.texture == exporter._preview_maps_texture, "the preview shows both maps")
 		expect(preview.texture.get_width() == exporter._preview_normal_texture.get_width() * 2 + 1, "the maps sit side by side")
 		expect(preview.material == null and not preview._light.enabled, "the maps view stays unshaded")
-		expect(preview.texture.get_image().get_pixel(16, 16).b8 > 200, "the maps view holds the normal sheet")
+		var normal_size: Vector2i = exporter._preview_normal_texture.get_size()
+		var centre := Vector2i(normal_size.x / 2, normal_size.y / 2)
+		expect(preview.texture.get_image().get_pixel(centre.x, centre.y).b8 > 200, "the maps view holds the normal sheet")
 	)
 	step("When the user returns to the color sheet", func():
 		exporter._maps_button.button_pressed = false
@@ -368,7 +370,7 @@ func _specular_light_run() -> void:
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color(0.2, 0.2, 0.2), Color.BLACK, 1.0, 0.8))
 		State.frames_changed.emit()
 		exporter._model_scene.get_node("%Shaded").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._light_button.button_pressed = true
 	)
@@ -421,7 +423,9 @@ func _specular_light_run() -> void:
 		var center := preview.get_global_rect().get_center()
 		var full_luminance := specular_lit.get_pixelv(Vector2i(center)).get_luminance()
 		var dim_luminance := dim_lit.get_pixelv(Vector2i(center)).get_luminance()
-		var pixel: Color = exporter._preview_specular_texture.get_image().get_pixel(16, 16)
+		var normal_size: Vector2i = exporter._preview_specular_texture.get_size()
+		var tile_centre := Vector2i(normal_size.x / 2, normal_size.y / 2)
+		var pixel: Color = exporter._preview_specular_texture.get_image().get_pixel(tile_centre.x, tile_centre.y)
 		var intensity: Variant = preview._light_material.get_shader_parameter("specular_intensity") if preview._light_material is ShaderMaterial else null
 		expect(is_equal_approx(float(intensity), 0.5), "the light shader receives the intensity")
 		expect(pixel.r8 >= 250, "the specular sheet stays neutral")
@@ -433,11 +437,13 @@ func _specular_light_run() -> void:
 	)
 	step("Then the map view shows both neutral sheets", func():
 		var normal_width: int = exporter._preview_normal_texture.get_width()
+		var normal_height: int = exporter._preview_normal_texture.get_height()
+		var tile_centre := Vector2i(normal_width / 2, normal_height / 2)
 		var image: Image = preview.texture.get_image()
 		expect(preview.texture == exporter._preview_maps_texture, "the preview shows both maps")
 		expect(preview.material == null and not preview._light.enabled, "the maps view stays unshaded")
-		expect(image.get_pixel(16, 16).b8 > 200, "the maps view holds the normal sheet")
-		expect(image.get_pixel(normal_width + 1 + 16, 16).r8 >= 250, "the maps view holds the neutral specular sheet")
+		expect(image.get_pixel(tile_centre.x, tile_centre.y).b8 > 200, "the maps view holds the normal sheet")
+		expect(image.get_pixel(normal_width + 1 + tile_centre.x, tile_centre.y).r8 >= 250, "the maps view holds the neutral specular sheet")
 	)
 	step("When the user returns to the color sheet", func():
 		exporter._maps_button.button_pressed = false
