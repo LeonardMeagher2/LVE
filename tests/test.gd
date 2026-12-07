@@ -64,6 +64,7 @@ func reset_environment() -> void:
 	_paint_settings_resource.shape = StampToolSettings.BrushShape.CUBE
 	_paint_settings_resource.pixel_perfect = false
 	_paint_settings_resource.faces = false
+	_paint_settings_resource.clear_faces = false
 	_stamp_settings_resource.shape = StampToolSettings.BrushShape.STAMP
 	_stamp_settings_resource.clear_stamp()
 	var stamp_plugin := get_tree().root.get_node_or_null("StampPlugin")
