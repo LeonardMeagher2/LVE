@@ -21,6 +21,7 @@ func _ready() -> void:
 	test("Export preview playback survives a frame rebuild", _preview_rebuild, "preview_rebuild")
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
+	test("the preview caps a large tile", _preview_cap, "preview_cap")
 
 
 func _run() -> void:
@@ -527,6 +528,36 @@ func _transparent_fit() -> void:
 		expect(clean, "every empty pixel is transparent black")
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	)
+
+
+func _preview_cap() -> void:
+	step("Given a large sparse model and a sixteen-pixel scale", func():
+		exporter = plugin("ExportPlugin")
+		State.document = VoxelDocument.new()
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
+		State.document.set_cell(0, Vector3i(60, 100, 60), VoxelFrame.material(Color.BLUE))
+		State.frames_changed.emit()
+		State.document_changed.emit()
+		exporter._sheet_settings.get_node("ViewRow/View").select(1)
+		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(16)
+		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+	)
+	await _wait_preview()
+	for _frame in 240:
+		if exporter._preview_image != null:
+			break
+		await get_tree().process_frame
+	step("Then the preview tile stops at 384 pixels and the export keeps the scale", func():
+		var preview_tile: Vector2i = exporter._preview_layout.get("tile_size", Vector2i.ZERO)
+		expect(maxi(preview_tile.x, preview_tile.y) <= 384, "the preview tile is capped")
+		expect(maxi(preview_tile.x, preview_tile.y) >= 4, "the preview keeps a drawable tile")
+		var export_plan: Dictionary = exporter._sprite_plan("isometric", 1, exporter._sprite_frames(), exporter._sprite_settings())
+		var export_tile: Vector2i = export_plan.tile
+		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
 
 func _views_floor() -> void:

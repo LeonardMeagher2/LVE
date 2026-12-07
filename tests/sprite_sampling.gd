@@ -21,6 +21,8 @@ func _ready() -> void:
 	test("palette mode limits the color count", _palette_run, "palette_limit")
 	test("the sheet layout and JSON use the uniform tile", _layout_run, "sheet_layout")
 	test("two identical exports produce identical bytes", _determinism_run, "sprite_determinism")
+	test("a new document starts without an outline", _outline_default_run, "outline_default")
+	test("smooth normals vary one face and the normal sheet", _smooth_run, "smooth_normals")
 
 
 func before_test() -> void:
@@ -395,6 +397,56 @@ func _determinism_run() -> void:
 	)
 	for path in [exporter.normal_path(first.path), exporter.specular_path(first.path), exporter.normal_path(second.path), exporter.specular_path(second.path)]:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _outline_default_run() -> void:
+	step("Given a new document", func():
+		expect(exporter.SPRITE_OPTION_DEFAULTS.outline == false, "the outline default is off")
+		var sprite: Dictionary = exporter.current_export_settings().sprite
+		expect(bool(sprite.outline) == false, "a new document reports no outline")
+		expect(not exporter._sheet_settings.get_node("StyleRow/Outline").button_pressed, "the outline box starts unchecked")
+	)
+	step("When an older document saved an outline", func():
+		State.document.export_settings["outline"] = true
+		exporter._restore_export_settings()
+	)
+	step("Then the saved outline returns", func():
+		expect(bool(exporter.current_export_settings().sprite.outline), "the saved outline is kept")
+		expect(exporter._sheet_settings.get_node("StyleRow/Outline").button_pressed, "the outline box shows the saved choice")
+		State.document.export_settings.erase("outline")
+		exporter._restore_export_settings()
+	)
+
+
+func _smooth_run() -> void:
+	step("Given one white voxel in a smooth document", func():
+		State.document.smooth_normals = true
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var smooth: Dictionary = await _export("smooth", {"view": "top", "pixels_per_voxel": 8, "normal": true, "lighting": _lighting(Vector3(1.0, 1.0, 0.0))})
+	step("Then the face holds several shades and the normal is not axis aligned", func():
+		expect(int(smooth.error) == OK, "the smooth sheet exports")
+		expect(_colors(smooth.image).size() > 1, "the smooth face shades with more than one value")
+		var normal := Image.new()
+		expect(normal.load(exporter.normal_path(smooth.path)) == OK, "the smooth normal sheet loads")
+		var off_axis := false
+		for y in normal.get_height():
+			for x in normal.get_width():
+				var pixel := normal.get_pixel(x, y)
+				if pixel.a8 == 255 and absi(pixel.r8 - 128) > 8 and absi(pixel.b8 - 128) > 8:
+					off_axis = true
+		expect(off_axis, "the normal sheet holds a normal that is not axis aligned")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(exporter.normal_path(smooth.path)))
+	)
+	step("When smooth normals are off", func():
+		State.document.smooth_normals = false
+	)
+	var flat: Dictionary = await _export("flat", {"view": "top", "pixels_per_voxel": 8, "lighting": _lighting(Vector3(1.0, 1.0, 0.0))})
+	step("Then the flat face uses one shade", func():
+		expect(int(flat.error) == OK, "the flat sheet exports")
+		expect(_colors(flat.image).size() == 1, "the flat face shades with one value")
+	)
 
 
 func _colors(image: Image) -> Dictionary:

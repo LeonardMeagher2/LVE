@@ -95,6 +95,7 @@ func _save_preview(exporter: Node, name: String, base: Dictionary, overrides: Di
 	exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
 	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(int(settings.pixels_per_voxel))
 	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+	exporter._sheet_settings.get_node("StyleRow/Outline").set_pressed_no_signal(bool(settings.outline))
 	exporter._sprite_options.outline = bool(settings.outline)
 	exporter._sheet_settings_changed()
 	if DisplayServer.get_name() == "headless":
