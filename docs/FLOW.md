@@ -65,7 +65,7 @@ flowchart TD
   EMIT --> CELLS["State.cells_changed.emit"]:::perSample
 ```
 
-The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the edit context is the identity and the brush has no dither. The brush must also not paint only the surface. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, surface-only paint, and mirror contexts.
+The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the edit context is the identity and the brush has no dither. The brush must also not carry the `surface_only` flag. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, the `surface_only` flag, and mirror contexts. The paint tools write faces through `_run_faces` and never take this cell path.
 
 The bulk branch writes at once and does not test `centers_are_final`. The per-cell branch reaches `EditJob.apply_change_set` while the centers are still open. That method adds the mirror cells and then calls `set_change_set`.
 
