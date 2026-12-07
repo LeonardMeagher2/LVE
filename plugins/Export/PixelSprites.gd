@@ -7,7 +7,6 @@ const MATERIAL_STRIDE := 9
 const MATERIAL_METALLIC := 7
 const MATERIAL_ROUGHNESS := 8
 const PIXEL_PADDING := 1
-const SHADE_AMBIENT := 0.35
 const SEAM_DEPTH_STEP := 0.5
 const SEAM_DARKEN := 0.55
 
@@ -260,14 +259,17 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 	var bounds: AABB = bounds_override if bounds_override.has_volume() else packed.get("bounds", AABB())
 	if not LVENativeKernels.available():
 		return {}
-	var light: Vector3 = settings.get("light", Vector3(0.0, 1.0, 0.0))
+	var light_direction: Vector3 = settings.get("light_direction", Vector3(0.0, 1.0, 0.0))
+	var light_color: Vector3 = settings.get("light_color", Vector3.ONE)
+	var ambient_color: Vector3 = settings.get("ambient_color", Vector3.ZERO)
 	var started := Time.get_ticks_usec()
 	var result: Array = LVENativeKernels.sprite_sample(
 		packed.locations, packed.grids, packed.slots, packed.values, packed.materials, packed.face_keys, packed.face_rows,
 		bounds.position, bounds.size, rays, origin_offset, tile.x, tile.y,
-		light,
+		light_direction,
+		light_color,
+		ambient_color,
 		int(settings.get("ramp_steps", 4)),
-		float(settings.get("ambient", SHADE_AMBIENT)),
 		bool(settings.get("dither", false)),
 		bool(settings.get("shade", true)),
 		bool(settings.get("smooth_normals", false))

@@ -414,13 +414,6 @@ func _export_camera() -> Dictionary:
 	}
 
 
-func _light_direction() -> Vector3:
-	var lighting := _sheet_lighting()
-	var basis: Basis = lighting.get("basis", Basis.IDENTITY)
-	var direction := basis.z
-	return direction.normalized() if direction.length() > 0.00001 else Vector3.UP
-
-
 func _sync_tags() -> void:
 	var selector: OptionButton = _model.get_node("AnimationRow/Tags")
 	var index := State.document.tags.find(_selected_tag) if _selected_tag else -1
@@ -980,12 +973,20 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var tile: Vector2i = plan.tile
 	var timings: Dictionary = settings.get("timings", {})
 	var timing := settings.has("timings")
+	var lighting: Dictionary = settings.get("lighting", _sheet_lighting())
+	var light_color: Color = lighting.get("color", Color.WHITE)
+	var light_rgb := Vector3(light_color.r, light_color.g, light_color.b) * float(lighting.get("energy", 1.0))
+	var ambient: Color = lighting.get("ambient_color", Color.BLACK)
+	var ambient_rgb := Vector3(ambient.r, ambient.g, ambient.b) * float(lighting.get("ambient_energy", 0.0))
+	var view_locked := bool(lighting.get("view_locked", false))
+	var view_basis: Basis = lighting.get("view_basis", Basis.IDENTITY)
+	var base_basis: Basis = lighting.get("basis", Basis.IDENTITY)
 	var sample_settings := {
-		"light": settings.get("light", _light_direction()),
+		"light_color": light_rgb,
+		"ambient_color": ambient_rgb,
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
-		"ambient": PIXEL_SPRITES.SHADE_AMBIENT,
 		"dither": bool(settings.get("dither", false)) and bool(settings.get("pixel_art", true)),
-		"shade": bool(settings.get("shade", true)),
+		"shade": bool(lighting.get("shaded", true)),
 		"smooth_normals": bool(settings.get("smooth_normals", document.smooth_normals if document != null else false)),
 	}
 	var palette: RefCounted = null
@@ -1009,6 +1010,11 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var complete := true
 	for view_index in plan.poses.size():
 		var pose: Dictionary = plan.poses[view_index]
+		var pose_settings := sample_settings.duplicate()
+		var direction: Vector3 = base_basis.z
+		if view_locked:
+			direction = (Basis(pose.right, pose.up, -pose.forward) * view_basis).z
+		pose_settings.light_direction = direction.normalized() if direction.length() > 0.00001 else Vector3.UP
 		for frame_index in frames.size():
 			if not _render_current(document, revision):
 				complete = false
@@ -1023,7 +1029,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 			var origin_offset := Vector3.ZERO
 			if not plan.perspective:
 				origin_offset = built.offset + PIXEL_SPRITES.content_offset(pose, shift, int(plan.k))
-			var sampled: Dictionary = PIXEL_SPRITES.sample(packed_frames[frame_index], pose, built.rays, origin_offset, tile, sample_settings, plan.bounds)
+			var sampled: Dictionary = PIXEL_SPRITES.sample(packed_frames[frame_index], pose, built.rays, origin_offset, tile, pose_settings, plan.bounds)
 			if sampled.is_empty():
 				complete = false
 				break
@@ -1129,8 +1135,7 @@ func _update_sheet_preview() -> void:
 		return
 	var settings := options.duplicate()
 	settings.layout = layout
-	settings.light = _light_direction()
-	settings.shade = bool(_sheet_lighting().get("shaded", true))
+	settings.lighting = _sheet_lighting()
 	var normal_on: bool = _light_button.button_pressed and not _gif_enabled()
 	var outputs: Array = ["color"]
 	if normal_on:
@@ -1276,8 +1281,7 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 	if specular:
 		outputs.append("specular")
 	var render_settings := options.duplicate()
-	render_settings.light = _light_basis(lighting)
-	render_settings.shade = bool(lighting.get("shaded", true))
+	render_settings.lighting = lighting
 	render_settings.outputs = outputs
 	if path.get_extension().to_lower() != "png":
 		path += ".png"
@@ -1337,12 +1341,6 @@ func _merged_sprite_options(settings: Dictionary, tab: Dictionary) -> Dictionary
 	return options
 
 
-func _light_basis(lighting: Dictionary) -> Vector3:
-	var basis: Basis = lighting.get("basis", Basis.IDENTITY)
-	var direction := basis.z
-	return direction.normalized() if direction.length() > 0.00001 else Vector3.UP
-
-
 func sprite_layout(settings: Dictionary) -> Dictionary:
 	var tab: Dictionary = current_export_settings().sprite
 	var options := _merged_sprite_options(settings, tab)
@@ -1400,8 +1398,7 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	if path.get_extension().to_lower() != "gif":
 		path += ".gif"
 	var render_settings := options.duplicate()
-	render_settings.light = _light_basis(lighting)
-	render_settings.shade = bool(lighting.get("shaded", true))
+	render_settings.lighting = lighting
 	var source_document := State.document
 	State.stop()
 	_exporting = true
