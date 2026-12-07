@@ -66,7 +66,6 @@ layout_mode = 2
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
-light_controls = false
 
 [node name="AnimationRow" type="HBoxContainer" parent="Panels/ModelPanel/Margin/Model" unique_id=1943501192]
 layout_mode = 2

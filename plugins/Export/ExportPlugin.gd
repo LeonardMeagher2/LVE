@@ -78,7 +78,6 @@ var _sheet_tag: AnimationTag
 var _model_frames: Array[VoxelFrame] = []
 var _model_step := 0
 var _result_message := ""
-var _applying_view_lighting := false
 
 
 func _ready() -> void:
@@ -86,7 +85,7 @@ func _ready() -> void:
 	_gltf = GLTF_EXPORT.new(self)
 	_model_viewport = _model.get_node("Viewport/PanelContainer/SubViewportContainer/Viewport")
 	_model_viewport.own_world_3d = true
-	_model_viewport.get_node("ViewportScene").document_lighting = false
+	_model_viewport.get_node("ViewportScene").document_lighting = true
 	_model_viewport.get_node("ViewportScene").document_view = false
 	_model_renderer = _model_viewport.get_node("ViewportScene/VoxelRenderer")
 	_model_renderer.report_activity = false
@@ -220,7 +219,7 @@ func _restore_export_settings() -> void:
 	_specular_intensity.set_value_no_signal(saved.get("specular_intensity", 1.0))
 	_model.get_node("AnimationRow/Center").set_pressed_no_signal(saved.get("center", false))
 	_texture_button.set_pressed_no_signal(saved.get("textured", false))
-	_apply_model_lighting()
+	_sync_model_shading()
 	_pending_export_camera = saved.get("camera", {}).duplicate()
 	_model_camera._yaw = _pending_export_camera.get("yaw", _default_camera.yaw)
 	_model_camera._pitch = _pending_export_camera.get("pitch", _default_camera.pitch)
@@ -339,7 +338,7 @@ func _on_workspace_visibility_changed() -> void:
 	if _workspace.is_visible_in_tree():
 		_set_status_context(_export_status)
 		_model_dirty = true
-		_apply_model_lighting()
+		_sync_model_shading()
 		_preview_due_ms = Time.get_ticks_msec() + PREVIEW_DELAY_MS
 	else:
 		_set_status_context(Callable())
@@ -404,15 +403,6 @@ func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> D
 	if source_document == State.document or source_document == null:
 		return _normalized_lighting(_view_lighting_source())
 	return _normalized_lighting(source_document.lighting_settings)
-
-
-func _apply_model_lighting() -> void:
-	if not is_instance_valid(_model_scene):
-		return
-	_applying_view_lighting = true
-	_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
-	_applying_view_lighting = false
-	_sync_model_shading()
 
 
 func _view_count() -> int:
@@ -511,14 +501,12 @@ func _sheet_settings_changed() -> void:
 
 
 func _on_model_lighting_changed() -> void:
-	if _applying_view_lighting:
-		return
 	_sync_model_shading()
 	_sheet_settings_changed()
 
 
 func _on_view_lighting_changed() -> void:
-	_apply_model_lighting()
+	_sync_model_shading()
 	if is_instance_valid(_workspace) and _workspace.is_visible_in_tree():
 		_sheet_settings_changed()
 
@@ -585,7 +573,7 @@ func _refresh_model() -> void:
 	preview_document.edit_playing = was_playing
 	_show_model_frame()
 	_apply_export_camera()
-	_apply_model_lighting()
+	_sync_model_shading()
 	_on_preview_camera_changed()
 	_model_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
