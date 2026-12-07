@@ -4,8 +4,8 @@ extends RefCounted
 const NEIGHBORS := [
 	Vector3i.LEFT,
 	Vector3i.RIGHT,
-	Vector3i.UP,
 	Vector3i.DOWN,
+	Vector3i.UP,
 	Vector3i.FORWARD,
 	Vector3i.BACK,
 ]
