@@ -353,7 +353,7 @@ func _on_ambient_color_changed(color: Color) -> void:
 
 
 func _on_lock_view_toggled(pressed: bool) -> void:
-	if pressed:
+	if pressed and document_view:
 		_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 	lighting_changed.emit()
 
@@ -466,7 +466,7 @@ func _handle_light_input(event: InputEvent) -> bool:
 		var current := _light_trackball_vector(event.position)
 		var drag_rotation := Quaternion(_light_trackball_start, current).normalized()
 		$Light.quaternion = (drag_rotation * _light_trackball_rotation).normalized()
-		if %LockView.button_pressed:
+		if document_view and %LockView.button_pressed:
 			_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 		_update_light_handle()
 		lighting_changed.emit()
