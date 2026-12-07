@@ -17,6 +17,9 @@ var wand_a := VoxelPicking.NONE
 var wand_b := VoxelPicking.NONE
 var wand_c := VoxelPicking.NONE
 var red := VoxelPicking.NONE
+var _up := VoxelFrame.face_index(Vector3i.UP)
+var _right := VoxelFrame.face_index(Vector3i.RIGHT)
+var _face := -1
 var _default_stretch := true
 var _default_mode := 0
 var _default_connected := true
@@ -116,12 +119,12 @@ func _slice_fill() -> void:
 		expect(pos != Vector2.INF, "the slice cell is visible")
 		_click(pos)
 	)
-	step("Then the fill stays inside the slab", func():
+	step("Then the fill paints the cut top faces inside the slab", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]
-		expect(f.get_color(seed) == Color.BLUE, "the top slab cell takes the fill color")
-		expect(f.get_color(seed + Vector3i(1, 0, 0)) == Color.BLUE, "a connected cell on the top slab layer takes the fill color")
-		expect(f.get_color(seed + Vector3i(0, -1, 0)) == Color.BLUE, "the cell below the plane is inside the slab")
-		expect(f.get_color(seed + Vector3i(0, 1, 0)) == Color.RED, "a cell above the slab keeps its color")
+		expect(f.face_material(seed, _up) == VoxelFrame.material(Color.BLUE), "the top slab face takes the fill material")
+		expect(f.face_material(seed + Vector3i(1, 0, 0), _up) == VoxelFrame.material(Color.BLUE), "a connected top face takes the fill material")
+		expect(f.get_color(seed) == Color.RED, "the filled cells keep their color")
+		expect(f.face_material(seed + Vector3i(0, 1, 0), _up) == VoxelFrame.material(Color.RED), "a face above the slab keeps its material")
 		expect(f.get_color(seed + Vector3i(0, 2, 0)) == Color.RED, "a farther cell above the slab keeps its color")
 		expect(f.get_color(seed + Vector3i(0, -2, 0)) == Color.RED, "a cell below the slab keeps its color")
 	)
@@ -187,14 +190,19 @@ func _fill_all() -> void:
 
 	step("When the user fills one red voxel with connected on", func():
 		expect(_find_option_button("Connected").button_pressed == true, "connected is on by default")
-		_click(_screen_pos_of(r2))
+		var pos := _screen_pos_of(r2)
+		expect(pos != Vector2.INF, "the red voxel is visible on screen")
+		_face = VoxelFrame.face_index(aim(pos).entry)
+		expect(_face >= 0, "the aim reports the pressed face")
+		_click(pos)
 	)
 
-	step("Then only that voxel changes color", func():
+	step("Then only that face changes", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]
-		expect(f.get_color(r2) == Color.BLUE, "the clicked voxel takes the brush color")
-		expect(f.get_color(r1) == Color.RED, "the distant red voxel keeps its color")
-		expect(f.get_color(r3) == Color.RED, "the farthest red voxel keeps its color")
+		expect(f.face_material(r2, _face) == VoxelFrame.material(Color.BLUE), "the clicked face takes the brush material")
+		expect(f.get_color(r2) == Color.RED, "the clicked voxel keeps its color")
+		expect(f.face_overrides(r1).is_empty(), "the distant voxel keeps no face override")
+		expect(f.face_overrides(r3).is_empty(), "the farthest voxel keeps no face override")
 	)
 
 	step("When the user turns connected off and fills another red voxel", func():
@@ -202,10 +210,10 @@ func _fill_all() -> void:
 		_click(_screen_pos_of(r1))
 	)
 
-	step("Then every red voxel takes the brush color", func():
+	step("Then every matching face takes the brush material", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]
-		expect(f.get_color(r1) == Color.BLUE, "the first red voxel takes the brush color")
-		expect(f.get_color(r3) == Color.BLUE, "the last red voxel takes the brush color")
+		expect(f.face_material(r1, _right) == VoxelFrame.material(Color.BLUE), "the first red side face takes the brush material")
+		expect(f.face_material(r3, _face) == VoxelFrame.material(Color.BLUE), "the last red top face takes the brush material")
 		expect(f.get_color(control) == Color.GREEN, "the green voxel keeps its color")
 	)
 

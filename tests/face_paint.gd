@@ -32,7 +32,7 @@ var _tool: Node3D
 
 func _ready() -> void:
 	timeout = 30.0
-	test("the paintbrush shows and writes the face option", _face_option, "face_option")
+	test("the paint tool shows the clear face option for its brush tools", _face_option, "face_option")
 	test("the face option paints one face and keeps the cell material", _paint_face, "face_paint")
 	test("the face brush paints the same face on a wide footprint", _paint_diameter, "face_paint_diameter")
 	test("symmetry across X mirrors the painted face", _symmetry_x, "face_paint_symmetry_x")
@@ -53,7 +53,6 @@ func before_test() -> void:
 	_settings.diameter = 1
 	_settings.shape = StampToolSettings.BrushShape.CUBE
 	_settings.pixel_perfect = false
-	_settings.faces = true
 	State.stop()
 	State.document = VoxelDocument.new()
 	State.current_color = _red
@@ -197,67 +196,37 @@ func _face_count(frame: VoxelFrame) -> int:
 
 func _face_option() -> void:
 	step("Given the paintbrush options", func():
-		var button: Button = plugin("PaintPlugin")._options.get_node("FaceOptions/Faces")
-		expect(button.visible, "the face option shows for the paintbrush")
-		expect(button.button_pressed, "the face option follows the setting")
-		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option shows when faces is on")
+		var clear: Button = plugin("PaintPlugin")._options.get_node("FaceOptions/Clear")
+		expect(clear.visible, "the clear option shows for the paintbrush")
+		expect(not clear.button_pressed, "the clear option starts off")
 	)
-	step("Then the face option shows for the spray and the dither", func():
+	step("Then the clear option shows for the spray and the dither", func():
 		_settings.tool = PaintToolSettings.Tools.SPRAY
-		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the spray shows the face option")
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the spray shows the clear option")
 		_settings.tool = PaintToolSettings.Tools.DITHER
-		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the dither shows the face option")
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the dither shows the clear option")
 		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
 	)
-	step("Then the face option shows for the fill without the clear option", func():
+	step("Then the fill hides the clear option", func():
 		_settings.tool = PaintToolSettings.Tools.FILL
-		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the fill shows the face option")
-		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the fill shows no clear option")
+		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the fill hides the clear option")
 	)
-	step("Then the face option hides for the eyedropper", func():
+	step("Then the eyedropper hides the clear option", func():
 		_settings.tool = PaintToolSettings.Tools.EYEDROPPER
-		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the tool hides the face option")
+		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the eyedropper hides the clear option")
 		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
-		expect(_settings.faces, "the face setting stays on")
 	)
-	step("When the user turns the face option off", func():
-		press_option("Paint one face of a voxel")
-		expect(not _settings.faces, "the option writes the setting")
-		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option hides with faces")
-	)
-	step("When the user turns the face option back on", func():
-		press_option("Paint one face of a voxel")
-		expect(_settings.faces, "the option turns the setting on")
-		expect(plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the clear option shows again")
-	)
-	step("When the user turns the clear option on", func():
+	step("When the user turns the clear option on and off", func():
 		press_option("Clear the pressed face and keep the voxel")
 		expect(_settings.clear_faces, "the clear option writes the setting")
 		press_option("Clear the pressed face and keep the voxel")
 		expect(not _settings.clear_faces, "the clear option turns the setting off")
 	)
-	step("When the user turns the face option off", func():
-		press_option("Paint one face of a voxel")
-		expect(not _settings.faces, "the option writes the setting")
-	)
-	step("Given the face option is off", func():
-		_aim_center()
-		expected = State.current_material
-	)
-	step("When the user clicks the block", func():
-		_click(center)
-	)
-	await _wait_stroke()
-	step("Then the cell material holds the brush material", func():
-		var frame := State.get_current_voxel_frame()
-		expect(frame.get_material(target) == expected, "the cell holds the brush material")
-		expect(_face_count(frame) == 0, "the brush writes no face override")
-	)
 
 
 func _paint_face() -> void:
 	step("Given a face brush on a gray block", func():
-		expect(_settings.faces, "the face option is on")
+		expect(_tool._paints_faces(), "the paintbrush paints the pressed face")
 		_aim_center()
 		expected = State.current_material
 		expect(State.get_current_voxel_frame().get_material(target) == VoxelFrame.material(_gray), "the aim cell is gray")
@@ -451,7 +420,6 @@ func _face_preview() -> void:
 		job.context = State.drawing_context()
 		job.center = target
 		job.pattern = {Vector3i.ZERO: Color.TRANSPARENT}
-		job.display_color = State.current_color
 		job.face = face
 		job.material = State.current_material
 		job.run()
@@ -497,7 +465,6 @@ func _clear_face() -> void:
 func _dither_face() -> void:
 	step("Given a flat plate and a dither face brush", func():
 		_select_tool(PaintToolSettings.Tools.DITHER, "Dither Brush")
-		_settings.faces = true
 		_settings.diameter = 8
 		_settings.dither_density = 0.5
 		_flat_plate(12)
@@ -551,7 +518,6 @@ func _dither_face() -> void:
 func _spray_face() -> void:
 	step("Given a plate and a spray face brush", func():
 		_select_tool(PaintToolSettings.Tools.SPRAY, "Spray Can")
-		_settings.faces = true
 		_settings.spot_diameter = 1
 		_settings.spray_size = 5
 		_settings.speed = 4
@@ -585,7 +551,6 @@ func _spray_face() -> void:
 func _spray_face_symmetry() -> void:
 	step("Given two exposed cells and Y symmetry between them", func():
 		_select_tool(PaintToolSettings.Tools.SPRAY, "Spray Can")
-		_settings.faces = true
 		_settings.spot_diameter = 1
 		_settings.spray_size = 1
 		_settings.speed = 1

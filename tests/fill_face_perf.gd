@@ -38,7 +38,6 @@ func before_test() -> void:
 	State.selection_changed.emit()
 	State.undo_redo.clear_history()
 	_settings.tool = PaintToolSettings.Tools.FILL
-	_settings.faces = true
 	_settings.connected = true
 	select_toolbar_item("paint", "Bucket Fill")
 	tool = plugin("PaintPlugin")._fill_tool

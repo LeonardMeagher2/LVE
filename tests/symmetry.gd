@@ -5,6 +5,7 @@ var symmetry: Node
 var brush: Node
 var settings: Resource
 var frame: VoxelFrame
+var _face := -1
 
 
 func _ready() -> void:
@@ -177,8 +178,11 @@ func _run() -> void:
 	step("When the user recolors and erases the mirrored voxels", func():
 		select_toolbar_item("paint", "Paintbrush")
 		State.set_color(Color.BLUE)
+		_face = _face_at(Vector3(2, 0.5, 3))
 		_click(Vector3(2, 0.5, 3))
-		expect(frame.count() == 2 and frame.get_color(Vector3i(-1, 0, 3)) == Color.BLUE, "the paintbrush recolors existing mirrored voxels")
+		expect(frame.count() == 2, "the paintbrush adds no voxel")
+		expect(frame.face_material(Vector3i(2, 0, 3), _face) == State.current_material, "the paintbrush paints the source pressed face")
+		expect(frame.face_material(Vector3i(-1, 0, 3), _face) == State.current_material, "the paintbrush paints the mirrored pressed face")
 		select_toolbar_item("Toolbar", "Eraser")
 		_click(Vector3(2, 0.5, 3))
 	)
@@ -251,15 +255,16 @@ func _run() -> void:
 		select_toolbar_item("paint", "Bucket Fill")
 		State.set_color(Color.BLUE)
 		State.undo_redo.clear_history()
+		_face = _face_at(Vector3(2, 0.5, 2))
 		_click(Vector3(2, 0.5, 2))
 	)
 	await _settle()
 	step("Then Fill mirrors recoloring without adding cells or replacing different colors", func():
 		expect(frame.count() == 4, "Fill preserves the number of existing voxels")
-		expect(frame.get_color(Vector3i(-2, 0, 2)) == Color.BLUE, "Fill recolors the matching reflected voxel")
+		expect(frame.face_material(Vector3i(-2, 0, 2), _face) == State.current_material, "Fill paints the matching reflected face")
 		expect(frame.get_color(Vector3i(-2, 0, 3)) == Color.GREEN, "Fill preserves a different reflected color")
 		State.undo_redo.undo()
-		expect(frame.get_color(Vector3i(-2, 0, 2)) == Color.RED, "one undo restores the reflected fill color")
+		expect(frame.face_material(Vector3i(-2, 0, 2), _face) == VoxelFrame.material(Color.RED), "one undo restores the reflected face")
 	)
 	State.symmetry_axes = 0
 	step("Given a selection away from the model center", func():
@@ -288,6 +293,10 @@ func _button(world: Vector3, pressed: bool) -> void:
 	event.pressed = pressed
 	event.position = camera_rig().unproject_position(world)
 	viewport.push_input(event)
+
+
+func _face_at(world: Vector3) -> int:
+	return VoxelFrame.face_index(aim(camera_rig().unproject_position(world)).entry)
 
 
 func _click(world: Vector3) -> void:

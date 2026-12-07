@@ -4,6 +4,7 @@ var matte := VoxelFrame.material(Color.RED, Color(0.5, 0.25, 0.125), 0.0, 0.25)
 var metal := VoxelFrame.material(Color.RED, Color(0.5, 0.25, 0.125), 1.0, 0.25)
 var blue := VoxelFrame.material(Color.BLUE, Color(0.125, 0.5, 0.25), 0.25, 0.75)
 var unsaved := VoxelFrame.material(Color.RED, Color(0.5, 0.25, 0.125), 1.0, 0.5)
+var _up := VoxelFrame.face_index(Vector3i.UP)
 var viewport: SubViewport
 var brush: Node
 var settings: Resource
@@ -59,14 +60,16 @@ func _run() -> void:
 		_click(Vector3(0, 0.5, 0))
 	)
 	await _settle()
-	step("Then the paintbrush replaces the material without adding a voxel", func():
+	step("Then the paintbrush replaces the pressed face without adding a voxel", func():
 		expect(frame.count() == 1, "Paint preserves the occupied voxel count")
-		expect(_same_material(Vector3i.ZERO, metal), "Paint replaces metallic even when the color matches")
+		expect(frame.face_material(Vector3i.ZERO, _up) == metal, "the pressed face replaces metallic even when the color matches")
+		expect(frame.get_material(Vector3i.ZERO) == matte, "the cell keeps its material")
 		State.undo_redo.undo()
-		expect(_same_material(Vector3i.ZERO, matte), "undo restores the previous Paint material")
+		expect(face_override_count() == 0, "undo drops the pressed face")
+		expect(frame.get_material(Vector3i.ZERO) == matte, "undo restores the previous Paint material")
 		expect(not State.undo_redo.has_undo(), "the Paint stroke creates one undo action")
 		State.undo_redo.redo()
-		expect(_same_material(Vector3i.ZERO, metal), "redo restores every Paint material value")
+		expect(frame.face_material(Vector3i.ZERO, _up) == metal, "redo restores every Paint material value")
 	)
 	step("Given a Line brush crossing an existing voxel", func():
 		_reset(metal)
@@ -110,18 +113,19 @@ func _run() -> void:
 		_click(Vector3(0, 0.5, 0))
 	)
 	await _settle()
-	step("Then Fill replaces full materials and stops at a different material", func():
+	step("Then Fill replaces the pressed faces and stops at a different material", func():
 		expect(frame.count() == 4, "Fill preserves the voxel count")
-		expect(_same_material(Vector3i.ZERO, metal), "Fill replaces the seed metallic when its color matches")
-		expect(_same_material(Vector3i.RIGHT, unsaved), "Fill excludes a connected voxel with different material values")
+		expect(frame.face_material(Vector3i.ZERO, _up) == metal, "Fill replaces the seed face when its color matches")
+		expect(frame.get_material(Vector3i.ZERO) == matte, "Fill keeps the seed cell material")
+		expect(frame.get_material(Vector3i.RIGHT) == unsaved, "Fill excludes a connected voxel with different material values")
 		expect(_same_material(Vector3i(4, 0, 0), matte), "connected Fill preserves the separate region")
 		expect(_same_material(Vector3i(2, 0, 0), blue), "Fill preserves a different color")
 		State.undo_redo.undo()
-		expect(_same_material(Vector3i.ZERO, matte), "undo restores the seed material")
+		expect(frame.face_material(Vector3i.ZERO, _up) == matte, "undo drops the seed face")
 		expect(_same_material(Vector3i.RIGHT, unsaved), "undo preserves the neighbor material")
 		expect(not State.undo_redo.has_undo(), "the connected fill creates one undo action")
 		State.undo_redo.redo()
-		expect(_same_material(Vector3i.ZERO, metal), "redo restores the filled seed material")
+		expect(frame.face_material(Vector3i.ZERO, _up) == metal, "redo restores the filled seed face")
 		expect(_same_material(Vector3i.RIGHT, unsaved), "redo preserves the excluded neighbor material")
 	)
 	step("When the user fills the separate region with connected disabled", func():
@@ -130,11 +134,12 @@ func _run() -> void:
 		_click(Vector3(4, 0.5, 0))
 	)
 	await _settle()
-	step("Then global Fill also applies a material-only change", func():
-		expect(_same_material(Vector3i(4, 0, 0), metal), "global Fill replaces the separate voxel material")
+	step("Then global Fill also applies a face-only change", func():
+		expect(frame.face_material(Vector3i(4, 0, 0), _up) == metal, "global Fill replaces the separate voxel face")
+		expect(frame.get_material(Vector3i(4, 0, 0)) == matte, "global Fill keeps the cell material")
 		expect(_same_material(Vector3i(2, 0, 0), blue), "global Fill preserves the other color material")
 		State.undo_redo.undo()
-		expect(_same_material(Vector3i(4, 0, 0), matte), "one undo restores the separate voxel material")
+		expect(frame.face_material(Vector3i(4, 0, 0), _up) == matte, "one undo restores the separate voxel face")
 		expect(not State.undo_redo.has_undo(), "the global fill creates one undo action")
 	)
 	step("Given two same-color swatches and two sample voxels", func():

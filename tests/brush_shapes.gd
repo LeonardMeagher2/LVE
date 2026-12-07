@@ -5,6 +5,7 @@ var options: Control
 var tool: Node3D
 var target := Vector3i.ZERO
 var axis := 1
+var face := -1
 
 
 func _ready() -> void:
@@ -153,13 +154,15 @@ func _run() -> void:
 		State.selection.add(Vector3i.ZERO)
 		State.selection.add(Vector3i.RIGHT)
 		State.selection_changed.emit()
+		face = VoxelFrame.face_index(aim(_position(Vector3.ZERO)).entry)
 		_click(_position(Vector3.ZERO))
 	)
 	step("Then the paintbrush recolors only selected occupied voxels", func():
 		var frame := State.get_current_voxel_frame()
 		expect(frame.count() == 3, "the paintbrush adds no voxels")
-		expect(frame.get_color(Vector3i.ZERO) == Color.RED, "the selected center has the brush color")
-		expect(frame.get_color(Vector3i.RIGHT) == Color.RED, "the selected neighbor has the brush color")
+		expect(frame.face_material(Vector3i.ZERO, face) == State.current_material, "the selected center face has the brush material")
+		expect(frame.face_material(Vector3i.RIGHT, face) == State.current_material, "the selected neighbor face has the brush material")
+		expect(frame.face_overrides(Vector3i.LEFT).is_empty(), "the unselected neighbor keeps no face override")
 		expect(frame.get_color(Vector3i.LEFT) == Color.BLUE, "the unselected neighbor retains its color")
 	)
 

@@ -20,7 +20,7 @@ var cells: Array[Vector3i] = []
 var _painted_before := 0
 var _pre_press_painted := 0
 var _block_cells := 0
-var _payload
+var _up := VoxelFrame.face_index(Vector3i.UP)
 
 
 func _ready() -> void:
@@ -31,7 +31,7 @@ func _ready() -> void:
 	test("Escape drops the queued worker work and a new press starts clean", _worker_cancel_repress, "worker_cancel")
 	test("a tool switch commits the queued worker work as one action", _worker_switch, "worker_switch")
 	test("a stale worker result never installs over the current batch", _worker_stale, "worker_stale")
-	test("the worker builds a prepared preview payload the install path submits", _worker_prepared_payload, "worker_prepared")
+	test("the worker sample installs the pressed-face preview", _worker_prepared_payload, "worker_prepared")
 
 
 func before_test() -> void:
@@ -75,11 +75,7 @@ func _block(half: int) -> void:
 
 
 func _painted_count() -> int:
-	var count := 0
-	for cell in frame.positions():
-		if frame.get_color(cell) != Color.BLUE:
-			count += 1
-	return count
+	return face_cells(frame).size()
 
 
 func _same_cell_set(first: Array[Vector3i], second: Array[Vector3i]) -> bool:
@@ -190,7 +186,7 @@ func _worker_hover() -> void:
 		expect(_painted_count() > 0, "the press painted voxels")
 		expect(_same_cell_set(tool.preview_cells(), preview), "the press kept the installed batch")
 		for cell in preview:
-			expect(frame.get_color(cell) == State.current_color, "every installed cell took the paint material")
+			expect(frame.face_material(cell, _up) == State.current_material, "every installed cell took the paint material")
 		expect(shown.size() > 0, "the cursor offered a surface")
 		_release(center)
 		expect(State.undo_redo.get_history_count() == 1, "the click records one action")
@@ -216,7 +212,7 @@ func _worker_press() -> void:
 		expect(preview.size() > 0, "the press captured a batch")
 		for cell in preview:
 			expect(frame.has(cell), "every captured cell is an existing voxel")
-			expect(frame.get_color(cell) == State.current_color, "every captured cell took the paint material")
+			expect(frame.face_material(cell, _up) == State.current_material, "every captured cell took the paint material")
 		_release(center)
 		expect(State.undo_redo.get_history_count() == 1, "the click records one action")
 		expect(tool._edit == null, "the click closed its stroke")
@@ -359,28 +355,26 @@ func _worker_prepared_payload() -> void:
 		tool._hover_installed_epoch = 0
 		var job: VoxelFrame.EditJob = tool._build_sample_job(frame, Vector3i(0, BLOCK, 0), State.drawing_context(), State.current_material, 5000)
 		job.run()
-		_payload = job.preview_payload
-		expect(_payload != null, "the worker built a prepared payload")
-		expect(_payload.cell_count == job.cells.size(), "the payload holds every sampled cell")
-		expect(_payload.spots.is_read_only(), "the payload dictionary is read-only")
-		expect(_payload.cell_hash == VoxelPreview._cell_hash(_payload.spots, false), "the payload carries the exact cell hash")
-		expect(_same_cell_set(job.cells, _payload_cells(_payload)), "the payload keys are the sampled cells")
+		cells = job.cells
+		expect(not cells.is_empty(), "the worker sampled the batch")
+		expect(job.face_masks.is_empty(), "an identity context records no symmetry mask")
 	)
 	step("When the finished sample installs through the prepared path", func():
 		VoxelPreview._mesh_cache.clear()
 		var job: VoxelFrame.EditJob = tool._build_sample_job(frame, Vector3i(0, BLOCK, 0), State.drawing_context(), State.current_material, 5000)
 		job.request_epoch = 1
 		job.run()
-		_payload = job.preview_payload
+		cells = job.cells
 		tool._install_hover(job)
-		expect(tool._batch_payload == _payload, "the install adopted the prepared payload")
-		expect(is_same(tool._shown_spots, _payload.spots), "the show path hands the payload dictionary without a rebuild")
+		expect(_same_cell_set(tool.preview_cells(), cells), "the install adopts the sampled batch")
 	)
 	await _settle()
 	await _settle_cursor()
-	step("Then the cursor installed the exact prepared cells", func():
-		expect(tool.preview_cells().size() == _payload.cell_count, "the cursor installed the same cell count")
-		expect(is_same(tool._installed_cells(), _payload.spots), "the cursor installed the payload dictionary itself")
+	step("Then the cursor installed the exact pressed faces", func():
+		var installed: Array[Vector3i] = []
+		installed.assign(tool._installed_cells().keys())
+		expect(tool.preview_cells().size() == cells.size(), "the cursor installed the same cell count")
+		expect(_same_cell_set(installed, cells), "the cursor installed the sampled cells")
 	)
 
 
@@ -391,9 +385,3 @@ func _settle_cursor() -> void:
 			await get_tree().process_frame
 			return
 		await get_tree().process_frame
-
-
-func _payload_cells(payload) -> Array[Vector3i]:
-	var result: Array[Vector3i] = []
-	result.assign(payload.spots.keys())
-	return result

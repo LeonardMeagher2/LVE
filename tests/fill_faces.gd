@@ -58,7 +58,6 @@ func before_test() -> void:
 	State.selection_changed.emit()
 	State.undo_redo.clear_history()
 	_settings.tool = PaintToolSettings.Tools.FILL
-	_settings.faces = true
 	_settings.connected = true
 	_settings.clear_faces = false
 	_settings.diameter = 1

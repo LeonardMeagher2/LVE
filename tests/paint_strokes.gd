@@ -27,7 +27,7 @@ func _ready() -> void:
 	test("paints a connected stroke when the mouse jumps", _stroke_connect, "stroke_connect")
 	test("draws a clean diagonal and skips transient cells", _pixel_perfect, "pixel_perfect")
 	test("pixel perfect mode paints the cursor cell and stays connected", _pixel_perfect_tool, "pixel_perfect_tool")
-	test("the brush adds voxels in front of the clicked face or recolors them in paint mode", _brush_modes, "brush_modes")
+	test("the brush adds voxels in front of the clicked face and the paintbrush paints the pressed face", _brush_modes, "brush_modes")
 	test("the slice option keeps a stroke on the floor layer", _slice_stroke, "slice_stroke")
 
 
@@ -360,15 +360,24 @@ func _brush_modes() -> void:
 		expect(frame.has(front), "a voxel is added beside the clicked voxel")
 	)
 
-	step("When the user switches to the paintbrush and clicks the front voxel", func():
+	step("When the user switches to the paintbrush", func():
 		select_toolbar_item("paint", "Paintbrush")
+		State.current_color = Color.from_rgba8(60, 60, 200)
+	)
+
+	await get_tree().process_frame
+
+	step("When the user clicks the front voxel", func():
 		_click(center)
 	)
 
-	step("Then the front voxel is recolored and no voxel is added", func():
+	step("Then the pressed face takes the paint color and no voxel is added", func():
 		var frame: VoxelFrame = State.document.frames[0]
+		var pick := aim(center)
+		var pressed := VoxelFrame.face_index(pick.entry)
 		expect(frame.count() == 2, "the paintbrush adds no new voxels")
-		expect(frame.get_color(front) == Color.from_rgba8(200, 60, 60), "the front voxel has the brush color")
+		expect(frame.face_material(pick.target, pressed) == State.current_material, "the pressed face has the brush material")
+		expect(frame.get_color(pick.target) == Color.from_rgba8(150, 150, 150), "the cell keeps its gray material")
 	)
 
 	step("When the user clears the grid and clicks the empty grid with the paintbrush", func():

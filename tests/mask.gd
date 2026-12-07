@@ -4,6 +4,8 @@ var viewport: SubViewport
 var center := Vector2.ZERO
 var inside := VoxelPicking.NONE
 var outside := VoxelPicking.NONE
+var face := -1
+var _up := VoxelFrame.face_index(Vector3i.UP)
 
 
 func _ready() -> void:
@@ -47,14 +49,17 @@ func _run() -> void:
 	)
 
 	step("When the user clicks both voxels with the paintbrush", func():
+		face = VoxelFrame.face_index(aim(center).entry)
 		_click(center)
 		_click(center + Vector2(0.0, 60.0))
 	)
 
-	step("Then only the inside voxel is recolored", func():
+	step("Then only the inside voxel takes the pressed face", func():
 		var frame: VoxelFrame = State.document.frames[0]
-		expect(frame.get_color(inside) == Color.from_rgba8(200, 60, 60), "inside voxel is recolored")
-		expect(frame.get_color(outside) == Color.from_rgba8(150, 150, 150), "outside voxel keeps its color")
+		expect(frame.face_material(inside, face) == State.current_material, "the inside face is recolored")
+		expect(frame.face_overrides(outside).is_empty(), "the outside voxel keeps no face override")
+		expect(frame.get_color(inside) == Color.from_rgba8(150, 150, 150), "the inside voxel keeps its cell color")
+		expect(frame.get_color(outside) == Color.from_rgba8(150, 150, 150), "the outside voxel keeps its color")
 	)
 
 	step("Given an eraser on the same two voxels", func():
@@ -89,9 +94,10 @@ func _run() -> void:
 
 	step("Then the fill stops at the selection boundary", func():
 		var frame: VoxelFrame = State.document.frames[0]
-		expect(frame.get_color(inside) == Color.from_rgba8(200, 60, 60), "seed voxel is recolored")
-		expect(frame.get_color(inside + Vector3i(0, 0, 1)) == Color.from_rgba8(200, 60, 60), "selected neighbor is recolored")
-		expect(frame.get_color(inside + Vector3i(0, 0, 2)) == Color.from_rgba8(150, 150, 150), "unselected voxel keeps its color")
+		expect(frame.face_material(inside, _up) == State.current_material, "the seed face is recolored")
+		expect(frame.face_material(inside + Vector3i(0, 0, 1), _up) == State.current_material, "the selected neighbor face is recolored")
+		expect(frame.face_overrides(inside + Vector3i(0, 0, 2)).is_empty(), "the unselected voxel keeps no face override")
+		expect(frame.get_color(inside + Vector3i(0, 0, 2)) == Color.from_rgba8(150, 150, 150), "the unselected voxel keeps its color")
 	)
 
 	step("When the user clears the selection and paints outside it", func():
