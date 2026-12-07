@@ -143,7 +143,8 @@ func _run() -> void:
 		State.select_palette_entry(0)
 		palette_before = State.get_palette()
 		frame.set_cells({Vector3i.ZERO: metal, Vector3i(3, 0, 0): unsaved})
-		activate_tool("eyedropper")
+		activate_tool("paint")
+		select_toolbar_item("paint", "Pick Color")
 		sync_viewport()
 	)
 	step("When the user samples an exact material swatch", func():

@@ -267,6 +267,20 @@ func _set_tool() -> void:
 			expect(paint_toolbar.button_pressed, "the paint toolbar button is pressed")
 			expect(not brush_toolbar.button_pressed, "the brush toolbar button is released")
 	)
+	step("When the agent selects the eyedropper", func():
+		pass
+	)
+	var eyedropper_response := await _call("set_tool", {"tool": "eyedropper"})
+	var eyedropper_data := _result_data(eyedropper_response)
+	step("Then the paint plugin owns the eyedropper", func():
+		expect(not _is_error(eyedropper_response), "set_tool succeeds for the eyedropper")
+		expect(str(eyedropper_data.get("tool", "")) == "eyedropper", "the state reports the eyedropper")
+		var paint := get_node_or_null("/root/PaintPlugin")
+		expect(paint != null, "the paint plugin exists")
+		if paint != null:
+			var paint_settings: PaintToolSettings = paint.get("_settings")
+			expect(paint_settings.tool == PaintToolSettings.Tools.EYEDROPPER, "the paint settings select the eyedropper")
+	)
 
 
 func _stroke() -> void:
@@ -291,6 +305,15 @@ func _stroke() -> void:
 		expect(int(data.get("revision", -1)) >= 0, "the stroke reports a revision")
 		expect(int(data.get("changed_chunks", 0)) >= 1, "the stroke reports the changed chunks")
 		expect(data.get("changed_bounds") != null, "the stroke reports changed bounds")
+	)
+	step("When the agent draws with the eyedropper", func():
+		pass
+	)
+	await _call("set_tool", {"tool": "eyedropper"})
+	var refused := await _call("stroke", {"points": [[0, 0, 0]]})
+	step("Then the stroke refuses the eyedropper", func():
+		expect(_is_error(refused), "the eyedropper stroke reports an error")
+		expect(_result_text(refused).contains("writes no cells"), "the error explains that the eyedropper samples only")
 	)
 
 
