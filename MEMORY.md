@@ -282,6 +282,7 @@
 - 2026-12-06T00:00Z [imp:5] [notes/materials-and-export] A clipboard paste writes face overrides after the cell write. `set_face_overrides` replaces the destination face map, so an old face cannot merge into the paste.
 - 2026-12-06T00:00Z [imp:6] [notes/materials-and-export] `Chunk.content_key` includes the face hash, but `VoxelFrameDiff._compare_chunk` compared only cell materials. It must compare the six face materials of each cell, or a face-only change stays in the static blocky surface and the export shows the old face.
 - 2026-12-06T00:00Z [imp:5] [notes/materials-and-export] When every cell is dynamic, the static blocky mesh has no vertices. `ExportJob._blocky_charts` must return no arrays for empty input, or it reports `ERR_UNAVAILABLE` and the whole export fails.
+- 2026-12-06T00:00Z [imp:6] [notes/materials-and-export] The greedy mesher must read `face_ids` like `build_surface`. A merged quad takes one material, so a palette export paints a shared plane with the anchor face color. `build_greedy` now takes `face_ids` after `occupied_planes`, and the native version is 8.
 - 2026-08-19T00:00Z [imp:5] [notes/tools-and-undo] Brush strokes connect consecutive picks and include the final cell.
 - 2026-08-19T00:00Z [imp:5] [notes/tools-and-undo] Pixel-perfect strokes hold a pending cell to prevent gaps. Flush that cell on release.
 - 2026-08-23T00:00Z [imp:5] [notes/tools-and-undo] Under angled views, projected cell centers can pick neighboring cells. Use the actual picking functions in tests.
