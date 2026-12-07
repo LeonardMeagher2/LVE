@@ -16,6 +16,7 @@ var _source_frame: VoxelFrame
 var _replacement_material := VoxelFrame.material(Color.TRANSPARENT)
 var _stroke_connected := true
 var _stroke_face := -1
+var _queued_seed_face := -1
 var _pending_seeds: Array = []
 var _queued_seeds := {}
 var _fill_running := false
@@ -322,6 +323,7 @@ func _enqueue_seed(seed_cell: Vector3i, face := -1) -> void:
 		return
 	_queued_seeds[key] = true
 	_pending_seeds.append([seed_cell, face])
+	_queued_seed_face = face
 
 
 func _paints_faces() -> bool:
@@ -334,8 +336,16 @@ func pick_drag(request: PickRequest) -> PickResult:
 
 func _pick_drag(origin: Vector3, dir: Vector3) -> PickResult:
 	var pick := super._pick_drag(origin, dir)
-	if _paints_faces() and pick.hit != VoxelPicking.NONE:
-		_stroke_face = _pick_face(pick)
+	if not _paints_faces() or pick.hit == VoxelPicking.NONE:
+		return pick
+	var new_face := _pick_face(pick)
+	if new_face == _stroke_face:
+		return pick
+	_stroke_face = new_face
+	if _stroke_active and pick.target == _last_target and new_face != _queued_seed_face:
+		_enqueue_seed(pick.hit, new_face)
+		if not _fill_running:
+			_process_seeds()
 	return pick
 
 
@@ -368,6 +378,7 @@ func _queue_seed(seed_cell: Vector3i, face := -1) -> void:
 		_replacement_material = State.current_material.duplicate()
 		_stroke_connected = _settings.connected
 		_stroke_face = face
+		_queued_seed_face = -1
 		_queued_seeds.clear()
 		_changed_chunks.clear()
 		_last_emit_frame = -1
@@ -541,6 +552,7 @@ func _finish_fill_stroke() -> void:
 	_source_document = null
 	_source_frame = null
 	_stroke_face = -1
+	_queued_seed_face = -1
 	_queued_seeds.clear()
 	_changed_chunks.clear()
 	_batch_cursor = VoxelRegionSearch.BatchCursor.new()
@@ -562,6 +574,7 @@ func _interrupt_fill() -> void:
 	_source_frame = null
 	_stroke_active = false
 	_stroke_face = -1
+	_queued_seed_face = -1
 	_plane = null
 	_last_target = VoxelPicking.NONE
 	var operation_id := _operation_id
