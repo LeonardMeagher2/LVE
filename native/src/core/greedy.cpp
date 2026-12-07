@@ -147,6 +147,7 @@ void build_greedy(
 		const float *p_padded_colors,
 		const int32_t *p_padded_ids,
 		const int32_t *p_occupied_planes,
+		const int32_t *p_face_ids,
 		const float *p_materials,
 		const float *p_transparent_color,
 		int p_material_stride,
@@ -197,7 +198,19 @@ void build_greedy(
 						const bool visible = !colors_equal(voxel_color, p_transparent_color) &&
 								neighbor_color[3] < 1.0f &&
 								!colors_equal(neighbor_color, voxel_color);
-						face_materials[column + CHUNK * row] = visible ? p_padded_ids[sample_index] : 0;
+						int32_t face_material_id = visible ? p_padded_ids[sample_index] : 0;
+						if (face_material_id > 0 && p_face_ids != nullptr) {
+							int coord[3];
+							coord[face_axis] = layer_index;
+							coord[column_axis] = column;
+							coord[row_axis] = row;
+							const int local_slot = coord[0] + CHUNK * (coord[1] + CHUNK * coord[2]);
+							const int32_t override = p_face_ids[local_slot * 6 + (face_axis * 2 + sign_index)];
+							if (override > 0) {
+								face_material_id = override;
+							}
+						}
+						face_materials[column + CHUNK * row] = face_material_id;
 					}
 				}
 

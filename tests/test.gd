@@ -63,6 +63,7 @@ func reset_environment() -> void:
 	_paint_settings_resource.diameter = 1
 	_paint_settings_resource.shape = StampToolSettings.BrushShape.CUBE
 	_paint_settings_resource.pixel_perfect = false
+	_paint_settings_resource.clear_faces = false
 	_stamp_settings_resource.shape = StampToolSettings.BrushShape.STAMP
 	_stamp_settings_resource.clear_stamp()
 	var stamp_plugin := get_tree().root.get_node_or_null("StampPlugin")
@@ -168,6 +169,34 @@ func sync_viewport() -> void:
 	State.document._bounds_dirty = true
 	var affected: Array[Vector3i] = []
 	State.cells_changed.emit(State.current_frame, affected)
+
+
+func face_cells(frame: VoxelFrame = null) -> Dictionary:
+	var target: VoxelFrame = frame if frame != null else State.get_current_voxel_frame()
+	var cells := {}
+	if target == null:
+		return cells
+	for location in target.chunks:
+		var chunk: VoxelFrame.Chunk = target.chunks[location]
+		var origin := chunk.origin()
+		var edge := VoxelFrame.CHUNK_SIZE
+		var plane := edge * edge
+		for key: int in chunk.face_materials:
+			var slot: int = key / VoxelFrame.FACE_SLOTS
+			cells[origin + Vector3i(slot % edge, (slot / edge) % edge, slot / plane)] = true
+	return cells
+
+
+func face_override_count(frame: VoxelFrame = null) -> int:
+	var target: VoxelFrame = frame if frame != null else State.get_current_voxel_frame()
+	var count := 0
+	if target == null:
+		return count
+	for location in target.chunks:
+		var chunk: VoxelFrame.Chunk = target.chunks[location]
+		count += chunk.face_materials.size()
+	return count
+
 
 func active_tool_node(plugin_name: String) -> Node3D:
 	var p := plugin(plugin_name)

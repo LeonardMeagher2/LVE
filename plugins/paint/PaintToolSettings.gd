@@ -13,7 +13,9 @@ enum Tools {
 
 	SPRAY,
 
-	DITHER
+	DITHER,
+
+	EYEDROPPER
 }
 
 
@@ -77,6 +79,14 @@ var spray_radius: int :
 		if is_equal_approx(value, dither_density):
 			return
 		dither_density = value
+		emit_changed()
+
+
+@export var clear_faces := false:
+	set(value):
+		if value == clear_faces:
+			return
+		clear_faces = value
 		emit_changed()
 
 

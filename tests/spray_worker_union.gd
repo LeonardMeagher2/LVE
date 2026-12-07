@@ -66,11 +66,7 @@ func _block(half: int) -> void:
 
 
 func _painted_count() -> int:
-	var count := 0
-	for cell in frame.positions():
-		if frame.get_color(cell) != Color.BLUE:
-			count += 1
-	return count
+	return face_cells(frame).size()
 
 
 func _same_cell_set(first: Array[Vector3i], second: Array[Vector3i]) -> bool:

@@ -7,6 +7,7 @@ var _active := false
 var _placement_operation_id := 0
 var _selection_pattern := {}
 var _material_pattern := {}
+var _face_pattern := {}
 var _preview_pattern := {}
 
 
@@ -25,7 +26,7 @@ class PasteJob extends BrushJob:
 				return
 
 
-func begin_paste(pattern: Dictionary, selection_pattern: Dictionary, center: Vector3i, material_pattern := {}) -> void:
+func begin_paste(pattern: Dictionary, selection_pattern: Dictionary, center: Vector3i, material_pattern := {}, face_pattern := {}) -> void:
 	_active = true
 	_source_document = State.document
 	_source_frame = State.get_current_voxel_frame()
@@ -36,6 +37,7 @@ func begin_paste(pattern: Dictionary, selection_pattern: Dictionary, center: Vec
 	_stroke_offsets = pattern.keys()
 	_selection_pattern = selection_pattern
 	_material_pattern = material_pattern
+	_face_pattern = face_pattern
 	_preview_pattern = pattern
 	if not material_pattern.is_empty():
 		if material_pattern.size() == pattern.size():
@@ -91,6 +93,7 @@ func _create_preview_job() -> BrushJob:
 	var job := PasteJob.new()
 	job.selection_pattern = _selection_pattern
 	job.material_pattern = _material_pattern
+	job.face_pattern = _face_pattern
 	job.replace_materials = true
 	return job
 

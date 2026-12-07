@@ -27,13 +27,13 @@ func _run() -> void:
 		frame = _neighbor_frame()
 		expect(frame.chunks.size() == 3, "the frame holds the center chunk and two face neighbors")
 	)
-	step("Then a flat key holds the shading mode and seven ordered pairs", func():
+	step("Then a flat key holds the shading mode and seven ordered triples", func():
 		var key := _key(frame, Vector3i.ZERO, false)
 		var chunk: VoxelFrame.Chunk = frame.chunks[Vector3i.ZERO]
 		var content := chunk.content_key()
-		expect(key.size() == 1 + 7 * 2, "the flat key holds one mode and seven pairs")
+		expect(key.size() == 1 + 7 * 3, "the flat key holds one mode and seven triples")
 		expect(key[0] == 0, "the flat key marks flat shading")
-		expect(key[1] == content[0] and key[2] == content[1], "the first pair is the center chunk content")
+		expect(key[1] == content[0] and key[2] == content[1] and key[3] == content[2], "the first triple is the center chunk content")
 		var slots := {}
 		var one_slot_each := true
 		for direction: Vector3i in VoxelFrame.DIRECTIONS:
@@ -41,27 +41,27 @@ func _run() -> void:
 			probe.set_cell(direction * VoxelFrame.CHUNK_SIZE, VoxelFrame.material(Color.RED))
 			var probe_key := _key(probe, Vector3i.ZERO, false)
 			var written := 0
-			for pair in range(1, 7):
-				if probe_key[1 + pair * 2] != 0 or probe_key[2 + pair * 2] != 0:
+			for triple in range(1, 7):
+				if probe_key[1 + triple * 3] != 0 or probe_key[2 + triple * 3] != 0 or probe_key[3 + triple * 3] != 0:
 					written += 1
-					one_slot_each = one_slot_each and not slots.has(pair)
-					slots[pair] = true
+					one_slot_each = one_slot_each and not slots.has(triple)
+					slots[triple] = true
 			one_slot_each = one_slot_each and written == 1
-		expect(one_slot_each, "each face neighbor writes one pair of its own")
+		expect(one_slot_each, "each face neighbor writes one triple of its own")
 	)
-	step("Then a smooth key holds the shading mode and twenty-seven ordered pairs", func():
+	step("Then a smooth key holds the shading mode and twenty-seven ordered triples", func():
 		var key := _key(frame, Vector3i.ZERO, true)
-		expect(key.size() == 1 + 27 * 2, "the smooth key holds one mode and twenty-seven pairs")
+		expect(key.size() == 1 + 27 * 3, "the smooth key holds one mode and twenty-seven triples")
 		expect(key[0] == 1, "the smooth key marks smooth shading")
 	)
-	step("Then a missing neighbor writes the unambiguous zero pair", func():
+	step("Then a missing neighbor writes the unambiguous zero triple", func():
 		var alone := VoxelFrame.new()
 		alone.set_cell(Vector3i.ZERO, VoxelFrame.material(Color.RED))
 		var key := _key(alone, Vector3i.ZERO, false)
 		var missing := true
-		for pair in range(1, 7):
-			missing = missing and key[1 + pair * 2] == 0 and key[2 + pair * 2] == 0
-		expect(missing, "every missing face neighbor writes a zero pair")
+		for triple in range(1, 7):
+			missing = missing and key[1 + triple * 3] == 0 and key[2 + triple * 3] == 0 and key[3 + triple * 3] == 0
+		expect(missing, "every missing face neighbor writes a zero triple")
 		expect(key[1] != 0, "the present center chunk writes a nonzero content hash")
 	)
 	step("When only the voxel revision changes", func():

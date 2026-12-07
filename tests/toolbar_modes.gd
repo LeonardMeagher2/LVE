@@ -28,11 +28,12 @@ func _run() -> void:
 	)
 	step("And the paint popup lists the paint tools", func():
 		var popup := paint_button.get_popup()
-		expect(popup.item_count == 4, "the menu lists the four paint tools")
+		expect(popup.item_count == 5, "the menu lists the five paint tools")
 		expect(popup.get_item_text(0) == "Paintbrush", "first tool is Paintbrush")
 		expect(popup.get_item_text(1) == "Bucket Fill", "second tool is Bucket Fill")
 		expect(popup.get_item_text(2) == "Spray Can", "third tool is Spray Can")
 		expect(popup.get_item_text(3) == "Dither Brush", "fourth tool is Dither Brush")
+		expect(popup.get_item_text(4) == "Pick Color", "fifth tool is Pick Color")
 	)
 
 	step("When the user selects the line mode", func():
@@ -128,6 +129,17 @@ func _run() -> void:
 		var options: Node = plugin("PaintPlugin")._options
 		expect(options.get_node("Brush").visible, "the dither brush uses the brush section")
 		expect(options.get_node("Brush/DitherDensity").visible, "the dither density is visible")
+	)
+	step("When the user selects the paintbrush and presses the pick color shortcut", func():
+		paint_button.get_popup().index_pressed.emit(0)
+		var event := InputEventKey.new()
+		event.physical_keycode = KEY_I
+		event.pressed = true
+		paint_button._shortcut_input(event)
+	)
+	step("Then the pick color shortcut selects the eyedropper", func():
+		expect(paint_button.icon == paint_button.get_popup().get_item_icon(4), "the pick color shortcut shows the pick icon")
+		expect(plugin("PaintPlugin")._tool == plugin("PaintPlugin")._eyedropper_tool, "the eyedropper is active in the paint plugin")
 	)
 	step("When the user selects the eraser mode on the brush", func():
 		brush_button.get_popup().index_pressed.emit(2)

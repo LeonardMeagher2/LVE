@@ -26,12 +26,12 @@ protected:
 public:
 	int native_version() const;
 	int count_values(const PackedInt32Array &p_values) const;
-	Array build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const;
+	Array build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, const PackedInt32Array &p_face_ids, bool p_smooth_normals) const;
 	Array build_snapshot(const PackedInt32Array &p_offsets, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_origin_chunk, int p_slice_axis, int p_slice_index, int p_slice_count, bool p_count_reads) const;
 	PackedVector2Array assign_uvs(const PackedInt32Array &p_patch_ids, const PackedInt32Array &p_patch_data, int p_atlas_width, int p_atlas_height) const;
 	Array planar_loops(const PackedInt32Array &p_points) const;
 	Array region_polygons(const PackedInt32Array &p_cells, const PackedInt32Array &p_protected, const PackedVector2Array &p_prepared_points, const PackedInt32Array &p_prepared_counts, bool p_prepared_units) const;
-	Array build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const;
+	Array build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, const PackedInt32Array &p_face_ids, bool p_smooth_normals) const;
 	Array build_outline(const PackedInt32Array &p_locations, const Array &p_grids, const Callable &p_cancel) const;
 	Array ray_voxel(const Vector3 &p_origin, const Vector3 &p_direction, const AABB &p_bounds, const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, int p_slice_axis, int p_slice_first, int p_slice_count) const;
 	Array search_region(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Vector3i &p_seed, const PackedFloat32Array &p_target, bool p_connected, int p_slice_axis, int p_slice_first, int p_slice_count, const PackedInt32Array &p_mask, const Callable &p_cancel) const;

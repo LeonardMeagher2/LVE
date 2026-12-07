@@ -4,6 +4,7 @@ extends VoxelPlugin
 const CLIPBOARD_PREFIX := '{"voxel_voxels":'
 const StampCopyJob := preload("res://plugins/brush/StampCopyJob.gd")
 const VOXEL_RECORD_SIZE := 3 + VoxelFrame.MATERIAL_STRIDE
+const FACE_RECORD_SIZE := 3 + 1 + VoxelFrame.MATERIAL_STRIDE
 const INLINE_EDIT_LIMIT := 4096
 const IMAGE_ALPHA_CLIP := 0.5
 
@@ -13,6 +14,7 @@ var _button_group := preload("res://plugins/ToolBarButtonGroup.tres")
 var _pattern := {}
 var _selection_pattern := {}
 var _material_pattern := {}
+var _face_pattern := {}
 var _center := Vector3i.ZERO
 var _clipboard_text := ""
 var _copy_job: ClipboardCopyJob
@@ -51,7 +53,22 @@ class ClipboardCopyJob extends StampCopyJob:
 			selected_records.append([offset.x, offset.y, offset.z])
 			if selected_records.size() % 4096 == 0 and not checkpoint(selected_records.size()):
 				return
-		json_text = JSON.stringify({"voxel_voxels": records, "voxel_selection": selected_records}, "", false, true)
+		stage("Writing clipboard faces", pattern_faces.size())
+		var face_records := []
+		for cell_position: Vector3i in pattern_faces:
+			var faces: Dictionary = pattern_faces[cell_position]
+			for face: int in faces:
+				var face_material: PackedFloat32Array = faces[face]
+				var face_record := [cell_position.x, cell_position.y, cell_position.z, face]
+				for value in face_material:
+					face_record.append(value)
+				face_records.append(face_record)
+				if face_records.size() % 4096 == 0 and not checkpoint(face_records.size()):
+					return
+		var payload: Dictionary = {"voxel_voxels": records, "voxel_selection": selected_records}
+		if not face_records.is_empty():
+			payload["voxel_faces"] = face_records
+		json_text = JSON.stringify(payload, "", false, true)
 		if cut_source and checkpoint(0):
 			stage("Cutting voxels", _colors.size())
 			var changes := VoxelChangeSet.new()
@@ -66,6 +83,7 @@ class ClipboardImportJob extends VoxelFrame.EditJob:
 	var json_text := ""
 	var pattern := {}
 	var pattern_materials := {}
+	var pattern_faces := {}
 	var selection_pattern := {}
 
 	func run() -> void:
@@ -99,6 +117,48 @@ class ClipboardImportJob extends VoxelFrame.EditJob:
 			completed += 1
 			if completed % 4096 == 0 and not checkpoint(completed):
 				return
+		var face_data = data.get("voxel_faces", null)
+		if face_data != null:
+			if not face_data is Array:
+				pattern = {}
+				pattern_materials = {}
+				return
+			stage("Reading clipboard faces", face_data.size())
+			completed = 0
+			for record in face_data:
+				if not record is Array or record.size() != FACE_RECORD_SIZE:
+					pattern = {}
+					pattern_materials = {}
+					return
+				for value in record:
+					if not (value is float or value is int):
+						pattern = {}
+						pattern_materials = {}
+						return
+				var cell_position := Vector3i(int(record[0]), int(record[1]), int(record[2]))
+				if not pattern_materials.has(cell_position):
+					pattern = {}
+					pattern_materials = {}
+					return
+				var face := int(record[3])
+				if face < 0 or face >= VoxelFrame.FACE_SLOTS:
+					pattern = {}
+					pattern_materials = {}
+					return
+				var face_material := PackedFloat32Array()
+				for index in range(4, FACE_RECORD_SIZE):
+					var value := float(record[index])
+					if value < 0.0 or value > 1.0:
+						pattern = {}
+						pattern_materials = {}
+						return
+					face_material.append(value)
+				var faces: Dictionary = pattern_faces.get(cell_position, {})
+				faces[face] = face_material
+				pattern_faces[cell_position] = faces
+				completed += 1
+				if completed % 4096 == 0 and not checkpoint(completed):
+					return
 		var selected_records = data.get("voxel_selection", [])
 		if not selected_records is Array:
 			pattern = {}
@@ -277,6 +337,8 @@ func _copy_voxels(cut_source: bool) -> void:
 		_selection_pattern = job.selection_pattern
 		_material_pattern = job.pattern_materials
 		_material_pattern.make_read_only()
+		_face_pattern = job.pattern_faces
+		_face_pattern.make_read_only()
 		_center = job.center
 		_clipboard_text = job.json_text
 		_rejected_clipboard_text = ""
@@ -374,11 +436,13 @@ func _paste_voxel_text(text: String) -> void:
 		_selection_pattern = job.selection_pattern
 		_material_pattern = job.pattern_materials
 		_material_pattern.make_read_only()
+		_face_pattern = job.pattern_faces
+		_face_pattern.make_read_only()
 		_center = Vector3i.ZERO
 		_clipboard_text = text
 		_rejected_clipboard_text = ""
 	add_editor_node(_paste_tool)
-	_paste_tool.begin_paste(_pattern, _selection_pattern, _center, _material_pattern)
+	_paste_tool.begin_paste(_pattern, _selection_pattern, _center, _material_pattern, _face_pattern)
 
 
 func _paste_clipboard_image() -> void:
@@ -425,11 +489,12 @@ func _start_image_paste(image: Image) -> void:
 	_pattern.make_read_only()
 	_selection_pattern = job.selection_pattern
 	_material_pattern = {}
+	_face_pattern = {}
 	_center = Vector3i.ZERO
 	_clipboard_text = ""
 	_rejected_clipboard_text = ""
 	add_editor_node(_paste_tool)
-	_paste_tool.begin_paste(_pattern, _selection_pattern, _center, _material_pattern)
+	_paste_tool.begin_paste(_pattern, _selection_pattern, _center, _material_pattern, _face_pattern)
 
 
 func _on_paste_finished() -> void:

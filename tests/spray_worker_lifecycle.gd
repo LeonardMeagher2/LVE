@@ -95,8 +95,9 @@ func _press_slab() -> void:
 
 func _painted_cells() -> Array[Vector3i]:
 	var cells: Array[Vector3i] = []
+	var painted := face_cells(frame)
 	for cell in frame.positions():
-		if frame.get_color(cell) != Color.BLUE:
+		if painted.has(cell):
 			cells.append(cell)
 	return cells
 
@@ -375,7 +376,7 @@ func _lifecycle_cancel_checkpoints() -> void:
 		job.cancel()
 		job.run()
 		expect(job.cells.is_empty(), "a cancelled sample publishes no cells")
-		expect(job.preview_payload == null, "a cancelled sample publishes no preview payload")
+		expect(job.face_masks.is_empty(), "a cancelled sample publishes no face mask")
 	)
 
 

@@ -157,6 +157,8 @@ class RotateJob extends TransformJob:
 						destination_colors[destination] = color
 						if source_materials.has(source):
 							destination_materials[destination] = source_materials[source]
+						if source_faces.has(source):
+							destination_faces[destination] = face_map_basis(source_faces[source], basis)
 					if track_selection and selected.has(source):
 						destination_selection[destination] = true
 					_candidate_completed += 1
@@ -192,6 +194,8 @@ class RotateJob extends TransformJob:
 				destination_colors[destination] = source_colors[source]
 				if source_materials.has(source):
 					destination_materials[destination] = source_materials[source]
+				if source_faces.has(source):
+					destination_faces[destination] = face_map_basis(source_faces[source], basis)
 			if track_selection:
 				destination_selection[destination] = true
 			completed += 1
@@ -214,6 +218,7 @@ class RotateJob extends TransformJob:
 		var direction := 1 if probe_rot[q] > 0.5 else -1
 		var turns := int(roundf(angle / QUARTER))
 		turns = ((turns % 4) + 4) % 4
+		var face_basis := Basis(_axis_vector(), QUARTER * direction * turns)
 		stage("Calculating rotation", source_positions.size())
 		var completed := 0
 		for source in source_positions:
@@ -222,6 +227,8 @@ class RotateJob extends TransformJob:
 				destination_colors[destination] = source_colors[source]
 				if source_materials.has(source):
 					destination_materials[destination] = source_materials[source]
+				if source_faces.has(source):
+					destination_faces[destination] = face_map_basis(source_faces[source], face_basis)
 			if track_selection:
 				destination_selection[destination] = true
 			completed += 1
@@ -248,6 +255,7 @@ class RotateJob extends TransformJob:
 			return
 		destination_colors = _shift_keys(destination_colors, offset)
 		destination_materials = _shift_keys(destination_materials, offset)
+		destination_faces = _shift_keys(destination_faces, offset)
 		destination_selection = _shift_keys(destination_selection, offset)
 
 	func _shift_keys(source: Dictionary, offset: Vector3i) -> Dictionary:
@@ -296,6 +304,7 @@ class RotateJob extends TransformJob:
 		probe[p] = 1.0
 		var probe_rot: Vector3 = Basis(_axis_vector(), QUARTER) * probe
 		var direction := 1.0 if probe_rot[q] > 0.5 else -1.0
+		var face_basis := Basis(_axis_vector(), direction * angle)
 		var pivot2d := Vector2(pivot[p], pivot[q])
 		var layers := {}
 		var material_layers := {}
@@ -360,6 +369,8 @@ class RotateJob extends TransformJob:
 				cell_material[VoxelFrame.MATERIAL_COLOR + 2] = color.b
 				cell_material[VoxelFrame.MATERIAL_COLOR + 3] = color.a
 				destination_materials[destination] = cell_material
+				if source_faces.has(source_uv):
+					destination_faces[destination] = face_map_basis(source_faces[source_uv], face_basis)
 				if track_selection:
 					destination_selection[destination] = true
 			if track_selection:

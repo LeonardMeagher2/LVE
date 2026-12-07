@@ -1,6 +1,6 @@
 extends "res://tests/test.gd"
 
-const EYEDROPPER := preload("res://plugins/Eyedropper/EyedropperTool.tscn")
+const EYEDROPPER := preload("res://plugins/paint/EyedropperTool.tscn")
 const CELL := Vector3i(2, 0, 0)
 const WRITER_CELL := Vector3i(5, 0, 0)
 const REENTER_CELL := Vector3i(6, 0, 0)
@@ -29,6 +29,8 @@ class WriterTool extends VoxelTool:
 func _ready() -> void:
 	timeout = 30.0
 	test("the eyedropper changes state but publishes no cell change", _eyedropper_is_state_only, "eyedropper_state_only")
+	test("the eyedropper copies the material of the aimed face", _face_override_sample, "eyedropper_face_sample")
+	test("the paint menu holds the pick color item", _paint_menu_holds_pick_color, "eyedropper_menu_item")
 	test("the base pick publishes the cells of a writer that returns true", _writer_publishes_cells, "writer_publishes_cells")
 	test("a reentrant material callback keeps an unrelated writer notification", _reentrant_callback_keeps_writer, "reentrant_callback_keeps_writer")
 	test("deactivating the eyedropper releases an open press edit", _switch_releases_press, "switch_releases_press")
@@ -104,6 +106,79 @@ func _eyedropper_is_state_only() -> void:
 	)
 
 
+func _face_override_sample() -> void:
+	var base := VoxelFrame.material(Color.BLUE, Color(0.125, 0.5, 0.25), 0.25, 0.75)
+	var override := VoxelFrame.material(Color.RED, Color(0.5, 0.25, 0.125), 1.0, 0.25)
+	var origin := Vector3(CELL) + Vector3.UP * 8.0
+	step("Given a cell with a different material on its top face", func():
+		frame.set_cell(CELL, base)
+		frame.set_face_material(CELL, VoxelFrame.face_index(Vector3i.UP), override)
+		expect(frame.get_material(CELL) == base, "the cell keeps its base material")
+		expect(frame.face_material(CELL, VoxelFrame.face_index(Vector3i.UP)) == override, "the top face holds the override")
+		tool = EYEDROPPER.instantiate() as VoxelTool
+		add_child(tool)
+	)
+	step("When the eyedropper samples the top face", func():
+		var pick := tool._pick_start(origin, Vector3.DOWN)
+		expect(pick.hit == CELL, "the ray enters the cell from above")
+		expect(VoxelFrame.face_index(pick.entry) == VoxelFrame.face_index(Vector3i.UP), "the pick reports the top face")
+		expect(tool.open_stroke() != null, "the eyedropper opens its own edit")
+		tool._apply_pick(pick.target, pick.hit)
+		tool.close_stroke()
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("Then the eyedropper copies the face material", func():
+		expect(State.current_material == override, "the eyedropper copies the face material")
+		expect(frame.get_material(CELL) == base, "the sampled cell keeps its base material")
+		expect(State.undo_redo.get_history_count() == 1, "the face sample records one Set Material action")
+	)
+	step("When the top face holds no override", func():
+		frame.set_face_material(CELL, VoxelFrame.face_index(Vector3i.UP), VoxelFrame.material(Color.TRANSPARENT))
+		State.set_material(base)
+		State.undo_redo.clear_history()
+		var pick := tool._pick_start(origin, Vector3.DOWN)
+		tool._apply_pick(pick.target, pick.hit)
+	)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	step("Then the eyedropper falls back to the cell material", func():
+		expect(State.current_material == base, "the eyedropper copies the base material")
+	)
+
+
+func _paint_menu_holds_pick_color() -> void:
+	step("Then the paint menu lists the pick color item", func():
+		var paint := plugin("PaintPlugin")
+		expect(paint != null, "the paint plugin is registered")
+		if paint == null:
+			return
+		var popup: PopupMenu = paint._toolbar.get_popup()
+		var found := false
+		for index in popup.item_count:
+			if popup.get_item_text(index) == "Pick Color" and popup.get_item_id(index) == PaintToolSettings.Tools.EYEDROPPER:
+				found = true
+		expect(found, "the paint menu lists Pick Color with the eyedropper id")
+	)
+	step("Then the separate eyedropper button is gone", func():
+		expect(plugin("EyedropperPlugin") == null, "the separate eyedropper plugin is gone")
+		var separate := 0
+		for child in main.get_node("%ToolBar").get_children():
+			if str(child.get_meta("tool_id", child.name)) == "eyedropper":
+				separate += 1
+		expect(separate == 0, "the toolbar holds no separate eyedropper button")
+	)
+	step("Then the paint options stay attached without brush, fill, or spray rows", func():
+		activate_tool("paint")
+		select_toolbar_item("paint", "Pick Color")
+		var options: Node = plugin("PaintPlugin")._options
+		expect(options.is_inside_tree(), "the paint options stay attached")
+		expect(not options.get_node("Brush").visible, "the brush rows hide")
+		expect(not options.get_node("Fill").visible, "the fill row hides")
+		expect(not options.get_node("Spray").visible, "the spray rows hide")
+	)
+
+
 func _writer_publishes_cells() -> void:
 	step("Given a tool that writes one cell and reports true", func():
 		writer = WriterTool.new()
@@ -151,19 +226,25 @@ func _reentrant_callback_keeps_writer() -> void:
 
 
 func _switch_releases_press() -> void:
-	var plugin := plugin("EyedropperPlugin")
+	var paint := plugin("PaintPlugin")
 	step("Given an eyedropper press that holds an edit in the viewport", func():
-		expect(plugin != null, "the eyedropper plugin is registered")
-		if plugin == null:
+		expect(paint != null, "the paint plugin is registered")
+		if paint == null:
 			return
-		plugin_tool = plugin._tool as VoxelTool
-		viewport_scene().add_child(plugin_tool)
+		activate_tool("paint")
+		select_toolbar_item("paint", "Pick Color")
+		plugin_tool = active_tool_node("PaintPlugin") as VoxelTool
+		expect(plugin_tool != null, "the paint plugin selects the eyedropper")
+		if plugin_tool == null:
+			return
+		if plugin_tool.get_parent() == null:
+			viewport_scene().add_child(plugin_tool)
 		plugin_tool.open_stroke()
 		plugin_tool._stroke_active = true
 	)
 	step("When another tool deactivates the plugin", func():
-		if plugin != null:
-			plugin.deactivate_tool()
+		if paint != null:
+			paint.deactivate_tool()
 	)
 	step("Then the press edit is closed and the next edit can start", func():
 		if plugin_tool == null:

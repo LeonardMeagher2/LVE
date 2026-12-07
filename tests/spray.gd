@@ -32,6 +32,7 @@ var _final_job
 var _reference_job
 var _rng_before := 0
 var _history_before := 0
+var _up := VoxelFrame.face_index(Vector3i.UP)
 
 
 func _ready() -> void:
@@ -187,11 +188,12 @@ func _same_cell_set(first: Array[Vector3i], second: Array[Vector3i]) -> bool:
 
 
 func _sprayed_cells() -> Array[Vector3i]:
+	var painted := face_cells(frame)
 	var cells: Array[Vector3i] = []
 	for x in range(-PLATE, PLATE + 1):
 		for z in range(-PLATE, PLATE + 1):
 			var cell := Vector3i(x, 0, z)
-			if frame.has(cell) and frame.get_color(cell) != Color.BLUE:
+			if frame.has(cell) and painted.has(cell):
 				cells.append(cell)
 	return cells
 
@@ -311,7 +313,7 @@ func _preview_parity() -> void:
 	step("Then the press paints exactly the previewed cells", func():
 		expect(_sprayed_count() == preview.size(), "the press paints the previewed batch")
 		for cell in preview:
-			expect(frame.get_color(cell) == State.current_color, "every previewed cell took the paint material")
+			expect(frame.face_material(cell, _up) == State.current_material, "every previewed cell took the paint material")
 	)
 	step("When the user releases", func():
 		_release(center)
@@ -332,7 +334,7 @@ func _preview_parity() -> void:
 			painted[cell] = true
 		expect(_sprayed_count() == painted.size(), "the second press paints the rerolled batch")
 		for cell in rerolled:
-			expect(frame.get_color(cell) == State.current_color, "every rerolled cell took the paint material")
+			expect(frame.face_material(cell, _up) == State.current_material, "every rerolled cell took the paint material")
 		_release(center)
 	)
 
@@ -672,7 +674,7 @@ func _full_material() -> void:
 		expect(cells.size() > 0, "the spray changed at least one voxel")
 		if cells.is_empty():
 			return
-		expect(frame.get_material(cells[0]) == metal, "the sprayed voxel holds every material value")
+		expect(frame.face_material(cells[0], _up) == metal, "the sprayed face holds every material value")
 	)
 
 
@@ -1211,7 +1213,7 @@ func _moving_click() -> void:
 		expect(preview.size() > 0, "the moving cursor offered a sample")
 		expect(_sprayed_count() == preview.size(), "the press paints the offered sample alone")
 		for cell in preview:
-			expect(frame.get_color(cell) == State.current_color, "every offered cell took the paint material")
+			expect(frame.face_material(cell, _up) == State.current_material, "every offered cell took the paint material")
 		_release(_screen_pos_of(Vector3i(3, 0, 2)))
 	)
 
@@ -1461,9 +1463,11 @@ func _write_parity() -> void:
 		step("When the write runs with the sampled batch", func():
 			expect(tool.open_stroke() != null, "the stroke opens")
 			_final_job = tool._build_job()
+			_final_job.face = _up
 			_final_job.centers = preview.duplicate()
 			_final_job.run()
 			_reference_job = tool._build_job()
+			_reference_job.face = _up
 			_reference_job.centers = preview.duplicate()
 			_reference_job.centers_are_final = false
 			_reference_job.run()
@@ -1474,7 +1478,7 @@ func _write_parity() -> void:
 			expect(_same_chunk_set(_final_job.changed_chunks, _reference_job.changed_chunks), "the changed chunks match")
 			expect(_same_frame_content(_final_job.edited_frame, _reference_job.edited_frame), "the written frames match")
 			for cell in _final_job.applied_cells:
-				expect(_final_job.applied_cells[cell] == material, "every cell holds the captured material")
+				expect(_final_job.edited_frame.face_material(cell, _up) == material, "every cell holds the captured face material")
 			tool._cancel_edit()
 		)
 
@@ -1492,6 +1496,7 @@ func _write_filters() -> void:
 	step("When the final write batch holds the selected and the unselected cell", func():
 		var centers: Array[Vector3i] = [Vector3i(0, 0, 0), Vector3i(1, 0, 0)]
 		_final_job = tool._build_job()
+		_final_job.face = _up
 		_final_job.centers = centers
 		_final_job.run()
 	)
@@ -1502,6 +1507,7 @@ func _write_filters() -> void:
 	step("When the write snapshot no longer holds the selected cell", func():
 		_final_job.edited_frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(Color.TRANSPARENT))
 		var second = tool._build_job()
+		second.face = _up
 		var centers: Array[Vector3i] = [Vector3i(0, 0, 0)]
 		second.centers = centers
 		second.edited_frame = _final_job.edited_frame.copy_frame()
@@ -1546,7 +1552,7 @@ func _write_rng_undo() -> void:
 		expect(frame.storage_data() == before.storage_data(), "one undo restores the plate")
 		State.undo_redo.redo()
 		for cell in preview:
-			expect(frame.get_material(cell) == metal, "every sprayed cell keeps the full material")
+			expect(frame.face_material(cell, _up) == metal, "every sprayed face keeps the full material")
 	)
 
 

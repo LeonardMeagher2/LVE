@@ -112,7 +112,7 @@ func _run() -> void:
 		var materials: PackedFloat32Array = record[1]
 		expect(loaded.storage_data()[0] == VoxelFrame.STORAGE_VERSION, "the storage uses the current version")
 		expect(materials.size() == 3 * VoxelFrame.MATERIAL_STRIDE, "the table holds the empty material and both voxel materials")
-		expect(record.size() == 3 and record[2] is PackedInt32Array, "the chunk holds one material table and one octree")
+		expect(record.size() == 4 and record[2] is PackedInt32Array and record[3] is PackedInt32Array, "the chunk holds one material table, one octree and one face list")
 	)
 	step("When the user erases the metal voxel", func():
 		frame.set_cell(Vector3i(3, 0, 0), VoxelFrame.material(Color.TRANSPARENT))

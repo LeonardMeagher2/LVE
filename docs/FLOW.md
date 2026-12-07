@@ -10,7 +10,7 @@ This document follows six user actions from the pointer event to the pixels in t
 - The graphs mark no fallback node. Four paths still keep a GDScript body: `TerrainTool._apply_samples_body` for Flatten, `VoxelPlanarRegion.triangulate` for unit-loop groups, `VoxelSurface._finish` for the projected blocky export, and the local-UV branch of `VoxelSurfaceUv._finish_uvs`. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
-`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 5 today. The library is mandatory. `State._ready` calls `available()` before anything else, pushes one error and quits with code 1 when the check fails. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
+`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 8 today. The library is mandatory. `State._ready` calls `available()` before anything else, pushes one error and quits with code 1 when the check fails. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
 
 Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads and writes the `State` autoload, and it reaches the viewport through `State.chunks_changed` and `State.cells_changed`. A tool never holds the renderer. `VoxelRenderer` listens to those signals and owns the mesh jobs.
 
@@ -65,7 +65,7 @@ flowchart TD
   EMIT --> CELLS["State.cells_changed.emit"]:::perSample
 ```
 
-The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the edit context is the identity and the brush has no dither. The brush must also not paint only the surface. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, surface-only paint, and mirror contexts.
+The bulk branch builds the change set in C++ before the write. `BrushJob.run` takes it when the edit context is the identity and the brush has no dither. The brush must also not carry the `surface_only` flag. `add_offsets` serves a constant material. `add_offset_ids` serves one material per brush offset, for a stamp or a textured brush. The per-cell branch covers dither, the `surface_only` flag, and mirror contexts. The paint tools write faces through `_run_faces` and never take this cell path.
 
 The bulk branch writes at once and does not test `centers_are_final`. The per-cell branch reaches `EditJob.apply_change_set` while the centers are still open. That method adds the mirror cells and then calls `set_change_set`.
 
@@ -112,7 +112,7 @@ The surface job runs on a worker thread. `_update_surfaces` reaps a finished tas
 
 The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the flag for its solid preview from `use_material_atlas` only.
 
-`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
+`_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table, the face overrides and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
 
 `VoxelMeshBuilder.run` also stops early when the chunk is enclosed. The same path serves a failed `VoxelSurface.run_native` and a greedy result of the wrong shape. Each path calls `_clear_surface` and returns, so the last cached surface stays in place.
 
@@ -339,11 +339,11 @@ flowchart TD
   UV --> DOC["GLTFExport.export_gltf writes GLTFDocument"]
 ```
 
-The blocky path passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
+The blocky path passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projection reads the face material of each quad. The chart bake reads the same face material for each texel. A face override changes the atlas color and not the geometry. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
 
 The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. The blocky path reaches that pass.
 
-When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by full material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
+When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by its face material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
 ### 5.2 GIF
 

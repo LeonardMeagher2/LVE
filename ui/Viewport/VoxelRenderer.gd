@@ -304,7 +304,7 @@ static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smoot
 	var offsets := VoxelMeshBuilder.neighbor_offsets(smooth_normals)
 	var surface_key := PackedInt64Array()
 	var tail := 4 if slice_axis >= 0 else 0
-	surface_key.resize(1 + offsets.size() * 2 + tail)
+	surface_key.resize(1 + offsets.size() * 3 + tail)
 	surface_key[0] = 1 if smooth_normals else 0
 	var index := 1
 	for offset: Vector3i in offsets:
@@ -313,7 +313,8 @@ static func _signature(active_frame: VoxelFrame, chunk_location: Vector3i, smoot
 			var chunk_key := chunk.content_key()
 			surface_key[index] = chunk_key[0]
 			surface_key[index + 1] = chunk_key[1]
-		index += 2
+			surface_key[index + 2] = chunk_key[2]
+		index += 3
 	if slice_axis >= 0:
 		surface_key[index] = 1
 		surface_key[index + 1] = slice_axis

@@ -23,6 +23,7 @@ LVE is a voxel editor for 3D pixel art and animation. Paint and sculpt voxels, g
 
 - Draw with the pencil or a straight line, and erase.
 - Paint, fill, spray, dither, and pick colors.
+- Paint one face of a voxel with each paint tool. Clear removes the pressed face and keeps the voxel.
 - Build boxes, ellipsoids, and cylinders, and add, subtract, or intersect them.
 - Stamp a frame from an LVE file or the current selection.
 - Build, dig, flatten, and smooth terrain.

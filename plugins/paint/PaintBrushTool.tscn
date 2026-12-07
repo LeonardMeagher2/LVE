@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://plugins/paint/PaintBrushTool.gd" id="1_tool"]
 [ext_resource type="Material" uid="uid://dv7wwwbfihlej" path="res://plugins/CursorMaterial.tres" id="2_material"]
 [ext_resource type="Script" uid="uid://dkv0y2ogaf0tm" path="res://plugins/brush/BrushPreview.gd" id="3_preview"]
+[ext_resource type="Script" uid="uid://b25gvpia6lib0" path="res://plugins/paint/FacePreview.gd" id="4_face_preview"]
 
 [node name="PaintBrushTool" type="Node3D"]
 script = ExtResource("1_tool")
@@ -15,3 +16,8 @@ script = ExtResource("3_preview")
 coalesce_requests = true
 inline_solid_limit = 4096
 apply_edit_symmetry = true
+
+[node name="FacePreview" type="MeshInstance3D" parent="."]
+sorting_offset = 0.1
+cast_shadow = 0
+script = ExtResource("4_face_preview")

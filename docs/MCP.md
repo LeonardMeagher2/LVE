@@ -74,6 +74,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `get_map` | Read a coarse occupancy grid. Use it to locate content in a large frame |
 | `get_changes` | Read cells changed since a revision. Use the revision from a read or a write |
 | `get_cells` | Read occupied cells in a box as x-runs. Omit min and max to use the frame bounds. Pass next back as cursor to continue |
+| `get_faces` | Read face materials in a box as `[x, y, z, face, material_index]` records with a materials table. Omit min and max to use the frame bounds |
 | `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options |
 | `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot` |
 | `new_document` | Open an empty document in a new tab |
@@ -98,13 +99,14 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `set_tag_range` | Set one tag's inclusive frame range |
 | `set_active_tag` | Select one tag or clear the selection |
 | `set_tag_loop` | Set one tag's loop mode and repeat count |
-| `set_tool` | Select brush, eraser, paint, or fill and set its options |
+| `set_tool` | Select brush, eraser, paint, fill, or eyedropper and set its options |
 | `set_material` | Set the current material, emission, or palette entry |
 | `set_palette` | Replace the document palette in order. One undo action |
-| `stroke` | Draw a brush, paint, or eraser stroke through cell points |
-| `fill` | Fill a connected or matching region from a seed |
+| `stroke` | Draw a brush, paint, or eraser stroke through cell points. The eyedropper writes no cells, so the call refuses it |
+| `fill` | Fill a connected or matching region from a seed. Give a face to fill faces on the seed plane |
 | `build_shape` | Build a box, ellipsoid, or cone from SDF primitives. Add, subtract, or intersect. One call is one undo action |
 | `write_cells` | Write or erase cells, boxes, or runs, one form per call, with optional per-cell materials and frames. A later call overwrites what it covers. One call is one undo action |
+| `paint_face` | Paint one face of one occupied cell in one undo action. Set clear to remove the override |
 | `set_selection` | Set, add, subtract, or clear the shared selection from cells or boxes. One call is one undo action |
 
 The tools use integer cell coordinates. Cell `c` covers `[c - 0.5, c + 0.5]`. Y is up.
@@ -176,6 +178,14 @@ Provide exactly one of `cells`, `boxes`, or `runs`. Call the tool again to layer
 
 `set_selection` sets the shared selection that the user sees. It accepts the same `cells` and `boxes` forms as `write_cells`. Set `mode` to `replace`, `add`, or `subtract`. Set `mode` to `clear` to empty the selection. A selection can hold cells outside the current frame. One call is one undo action, and undo and redo restore the earlier selection.
 
+## Face materials
+
+A cell has six faces. The face order is left, right, down, up, forward, back. The directions are -X, +X, -Y, +Y, -Z, +Z. The face index is the position in that order, from 0 to 5.
+
+`get_faces` reads only the cells that hold a face override. A face record is `[x, y, z, face, material_index]`. The `material_index` points into the `materials` table. The table uses the same `key` as `get_cells`. The server sorts the records by z, then y, then x, then face. The default cap is 512 records. Set `max_cells` up to 4096. Omit `min` and `max` to read the frame bounds.
+
+`paint_face` sets one face on one occupied cell. Pass `face` as a name, or as a direction array such as `[-1, 0, 0]`. Pass `material` as a color string, or as an object with `color`, `emission`, `metallic`, and `roughness`. Set `clear` true to remove the override. The face then uses the cell material. The call applies the drawing symmetry. An empty cell is an error. One call is one undo action.
+
 ## Primitive shapes
 
 `build_shape` builds a box, an ellipsoid, or a cone from signed-distance primitives. One call is one undo action. A call that changes no cell creates no history action.
@@ -215,7 +225,7 @@ The call accepts at most 64 primitives and 1048576 evaluated cells. A smooth ble
 
 `set_palette` replaces the document palette in order. Each entry is a material object with `color` and optional `emission`, `metallic`, and `roughness`. A missing field uses a plain value, not the active brush material. Duplicate entries are removed, as in the palette panel. Existing voxel materials do not change. One call is one undo action.
 
-To remap a color, set the current material to the new color, select the fill tool with `connected: false`, and fill a cell of the old color. The fill replaces every matching cell in the current frame, not only the connected region. It changes only cells inside the shared selection. Set a selection first to bound the replace, then clear it. The seed must lie inside the selection. The seed sets the target material, so run one fill for each material. Repeat for each frame. This is the same bucket remap as the editor, and it avoids a palette rebuild.
+To remap a color, set the current material to the new color, select the fill tool with `connected: false`, and fill a cell of the old color. The MCP fill sends no face, so it takes the cell path of the fill job. The fill replaces every matching cell in the current frame, not only the connected region. It changes only cells inside the shared selection. Set a selection first to bound the replace, then clear it. The seed must lie inside the selection. The seed sets the target material, so run one fill for each material. Repeat for each frame. This remap avoids a palette rebuild.
 
 `screenshot` saves `mcp_screenshot.png` in the user directory and returns its absolute path by default. Set `path` to an absolute `.png` path to choose the file. Set `inline: true` to also return the image. The default size is 256. Use `focus` with an inclusive `[x0, y0, z0, x1, y1, z1]` box to frame a detail. `focus` applies to the named views. The current view refuses it. The `low` view frames a floating scene from below. Set `clip` to an inclusive `[x0, y0, z0, x1, y1, z1]` box to render only the cells inside it. The document does not change. The clipped cells supply the default bounds.
 

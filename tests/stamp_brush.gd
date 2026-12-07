@@ -23,6 +23,7 @@ func _ready() -> void:
 	test("the clear button clears the file source", _clear_file_source, "stamp_clear_file")
 	test("the clear button clears the selection source", _clear_selection_source, "stamp_clear_selection")
 	test("a press without a stamp source changes nothing", _no_source, "stamp_no_source")
+	test("the default stamp settings start no hover preview job", _no_pattern_hover, "stamp_hover_no_pattern")
 	test("an invalid file keeps the previous stamp", _invalid_file, "stamp_invalid_file")
 	test("the frame panel follows the stamp tool", _panel_lifecycle, "stamp_panel_lifecycle")
 
@@ -282,6 +283,28 @@ func _clear_selection_source() -> void:
 		expect(plugin_node._selection_source_frame == null, "the selection snapshot clears")
 		expect(plugin_node._options.get_node("Clear").disabled, "clear disables without a source")
 		expect(plugin_node._options.get_node("Source").text == "No stamp source", "the label returns to no source")
+	)
+
+
+func _no_pattern_hover() -> void:
+	step("Given the default stamp settings with an empty cube pattern", func():
+		settings.clear_stamp()
+		expect(settings.shape == settings.BrushShape.CUBE, "the default stamp shape is the cube")
+		expect(settings.pattern().is_empty(), "the cube stamp pattern stays empty")
+		expect(settings.create_pattern_job() == null, "the stamp settings build no pattern job")
+	)
+	step("When the pointer moves over the viewport", func():
+		var motion := InputEventMouseMotion.new()
+		motion.position = camera_rig().unproject_position(Vector3.ZERO)
+		viewport.push_input(motion)
+	)
+	await get_tree().process_frame
+	step("Then the hover starts no pattern job and opens no edit", func():
+		var tool: Node = plugin_node._tool
+		expect(tool._hover_job == null, "the empty pattern starts no hover job")
+		expect(tool._hover_operation_id == 0, "the empty pattern starts no hover operation")
+		expect(not State.edit_busy(), "the hover opens no edit")
+		expect(tool._last_pick != null, "the hover reaches the brush preview path")
 	)
 
 

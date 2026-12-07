@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 6
+const REQUIRED_VERSION := 8
 
 static var _reported_missing := false
 static var _availability_checked := false
@@ -50,11 +50,11 @@ static func count_values(values: PackedInt32Array) -> int:
 	return int(result)
 
 
-static func build_greedy(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool) -> Array:
+static func build_greedy(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, face_ids: PackedInt32Array, smooth_normals: bool) -> Array:
 	var native: Object = _native()
 	if native == null:
 		return []
-	var result: Variant = native.call("build_greedy", padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	var result: Variant = native.call("build_greedy", padded_colors, padded_ids, materials, occupied_planes, face_ids, smooth_normals)
 	if result is Array:
 		return result
 	return []
@@ -100,11 +100,11 @@ static func region_polygons(cells: PackedInt32Array, protected_points: PackedInt
 	return []
 
 
-static func build_surface(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, smooth_normals: bool) -> Array:
+static func build_surface(padded_colors: PackedColorArray, padded_ids: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, face_ids: PackedInt32Array, smooth_normals: bool) -> Array:
 	var native: Object = _native()
 	if native == null:
 		return []
-	var result: Variant = native.call("build_surface", padded_colors, padded_ids, materials, occupied_planes, smooth_normals)
+	var result: Variant = native.call("build_surface", padded_colors, padded_ids, materials, occupied_planes, face_ids, smooth_normals)
 	if result is Array:
 		return result
 	return []

@@ -19,6 +19,7 @@ var _source_document: VoxelDocument
 var _source_frame: VoxelFrame
 var _end_requested := false
 var _pending_centers: Array[Vector3i] = []
+var _pending_center_faces: Array[int] = []
 var _stroke_pattern := {}
 var _stroke_offsets: Array = []
 
@@ -34,6 +35,10 @@ var _stroke_material := VoxelFrame.material(Color.WHITE)
 var _stroke_existing_only := false
 
 var _stroke_erases := false
+var _stroke_faces := false
+var _stroke_clear_faces := false
+var _stroke_face := -1
+var _queued_center_face := -1
 var _edit_context: VoxelFrame.EditContext
 var _job: BrushJob
 var _operation_id := 0
@@ -65,6 +70,8 @@ class BrushJob extends VoxelFrame.EditJob:
 
 	var material_pattern := {}
 
+	var face_pattern := {}
+
 	var replace_materials := false
 
 	var diameter := 1
@@ -78,6 +85,12 @@ class BrushJob extends VoxelFrame.EditJob:
 	var surface_only := false
 
 	var erase_existing := false
+
+	var paint_faces := false
+
+	var face := -1
+
+	var faces: Array = []
 
 	var edited_frame: VoxelFrame
 
@@ -108,6 +121,10 @@ class BrushJob extends VoxelFrame.EditJob:
 		if not checkpoint(0):
 			return
 		stage("Preparing brush", centers.size() * offsets.size())
+
+		if paint_faces:
+			_run_faces()
+			return
 
 		var uniform := not replace_materials and shape != StampSettings.BrushShape.STAMP
 		var uniform_material := VoxelFrame.material(Color.TRANSPARENT) if erase_existing else material
@@ -153,6 +170,7 @@ class BrushJob extends VoxelFrame.EditJob:
 			stage("Applying brush", change_set.write_count)
 			if checkpoint(0):
 				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
+				_apply_face_pattern()
 			return
 		for center in centers:
 			var use: Array = offsets
@@ -194,8 +212,114 @@ class BrushJob extends VoxelFrame.EditJob:
 				cell_changes = change_set
 			if checkpoint(0):
 				changed_chunks = edited_frame.set_change_set(change_set, self, applied_uniform)
+				_apply_face_pattern()
 			return
 		changed_chunks = apply_change_set(edited_frame, change_set, paint_existing, null, surface_only)
+		if checkpoint(0):
+			_apply_face_pattern()
+
+
+	func _run_faces() -> void:
+		if face < 0 and faces.is_empty():
+			return
+		var dither_enabled := dither_density >= 0.0
+		var collected := {}
+		var completed := 0
+		var center_index := 0
+		for center in centers:
+			var center_face: int = faces[center_index] if center_index < faces.size() else face
+			center_index += 1
+			var use: Array = offsets
+			if dither_enabled:
+				use = DitherMask.select_offsets(offsets, center, dither_density, edited_frame, dither_origin, center_face)
+			for offset: Vector3i in use:
+				var cell_position := center + offset
+				if edited_frame.has(cell_position):
+					collected[_face_target_key(cell_position, center_face)] = [cell_position, center_face]
+				completed += 1
+				if completed % 4096 == 0 and not checkpoint(completed):
+					return
+		var targets: Array = []
+		if edit_context != null and not centers_are_final:
+			targets = _expand_face_targets(collected)
+		else:
+			for pair: Array in collected.values():
+				if edit_context == null or edit_context.allows(pair[0]):
+					targets.append(pair)
+		if targets.is_empty() or not checkpoint(0):
+			return
+		stage("Painting faces", targets.size())
+		var touched := {}
+		var affected := {}
+		completed = 0
+		for target: Array in targets:
+			var cell_position: Vector3i = target[0]
+			var face_index: int = target[1]
+			if erase_existing:
+				edited_frame.clear_face_material(cell_position, face_index)
+			else:
+				edited_frame.set_face_material(cell_position, face_index, material)
+			touched[VoxelFrame.chunk_position(cell_position)] = true
+			affected[cell_position] = true
+			completed += 1
+			if completed % 4096 == 0 and not checkpoint(completed):
+				return
+		changed_chunks.clear()
+		changed_chunks.assign(touched.keys())
+		applied_cells = affected
+
+
+	func _expand_face_targets(collected: Dictionary) -> Array:
+		var cells_by_face := {}
+		for pair: Array in collected.values():
+			var cells: Dictionary = cells_by_face.get(pair[1], {})
+			cells[pair[0]] = true
+			cells_by_face[pair[1]] = cells
+		var targets: Array = []
+		var seen := {}
+		for face_index: int in cells_by_face:
+			for target: Array in edit_context.expand_faces(cells_by_face[face_index], face_index, edited_frame, self):
+				var key := _face_target_key(target[0], target[1])
+				if seen.has(key):
+					continue
+				seen[key] = true
+				targets.append(target)
+		return targets
+
+
+	static func _face_target_key(cell_position: Vector3i, face_index: int) -> Vector4i:
+		return Vector4i(cell_position.x, cell_position.y, cell_position.z, face_index)
+
+
+	func _apply_face_pattern() -> void:
+		if face_pattern.is_empty():
+			return
+		var touched := {}
+		var completed := 0
+		for center in centers:
+			for offset: Vector3i in face_pattern:
+				var cell_position := center + offset
+				var overrides: Dictionary = face_pattern[offset]
+				if edit_context != null and edit_context.axes != 0:
+					var destination_faces := {}
+					for face_index: int in overrides:
+						for target: Array in edit_context.expand_faces({cell_position: true}, face_index, edited_frame, self):
+							var destination: Vector3i = target[0]
+							var destination_map: Dictionary = destination_faces.get(destination, {})
+							destination_map[target[1]] = overrides[face_index]
+							destination_faces[destination] = destination_map
+					for destination: Vector3i in destination_faces:
+						edited_frame.set_face_overrides(destination, destination_faces[destination])
+						touched[VoxelFrame.chunk_position(destination)] = true
+				elif (edit_context == null or edit_context.allows(cell_position)) and edited_frame.has(cell_position):
+					edited_frame.set_face_overrides(cell_position, overrides)
+					touched[VoxelFrame.chunk_position(cell_position)] = true
+				completed += 1
+				if completed % 4096 == 0 and not checkpoint(completed):
+					return
+		for location: Vector3i in touched:
+			if not changed_chunks.has(location):
+				changed_chunks.append(location)
 
 
 	static func _uncovered_offsets(offsets: Array, pattern: Dictionary, delta: Vector3i) -> Array:
@@ -219,6 +343,18 @@ func _erases() -> bool:
 
 
 func _paints_existing() -> bool:
+	return false
+
+
+func _paints_faces() -> bool:
+	return false
+
+
+func _clears_faces() -> bool:
+	return false
+
+
+func _submit_world_cursor(_center: Vector3i, _pattern: Dictionary) -> bool:
 	return false
 
 
@@ -339,6 +475,11 @@ func open_stroke() -> VoxelEditTransaction:
 
 	_stroke_erases = _erases()
 	_stroke_existing_only = _paints_existing() or _stroke_erases
+	_stroke_faces = _paints_faces()
+	_stroke_clear_faces = _stroke_faces and _clears_faces()
+	_stroke_face = -1
+	_queued_center_face = -1
+	_pending_center_faces = []
 
 
 	_edit_context = tx.edit_context
@@ -370,9 +511,18 @@ func _apply_stroke_to(to: Vector3i) -> void:
 
 
 func _queue_centers(centers: Array[Vector3i]) -> void:
+	if _stroke_faces:
+		for center in centers:
+			var face := _face_for_center(center)
+			_pending_center_faces.append(face)
+			_queued_center_face = face
 	_pending_centers.append_array(centers)
 	if _job == null:
 		_run_stroke()
+
+
+func _face_for_center(_center: Vector3i) -> int:
+	return _stroke_face
 
 
 func _run_stroke() -> void:
@@ -403,7 +553,9 @@ func _run_stroke() -> void:
 func _build_job() -> BrushJob:
 	var job := BrushJob.new()
 	job.centers = _pending_centers
+	job.faces = _pending_center_faces
 	_pending_centers = []
+	_pending_center_faces = []
 	job.pattern = _stroke_pattern
 	job.offsets = _stroke_offsets
 	job.previous_center = _stroke_last_center
@@ -412,7 +564,9 @@ func _build_job() -> BrushJob:
 	job.shape = _stroke_shape
 	job.material = _stroke_material
 	job.paint_existing = _stroke_existing_only
-	job.erase_existing = _stroke_erases
+	job.erase_existing = _stroke_erases or _stroke_clear_faces
+	job.paint_faces = _stroke_faces
+	job.face = _stroke_face
 	job.edit_context = _edit_context
 
 
@@ -509,6 +663,8 @@ func _cancel_edit() -> void:
 
 
 	_pending_centers = []
+	_pending_center_faces = []
+	_queued_center_face = -1
 	_end_requested = false
 	_stroke_active = false
 	_plane = null
@@ -522,13 +678,34 @@ func _cancel_edit() -> void:
 	abort_stroke()
 
 
+func abort_stroke() -> void:
+	_pending_center_faces = []
+	_queued_center_face = -1
+	super.abort_stroke()
+
+
 func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 	var pick := super._pick_start(origin, dir)
+	_stroke_face = VoxelFrame.face_index(pick.entry) if _stroke_faces and pick.hit != VoxelPicking.NONE else -1
+	_queued_center_face = -1
 	if not _pick_adds() or pick.add_target == VoxelPicking.NONE:
 		return pick
 	pick.target = pick.add_target
 	if not State.slice_enabled:
 		pick.plane = VoxelPicking.view_plane(pick.target, origin, _forward())
+	return pick
+
+
+func _pick_drag(origin: Vector3, dir: Vector3) -> PickResult:
+	var pick := super._pick_drag(origin, dir)
+	if not _stroke_faces or pick.hit == VoxelPicking.NONE:
+		return pick
+	var new_face := VoxelFrame.face_index(pick.entry)
+	if new_face == _stroke_face:
+		return pick
+	_stroke_face = new_face
+	if _stroke_active and pick.target == _last_target and new_face != _queued_center_face and _paints_existing():
+		_queue_centers([pick.hit])
 	return pick
 
 
@@ -567,6 +744,8 @@ func _show_brush_shape(axis: int) -> void:
 	if pattern.is_empty() and _settings.shape != _settings.BrushShape.STAMP:
 		if _hover_job == null:
 			_hover_job = _settings.create_pattern_job()
+			if _hover_job == null:
+				return
 			_hover_job.diameter = _settings.diameter
 			_hover_job.shape = _settings.shape
 			_hover_operation_id = State.begin_operation("Preparing brush preview", _settings.estimated_size(), false, self)
@@ -575,6 +754,9 @@ func _show_brush_shape(axis: int) -> void:
 	pattern = _cursor_pattern(pattern)
 	if _cursor_uses_world_cells():
 		var center := _last_pick.target if _last_pick != null else VoxelPicking.NONE
+		if _submit_world_cursor(center, pattern):
+			_cursor_axis = axis
+			return
 		var world := _cursor_world_cells(center, pattern)
 		$Cursor.set_brush_material(State.current_material)
 

@@ -181,8 +181,9 @@ func _worker_dense_far() -> void:
 	step("Then the paint lands on the far block and not near the origin", func():
 		var painted: Array[Vector3i] = []
 		var stray := 0
+		var painted_cells := face_cells(frame)
 		for cell in frame.positions():
-			if frame.get_color(cell) == Color.BLUE:
+			if not painted_cells.has(cell):
 				continue
 			painted.append(cell)
 			if absi(cell.x - _far_center.x) > 9 or absi(cell.y - _far_center.y) > 9 or absi(cell.z - _far_center.z) > 9:

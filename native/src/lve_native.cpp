@@ -27,7 +27,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 6;
+constexpr int LVE_NATIVE_VERSION = 8;
 
 namespace {
 
@@ -60,12 +60,12 @@ void report_native_failure(const char *p_method, const char *p_what) {
 void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("native_version"), &LVENative::native_version);
 	ClassDB::bind_method(D_METHOD("count_values", "values"), &LVENative::count_values);
-	ClassDB::bind_method(D_METHOD("build_greedy", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_greedy);
+	ClassDB::bind_method(D_METHOD("build_greedy", "padded_colors", "padded_ids", "materials", "occupied_planes", "face_ids", "smooth_normals"), &LVENative::build_greedy);
 	ClassDB::bind_method(D_METHOD("build_snapshot", "offsets", "grids", "sparse_slots", "sparse_values", "materials", "origin_chunk", "slice_axis", "slice_index", "slice_count", "count_reads"), &LVENative::build_snapshot);
 	ClassDB::bind_method(D_METHOD("assign_uvs", "patch_ids", "patch_data", "atlas_width", "atlas_height"), &LVENative::assign_uvs);
 	ClassDB::bind_method(D_METHOD("planar_loops", "points"), &LVENative::planar_loops);
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
-	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "smooth_normals"), &LVENative::build_surface);
+	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "face_ids", "smooth_normals"), &LVENative::build_surface);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
@@ -98,7 +98,7 @@ int LVENative::count_values(const PackedInt32Array &p_values) const {
 	LVE_GUARD_END("count_values", 0)
 }
 
-Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, const PackedInt32Array &p_face_ids, bool p_smooth_normals) const {
 	LVE_GUARD_BEGIN("build_greedy")
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 	static_assert(sizeof(Vector3) == 3 * sizeof(float), "A Vector3 must hold three floats.");
@@ -107,9 +107,11 @@ Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const Pac
 
 	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
 	const int64_t expected_cells = padded_cells * padded_cells * padded_cells;
+	const int64_t face_slots = (int64_t)lve::VOXEL_CHUNK_SIZE * lve::VOXEL_CHUNK_SIZE * lve::VOXEL_CHUNK_SIZE * 6;
 	if (p_padded_colors.size() != expected_cells ||
 			p_padded_ids.size() != expected_cells ||
 			p_occupied_planes.size() != 3 ||
+			(p_face_ids.size() != 0 && p_face_ids.size() != face_slots) ||
 			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE ||
 			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0) {
 		return result;
@@ -121,6 +123,7 @@ Array LVENative::build_greedy(const PackedColorArray &p_padded_colors, const Pac
 			reinterpret_cast<const float *>(p_padded_colors.ptr()),
 			p_padded_ids.ptr(),
 			p_occupied_planes.ptr(),
+			p_face_ids.size() > 0 ? p_face_ids.ptr() : nullptr,
 			p_materials.ptr(),
 			transparent_color,
 			lve::VOXEL_MATERIAL_STRIDE,
@@ -1542,7 +1545,7 @@ PackedByteArray LVENative::gif_index_image(const PackedByteArray &p_rgba, int p_
 	return result;
 	LVE_GUARD_END("gif_index_image", PackedByteArray())
 }
-Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, bool p_smooth_normals) const {
+Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const PackedInt32Array &p_padded_ids, const PackedFloat32Array &p_materials, const PackedInt32Array &p_occupied_planes, const PackedInt32Array &p_face_ids, bool p_smooth_normals) const {
 	LVE_GUARD_BEGIN("build_surface")
 	static_assert(sizeof(Color) == 4 * sizeof(float), "A Color must hold four floats.");
 	static_assert(sizeof(Vector2) == 2 * sizeof(float), "A Vector2 must hold two floats.");
@@ -1550,9 +1553,11 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 	Array result;
 	const int64_t padded_cells = (int64_t)lve::VOXEL_CHUNK_SIZE + 2;
 	const int64_t expected_cells = padded_cells * padded_cells * padded_cells;
+	const int64_t face_slots = (int64_t)lve::VOXEL_CHUNK_SIZE * lve::VOXEL_CHUNK_SIZE * lve::VOXEL_CHUNK_SIZE * 6;
 	if (p_padded_colors.size() != expected_cells ||
 			p_padded_ids.size() != expected_cells ||
 			p_occupied_planes.size() != 3 ||
+			(p_face_ids.size() != 0 && p_face_ids.size() != face_slots) ||
 			p_materials.size() % lve::VOXEL_MATERIAL_STRIDE != 0 ||
 			p_materials.size() < lve::VOXEL_MATERIAL_STRIDE) {
 		return result;
@@ -1565,6 +1570,7 @@ Array LVENative::build_surface(const PackedColorArray &p_padded_colors, const Pa
 				p_materials.ptr(),
 				p_materials.size() / lve::VOXEL_MATERIAL_STRIDE,
 				p_occupied_planes.ptr(),
+				p_face_ids.size() > 0 ? p_face_ids.ptr() : nullptr,
 				&triangulate_polygon_engine,
 				plan)) {
 		return result;

@@ -586,26 +586,32 @@ static func _bake_chart_task(index: int, context: Dictionary) -> void:
 
 
 static func _texel_material(frame: VoxelFrame, point: Vector3, face_normal: Vector3, cell: Vector3i, cache: Dictionary, uniform_cache: Dictionary, surface_materials: Dictionary = {}) -> PackedFloat32Array:
+	var face := _face_from_normal(face_normal)
 	if not surface_materials.is_empty():
-		var shared: Variant = surface_materials.get(cell)
+		var shared: Variant = surface_materials.get(Vector4i(cell.x, cell.y, cell.z, face))
 		if shared is PackedFloat32Array:
 			return shared
 	if frame != null:
 		var cached: Variant = uniform_cache.get(cell, null)
 		if cached is PackedFloat32Array:
 			return cached
-		var direct := _frame_material(frame, point, face_normal, cell, cache)
+		var direct := _frame_material(frame, point, face_normal, cell, face, cache)
 		uniform_cache[cell] = direct
 		return direct
 	return PackedFloat32Array()
 
 
-static func _frame_material(frame: VoxelFrame, point: Vector3, face_normal: Vector3, cell: Vector3i, cache: Dictionary) -> PackedFloat32Array:
+static func _face_from_normal(face_normal: Vector3) -> int:
+	var axis := face_normal.abs().max_axis_index()
+	return axis * 2 + (1 if face_normal[axis] > 0.0 else 0)
+
+
+static func _frame_material(frame: VoxelFrame, point: Vector3, face_normal: Vector3, cell: Vector3i, face: int, cache: Dictionary) -> PackedFloat32Array:
 	var material: PackedFloat32Array = cache.get(cell, PackedFloat32Array())
 	if not material.is_empty():
 		return material
 	if frame.has(cell):
-		material = frame.get_material(cell)
+		material = frame.face_material(cell, face)
 	else:
 		var best := INF
 		var best_cell := cell
@@ -626,7 +632,7 @@ static func _frame_material(frame: VoxelFrame, point: Vector3, face_normal: Vect
 			if frame.has(opposite):
 				best_cell = opposite
 				found = true
-		material = frame.get_material(best_cell) if found else VoxelFrame.material(Color.WHITE)
+		material = frame.face_material(best_cell, face) if found else VoxelFrame.material(Color.WHITE)
 	cache[cell] = material
 	return material
 

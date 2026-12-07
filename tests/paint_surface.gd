@@ -15,8 +15,12 @@ var _settings := preload("res://plugins/paint/PaintSettings.tres")
 var viewport: SubViewport
 var center := Vector2.ZERO
 var target := VoxelPicking.NONE
+var face := -1
 var _tool: Node3D
 var _shown := {}
+var _moved := Vector2.ZERO
+var _mirror_source := Vector3i.ZERO
+var _empty_pos := Vector2.INF
 var _gray := Color.from_rgba8(150, 150, 150)
 var _red := Color.from_rgba8(200, 60, 60)
 
@@ -24,12 +28,12 @@ var _red := Color.from_rgba8(200, 60, 60)
 func _ready() -> void:
 	timeout = 30.0
 	test("the surface test reads a neighbor chunk", _mask, "surface_mask")
-	test("the expansion keeps only exposed sources and destinations", _expand, "surface_expand")
-	test("the paintbrush writes only exposed surface cells", _write, "surface_write")
-	test("the paintbrush preview matches the write", _preview, "surface_preview")
+	test("the cell expansion keeps only exposed sources and destinations", _expand, "surface_expand")
+	test("the paintbrush paints the pressed face on every existing pattern cell", _write, "surface_write")
+	test("the paintbrush preview matches the pressed-face write", _preview, "surface_preview")
 	test("the paintbrush preview follows the cursor", _preview_move, "surface_preview_move")
-	test("the paintbrush drops a buried symmetry mirror", _symmetry, "surface_symmetry")
-	test("a paint press on a buried cell writes nothing", _buried_press, "surface_buried_press")
+	test("the paintbrush mirrors the pressed face with symmetry", _symmetry, "surface_symmetry")
+	test("a press on an empty cell writes no face", _empty_press, "surface_empty_press")
 	test("a large paintbrush preview expands on the worker", _preview_worker, "surface_preview_worker")
 
 
@@ -38,6 +42,7 @@ func before_test() -> void:
 	_settings.diameter = 5
 	_settings.shape = StampToolSettings.BrushShape.CUBE
 	_settings.pixel_perfect = false
+	_settings.clear_faces = false
 	State.stop()
 	State.document = VoxelDocument.new()
 	State.current_color = _red
@@ -52,11 +57,12 @@ func before_test() -> void:
 	viewport = editor_viewport()
 	viewport.get_parent().stretch = false
 	viewport.size = Vector2i(800, 500)
-	center = Vector2(400.0, 250.0)
 	activate_tool("paint")
 	select_toolbar_item("paint", "Paintbrush")
 	_tool = active_tool_node("PaintPlugin")
 	_fill_block(12)
+	_top_view()
+	center = _screen_pos_of(Vector3i(0, 12, 0))
 
 
 func _fill_block(radius: int) -> void:
@@ -67,19 +73,6 @@ func _fill_block(radius: int) -> void:
 			for x in range(-radius, radius + 1):
 				cells[Vector3i(x, y, z)] = VoxelFrame.material(_gray)
 	frame.set_cells(cells)
-	sync_viewport()
-
-
-func _asymmetric_block() -> void:
-	var frame := State.get_current_voxel_frame()
-	frame.clear()
-	var cells := {}
-	for z in range(-10, 11):
-		for y in range(-10, 11):
-			for x in range(-20, 11):
-				cells[Vector3i(x, y, z)] = VoxelFrame.material(_gray)
-	frame.set_cells(cells)
-	State.document._bounds_dirty = true
 	sync_viewport()
 
 
@@ -94,10 +87,22 @@ func _asymmetric_frame() -> VoxelFrame:
 	return frame
 
 
+func _top_view() -> void:
+	camera_rig().is_orthogonal = true
+	camera_rig().set_view("top")
+	camera_rig().center_on(State.get_current_voxel_frame().get_bounds())
+
+
+func _screen_pos_of(cell: Vector3i) -> Vector2:
+	return camera_rig().unproject_position(Vector3(cell))
+
+
 func _aim_center() -> void:
 	var pick := aim(center)
 	expect(pick.hit != VoxelPicking.NONE, "the center aim hits the block")
 	target = pick.target
+	face = VoxelFrame.face_index(pick.entry)
+	expect(face == VoxelFrame.face_index(Vector3i.UP), "the top view presses the up face")
 
 
 func _pattern() -> Dictionary:
@@ -118,16 +123,17 @@ func _expected_world() -> Dictionary:
 	var cells := {}
 	for offset: Vector3i in _pattern():
 		var cell := target + offset
-		if frame.has(cell) and _exposed(frame, cell):
+		if frame.has(cell):
 			cells[cell] = true
 	return cells
 
 
-func _actual_red() -> Dictionary:
+func _actual_face() -> Dictionary:
 	var frame := State.get_current_voxel_frame()
+	var material := State.current_material
 	var cells := {}
-	for cell: Vector3i in frame.positions():
-		if frame.get_color(cell) == _red:
+	for cell: Vector3i in face_cells(frame):
+		if frame.face_material(cell, face) == material:
 			cells[cell] = true
 	return cells
 
@@ -176,7 +182,7 @@ func _hover(pos: Vector2) -> void:
 
 
 func _wait_cursor() -> void:
-	var cursor: MeshInstance3D = _tool.get_node("Cursor")
+	var cursor: MeshInstance3D = _tool.get_node("FacePreview")
 	var deadline := Time.get_ticks_msec() + 10000
 	while (_tool._hover_job != null or not _tool.is_surface_preview_settled() or not cursor.is_settled()) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
@@ -255,19 +261,24 @@ func _write() -> void:
 		_click(center)
 	)
 	await _wait_stroke()
-	step("Then only exposed cells in the footprint are red", func():
+	step("Then every existing footprint cell holds the pressed face", func():
 		var expected := _expected_world()
-		var actual := _actual_red()
-		expect(not expected.is_empty(), "the footprint holds exposed cells")
-		expect(expected.size() < _pattern().size(), "the footprint also holds hidden cells")
-		expect(_same_set(actual, expected), "the stroke writes only the exposed footprint cells")
-		expect(State.get_current_voxel_frame().count() == 25 ** 3, "the paintbrush adds no voxel")
+		var actual := _actual_face()
+		expect(expected.size() == 75, "the footprint holds three brush layers above the block top")
+		expect(_same_set(actual, expected), "the stroke paints the pressed face on every footprint cell")
+		var frame := State.get_current_voxel_frame()
+		var gray := 0
+		for cell: Vector3i in expected:
+			if frame.get_material(cell) == VoxelFrame.material(_gray):
+				gray += 1
+		expect(gray == expected.size(), "every painted cell keeps its material")
+		expect(frame.count() == 25 ** 3, "the paintbrush adds no voxel")
 	)
 	step("When the user undoes the stroke", func():
 		State.undo_redo.undo()
 	)
-	step("Then the block is gray again", func():
-		expect(_actual_red().is_empty(), "the undo restores every cell")
+	step("Then the block holds no face override", func():
+		expect(face_override_count() == 0, "the undo drops every face")
 	)
 
 
@@ -277,18 +288,18 @@ func _preview() -> void:
 		_hover(center)
 	)
 	await _wait_cursor()
-	step("Then the cursor shows the exposed footprint cells", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _expected_world()), "the preview shows every exposed footprint cell")
-		var cursor: MeshInstance3D = _tool.get_node("Cursor")
-		expect(cursor.mesh is ArrayMesh, "the surface preview uses per-cell geometry")
+	step("Then the cursor shows the pressed face on the footprint cells", func():
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _expected_world()), "the preview shows every footprint cell")
+		var cursor: MeshInstance3D = _tool.get_node("FacePreview")
+		expect(cursor.mesh is ArrayMesh, "the face preview uses per-cell geometry")
 	)
 	step("When the user clicks the previewed cells", func():
 		_click(center)
 	)
 	await _wait_stroke()
 	step("Then the write matches the preview exactly", func():
-		expect(_same_set(_actual_red(), _shown), "the stroke writes the previewed cells")
+		expect(_same_set(_actual_face(), _shown), "the stroke paints the previewed cells")
 	)
 	step("When the user selects one cell and hovers again", func():
 		State.undo_redo.undo()
@@ -297,16 +308,18 @@ func _preview() -> void:
 		_hover(center)
 	)
 	await _wait_cursor()
-	step("Then the preview narrows to the selected writable cell", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _cell_set([target])), "the preview shows only the selected exposed cell")
+	step("Then the preview narrows to the selected cell", func():
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _cell_set([target])), "the preview shows only the selected cell")
 	)
 	step("When the user clicks the narrowed preview", func():
 		_click(center)
 	)
 	await _wait_stroke()
 	step("Then the write matches the narrowed preview", func():
-		expect(_same_set(_actual_red(), _shown), "the stroke writes only the selected previewed cell")
+		expect(_same_set(_actual_face(), _shown), "the stroke paints only the selected previewed cell")
+		State.clear_selection()
+		State.selection_changed.emit()
 	)
 
 
@@ -317,80 +330,80 @@ func _preview_move() -> void:
 	)
 	await _wait_cursor()
 	step("Then the center preview shows the top-face footprint", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _expected_world()), "the center preview matches the surface")
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _expected_world()), "the center preview matches the footprint")
+		expect(_shown.size() == 75, "the center footprint holds three brush layers")
 	)
 	step("When the cursor moves to the block edge", func():
-		var old_size := _shown.size()
-		target = Vector3i(12, 12, 0)
-		_tool.driver_show_cursor(target, target)
-		expect(old_size == 25, "the center footprint holds the whole top face")
+		_moved = _screen_pos_of(Vector3i(12, 12, 0))
+		_hover(_moved)
+		target = aim(_moved).target
 	)
 	await _wait_cursor()
-	step("Then the preview shows the clipped surface footprint", func():
-		var shown: Dictionary = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(shown, _expected_world()), "the moved preview shows the new exposed cells")
+	step("Then the preview shows the clipped footprint", func():
+		var shown: Dictionary = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(shown, _expected_world()), "the moved preview shows the new footprint")
+		expect(shown.size() < 75, "the edge footprint drops the cells outside the block")
 		expect(not _same_set(shown, _shown), "the edge preview differs from the center preview")
 	)
 
 
 func _symmetry() -> void:
-	step("Given an asymmetric block and X symmetry at the origin", func():
-		_asymmetric_block()
+	step("Given a solid block and X symmetry at the origin", func():
 		_settings.diameter = 1
 		State.symmetry_axes = 1
 		State.symmetry_origin = Vector3.ZERO
 	)
-	step("When the cursor hovers the exposed source", func():
-		_tool.driver_show_cursor(Vector3i(10, 0, 0), Vector3i(10, 0, 0))
+	step("When the cursor hovers an off-axis cell", func():
+		_mirror_source = Vector3i(5, 12, 0)
+		center = _screen_pos_of(_mirror_source)
+		var pick := aim(center)
+		expect(pick.target == _mirror_source, "the aim picks the off-axis cell")
+		face = VoxelFrame.face_index(pick.entry)
+		expect(face == VoxelFrame.face_index(Vector3i.UP), "the top view presses the up face")
+		target = pick.target
+		_hover(center)
 	)
 	await _wait_cursor()
-	step("Then the preview drops the buried mirror", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _cell_set([Vector3i(10, 0, 0)])), "the preview keeps only the exposed source")
+	step("Then the preview holds the source and the mirrored cell", func():
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _cell_set([_mirror_source, Vector3i(-_mirror_source.x, _mirror_source.y, _mirror_source.z)])), "the preview keeps the source and the mirror")
 	)
-	step("When the user paints the exposed source", func():
-		_tool.driver_begin_stroke(Vector3i(10, 0, 0), Vector3i(10, 0, 0))
-		_tool.driver_end_stroke()
-	)
-	await _wait_stroke()
-	step("Then the buried mirror keeps its material", func():
-		expect(_same_set(_actual_red(), _shown), "the write matches the preview")
-		expect(State.get_current_voxel_frame().get_color(Vector3i(-10, 0, 0)) == _gray, "the buried mirror stays gray")
-	)
-	step("When the cursor hovers the buried source", func():
-		State.undo_redo.undo()
-		_tool.driver_show_cursor(Vector3i(-10, 0, 0), Vector3i(-10, 0, 0))
-	)
-	await _wait_cursor()
-	step("Then the buried source shows no preview", func():
-		expect(_tool.get_node("Cursor").installed_cells().is_empty(), "a buried source has no preview cell")
-	)
-	step("When the user paints the buried source", func():
-		_tool.driver_begin_stroke(Vector3i(-10, 0, 0), Vector3i(-10, 0, 0))
-		_tool.driver_end_stroke()
+	step("When the user paints the source cell", func():
+		_click(center)
 	)
 	await _wait_stroke()
-	step("Then no cell is painted", func():
-		expect(_actual_red().is_empty(), "the buried source writes nothing")
-		expect(State.get_current_voxel_frame().get_color(Vector3i(10, 0, 0)) == _gray, "the exposed mirror stays gray")
+	step("Then the source and the mirror hold their faces", func():
+		var frame := State.get_current_voxel_frame()
+		expect(_same_set(_actual_face(), _shown), "the write matches the preview")
+		expect(frame.face_material(_mirror_source, face) == State.current_material, "the source holds the pressed face")
+		expect(frame.face_material(Vector3i(-_mirror_source.x, _mirror_source.y, _mirror_source.z), face) == State.current_material, "the mirror holds the mirrored face")
+		expect(frame.get_material(Vector3i(-_mirror_source.x, _mirror_source.y, _mirror_source.z)) == VoxelFrame.material(_gray), "the mirror keeps its material")
+		State.symmetry_axes = 0
+		State.symmetry_origin = State.DEFAULT_SYMMETRY_ORIGIN
 	)
 
 
-func _buried_press() -> void:
-	step("Given a buried cell and a diameter-1 paintbrush", func():
-		_settings.diameter = 1
-		expect(State.get_current_voxel_frame().has(Vector3i.ZERO), "the fixture holds the center")
-		expect(not _exposed(State.get_current_voxel_frame(), Vector3i.ZERO), "the center is buried")
+func _empty_press() -> void:
+	step("Given an empty area beside the block", func():
+		for dy in range(int(viewport.size.y) - 20, 0, -40):
+			for dx in range(20, int(viewport.size.x), 40):
+				var pos := Vector2(dx, dy)
+				var pick := aim(pos)
+				if pick.target != VoxelPicking.NONE and pick.hit == VoxelPicking.NONE:
+					_empty_pos = pos
+					break
+			if _empty_pos != Vector2.INF:
+				break
+		expect(_empty_pos != Vector2.INF, "an empty screen position exists")
 	)
-	step("When a paint stroke starts on the buried cell", func():
-		_tool.driver_begin_stroke(Vector3i.ZERO, Vector3i.ZERO)
-		_tool.driver_end_stroke()
+	step("When the user clicks the empty area", func():
+		_click(_empty_pos)
 	)
 	await _wait_stroke()
-	step("Then the buried cell keeps its material", func():
-		expect(State.get_current_voxel_frame().get_color(Vector3i.ZERO) == _gray, "the buried cell keeps its color")
-		expect(_actual_red().is_empty(), "the stroke paints no cell")
+	step("Then the stroke writes no cell and no face", func():
+		expect(State.get_current_voxel_frame().count() == 25 ** 3, "the paintbrush adds no voxel")
+		expect(face_override_count() == 0, "the paintbrush writes no face")
 	)
 
 
@@ -403,26 +416,26 @@ func _preview_worker() -> void:
 	await _wait_cursor()
 	step("Then the large preview expands on the worker", func():
 		expect(_tool.last_preview_inline == false, "the large preview left the inline path")
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _expected_world()), "the worker preview matches the surface")
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _expected_world()), "the worker preview matches the footprint")
 	)
 	step("When the cursor moves while the worker is busy", func():
 		var old_world := _shown
-		target = Vector3i(0, 12, 2)
-		_tool.driver_show_cursor(target, target)
-		expect(_same_set(_tool.get_node("Cursor").installed_cells(), old_world), "the old preview stays visible while the worker runs")
+		_moved = _screen_pos_of(Vector3i(0, 12, 2))
+		_hover(_moved)
+		target = aim(_moved).target
+		expect(_same_set(_tool.get_node("FacePreview").installed_cells(), old_world), "the old preview stays visible while the worker runs")
 	)
 	await _wait_cursor()
 	step("Then the worker preview replaces the old set", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
-		expect(_same_set(_shown, _expected_world()), "the moved worker preview matches the surface")
+		_shown = _tool.get_node("FacePreview").installed_cells()
+		expect(_same_set(_shown, _expected_world()), "the moved worker preview matches the footprint")
 	)
 	step("When the user paints the moved worker preview", func():
-		_tool.driver_begin_stroke(target, target)
-		_tool.driver_end_stroke()
+		_click(_moved)
 	)
 	await _wait_stroke()
 	step("Then the worker write matches the preview", func():
-		expect(_same_set(_actual_red(), _shown), "the stroke writes the previewed cells")
+		expect(_same_set(_actual_face(), _shown), "the stroke paints the previewed cells")
 		expect(State.get_current_voxel_frame().count() == 25 ** 3, "the paintbrush adds no voxel")
 	)

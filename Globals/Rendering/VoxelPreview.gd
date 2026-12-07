@@ -28,6 +28,7 @@ static var _install_time_us := 0
 
 var _single_cell_outline: ArrayMesh
 var _requested_cells := {}
+var _requested_faces := {}
 var _requested_masks := {}
 var _requested_mask_hash := -1
 var _requested_outline := false
@@ -64,15 +65,17 @@ var _brush_material := VoxelFrame.material(Color.WHITE)
 
 class SolidPayload extends RefCounted:
 	var spots := {}
+	var faces := {}
 	var cell_count := 0
 	var use_voxel_colors := false
 	var color_key := Color.WHITE
 	var display_color := Color.WHITE
 	var cell_hash := 0
+	var face_hash := 0
 	var token: Variant = null
 
 
-static func build_solid_payload(cells: Array[Vector3i], display_color: Color, use_voxel_colors := false) -> SolidPayload:
+static func build_solid_payload(cells: Array[Vector3i], display_color: Color, use_voxel_colors := false, faces := {}) -> SolidPayload:
 	var payload := SolidPayload.new()
 	var spots := {}
 	for cell in cells:
@@ -84,11 +87,29 @@ static func build_solid_payload(cells: Array[Vector3i], display_color: Color, us
 	payload.color_key = display_color if use_voxel_colors else Color.WHITE
 	payload.display_color = display_color
 	payload.cell_hash = _cell_hash(spots, use_voxel_colors)
+	payload.faces = faces
+	payload.face_hash = hash(faces)
+	return payload
+
+
+static func build_face_payload(cell_materials: Dictionary, faces: Dictionary) -> SolidPayload:
+	var payload := SolidPayload.new()
+	var spots := cell_materials.duplicate()
+	spots.make_read_only()
+	payload.spots = spots
+	payload.cell_count = spots.size()
+	payload.use_voxel_colors = true
+	payload.color_key = Color.WHITE
+	payload.display_color = Color.WHITE
+	payload.cell_hash = _cell_hash(spots, true)
+	payload.faces = faces
+	payload.face_hash = hash(faces)
 	return payload
 
 
 class PreviewJob extends VoxelFrame.EditJob:
 	var cells := {}
+	var faces := {}
 	var style := PreviewStyle.OUTLINE
 	var use_voxel_colors := false
 	var smooth_normals := false
@@ -126,9 +147,10 @@ class PreviewJob extends VoxelFrame.EditJob:
 			return
 		stage("Preparing solid preview", cells.size())
 		var changes := VoxelChangeSet.new()
-		var use_material_atlas := false
+		var has_faces := not faces.is_empty()
+		var use_material_atlas := has_faces
 		var uniform_material: PackedFloat32Array = PackedFloat32Array()
-		var uniform_holds := true
+		var uniform_holds := not has_faces
 		for cell_position in cells:
 			var value = cells[cell_position]
 			if use_voxel_colors and value is PackedFloat32Array:
@@ -158,6 +180,14 @@ class PreviewJob extends VoxelFrame.EditJob:
 				return
 		var frame := VoxelFrame.new()
 		frame.set_change_set(changes, self, uniform_material if uniform_holds and not uniform_material.is_empty() else null)
+		if has_faces:
+			var face_completed := 0
+			for cell_position: Vector3i in faces:
+				if frame.has(cell_position):
+					frame.set_face_overrides(cell_position, faces[cell_position])
+				face_completed += 1
+				if face_completed % 4096 == 0 and not checkpoint(face_completed):
+					return
 		var vertices := PackedVector3Array()
 		var normals := PackedVector3Array()
 		var vertex_colors := PackedColorArray()
@@ -218,7 +248,7 @@ func _enter_tree() -> void:
 
 
 func _on_model_settings_changed() -> void:
-	if _requested_style == PreviewStyle.SOLID and not _requested_cells.is_empty():
+	if _requested_style == PreviewStyle.SOLID and not _requested_cells.is_empty() and _requested_faces.is_empty():
 		_request(_requested_cells, _requested_style, _requested_voxel_colors, _requested_color_key, _requested_token)
 		if _preview_job and _preview_job.revision != _request_revision:
 			_preview_job.cancel()
@@ -387,6 +417,7 @@ func _request(cells: Dictionary, style: PreviewStyle, use_voxel_colors: bool = f
 	_requested_masks = mask_chunks if outline else {}
 	_requested_mask_hash = mask_hash
 	_requested_outline = outline
+	_requested_faces = {}
 	_pending_cells = {}
 	_request_due_ms = 0
 	var cell_hash := mask_hash if outline else _cell_hash(cells, colored)
@@ -428,7 +459,7 @@ func submit_prepared(payload: SolidPayload) -> void:
 		_solid_material.albedo_color = payload.display_color
 	_lit_from_box = false
 	_sync_lit_material(_solid_material)
-	material_override = _lit_material
+	material_override = null if colored else _lit_material
 	_request_revision += 1
 	_strict_alive = true
 	if _preview_job and not coalesce_requests:
@@ -437,10 +468,12 @@ func submit_prepared(payload: SolidPayload) -> void:
 	_requested_voxel_colors = colored
 	_requested_smooth_normals = smooth_normals
 	_requested_color_key = payload.color_key
+	_requested_faces = payload.faces
 	_requested_cells = payload.spots
 	_pending_cells = {}
 	_request_due_ms = 0
-	var cache_key := _key_from_hash(PreviewStyle.SOLID, colored, payload.cell_hash, payload.color_key, smooth_normals, "")
+	var face_kind := "f%d" % payload.face_hash if not payload.faces.is_empty() else ""
+	var cache_key := _key_from_hash(PreviewStyle.SOLID, colored, payload.cell_hash, payload.color_key, smooth_normals, face_kind)
 	_requested_cache_key = cache_key
 	var cached: Dictionary = _mesh_cache.get(cache_key, {})
 	if not cached.is_empty() and cached.color_key == payload.color_key and _same_cells(cached.cells, _requested_cells, colored):
@@ -493,6 +526,7 @@ func _clear_request() -> void:
 	_requested_token = null
 	_strict_alive = false
 	_requested_cells = {}
+	_requested_faces = {}
 	_requested_masks = {}
 	_requested_mask_hash = -1
 	_requested_outline = false
@@ -582,6 +616,7 @@ func _start_preview() -> void:
 		return
 	_preview_job = _new_job()
 	_preview_job.cells = _pending_cells
+	_preview_job.faces = _requested_faces
 	_preview_job.mask_chunks = _requested_masks
 	_preview_job.outline_builder = _outline_vertices
 	_preview_job.mask_outline_builder = _outline_from_masks
@@ -723,7 +758,7 @@ static func _atlas_texture(size: Vector2i, data: PackedByteArray) -> ImageTextur
 
 
 static func _cache_mesh(job: PreviewJob, surface: ArrayMesh) -> void:
-	var bytes := job.geometry_bytes + job.cells.size() * 64
+	var bytes := job.geometry_bytes + job.cells.size() * 64 + job.faces.size() * 64
 	if bytes > CACHE_LIMIT_BYTES:
 		return
 	if _mesh_cache.has(job.cache_key):

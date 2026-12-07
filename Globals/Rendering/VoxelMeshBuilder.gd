@@ -49,6 +49,13 @@ func run() -> void:
 	var padded_cell_materials: PackedInt32Array = snapshot[1]
 	var materials: PackedFloat32Array = snapshot[2]
 	var occupied_planes: PackedInt32Array = snapshot[3]
+	var face_ids := PackedInt32Array()
+	if frame != null:
+		var center: VoxelFrame.Chunk = frame.chunks.get(chunk_location)
+		if center != null and not center.face_materials.is_empty():
+			var face_data := _face_ids_for(center, materials)
+			face_ids = face_data[0]
+			materials = face_data[1]
 	if profile:
 		snapshot_us += Time.get_ticks_usec() - snapshot_started_us
 		var reads: Array = snapshot[4]
@@ -60,7 +67,7 @@ func run() -> void:
 	if texture_materials and frame != null:
 		var surface := SURFACE.new()
 		var native_started_us := Time.get_ticks_usec() if profile else 0
-		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
+		surface.run_native(padded_cell_colors, padded_cell_materials, materials, occupied_planes, face_ids, smooth_normals)
 		if profile:
 			finish_us += Time.get_ticks_usec() - native_started_us
 			group_count += surface.group_count
@@ -71,7 +78,7 @@ func run() -> void:
 		_take_atlas(surface)
 		return
 	var greedy_started_us := Time.get_ticks_usec() if profile else 0
-	var greedy: Array = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+	var greedy: Array = _greedy_dense(padded_cell_colors, padded_cell_materials, materials, occupied_planes, face_ids)
 	if profile:
 		scan_us += Time.get_ticks_usec() - greedy_started_us
 	if greedy.size() != 4:
@@ -100,17 +107,17 @@ func _take_atlas(surface) -> void:
 	geometry_bytes = surface_arrays[Mesh.ARRAY_VERTEX].size() * 32 + surface_arrays[Mesh.ARRAY_INDEX].size() * 4
 
 
-func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
-	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes)
+func _greedy_dense(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, face_ids := PackedInt32Array()) -> Array:
+	var native: Array = _native_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes, face_ids)
 	if native.is_empty():
 		push_error("The native greedy kernel returned no arrays")
 	return native
 
 
-func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array) -> Array:
+func _native_greedy(padded_cell_colors: PackedColorArray, padded_cell_materials: PackedInt32Array, materials: PackedFloat32Array, occupied_planes: PackedInt32Array, face_ids := PackedInt32Array()) -> Array:
 	if not LVENativeKernels.available():
 		return []
-	var arrays: Array = LVENativeKernels.build_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes, smooth_normals)
+	var arrays: Array = LVENativeKernels.build_greedy(padded_cell_colors, padded_cell_materials, materials, occupied_planes, face_ids, smooth_normals)
 	if arrays.size() != 4:
 		return []
 	return arrays
@@ -191,6 +198,23 @@ static func neighbor_offsets(use_smooth_normals: bool) -> Array[Vector3i]:
 				if offset != Vector3i.ZERO:
 					offsets.append(offset)
 	return offsets
+
+
+static func _face_ids_for(center: VoxelFrame.Chunk, materials: PackedFloat32Array) -> Array:
+	var canonical := {}
+	for id in range(1, materials.size() / VoxelFrame.MATERIAL_STRIDE):
+		canonical[materials.slice(id * VoxelFrame.MATERIAL_STRIDE, (id + 1) * VoxelFrame.MATERIAL_STRIDE)] = id
+	var face_ids := center.face_snapshot()
+	for key: int in center.face_materials:
+		var row: int = center.face_materials[key]
+		var material := center.materials.slice((row - 1) * VoxelFrame.MATERIAL_STRIDE, row * VoxelFrame.MATERIAL_STRIDE)
+		var id: int = canonical.get(material, -1)
+		if id < 0:
+			id = materials.size() / VoxelFrame.MATERIAL_STRIDE
+			canonical[material] = id
+			materials.append_array(material)
+		face_ids[key] = id
+	return [face_ids, materials]
 
 
 static func _snapshot(frame: VoxelFrame, location: Vector3i, use_smooth_normals: bool, count_reads := false, slice_axis := -1, slice_index := 0, slice_count := 1) -> Array:

@@ -317,6 +317,8 @@ class ExportJob extends VoxelFrame.EditJob:
 	func _blocky_charts(source_arrays: Array, frame: VoxelFrame) -> Array:
 		CHART.set_profile(profile and chart_profile, chart_verbose)
 		SURFACE.profile = profile
+		if source_arrays.is_empty() or source_arrays[Mesh.ARRAY_VERTEX].is_empty():
+			return []
 		var project_started := Time.get_ticks_usec()
 		var surface := SURFACE.new()
 		surface.build_projected(source_arrays, frame, ATLAS.new(), checkpoint, smooth_normals)

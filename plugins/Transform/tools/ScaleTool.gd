@@ -149,6 +149,13 @@ class ScaleJob extends TransformJob:
 		var samples_x := _samples(min_d.x, max_d.x, pivot.x, scale3.x)
 		var samples_y := _samples(min_d.y, max_d.y, pivot.y, scale3.y)
 		var samples_z := _samples(min_d.z, max_d.z, pivot.z, scale3.z)
+		var face_axes := 0
+		if scale3.x < 0.0:
+			face_axes |= 1
+		if scale3.y < 0.0:
+			face_axes |= 2
+		if scale3.z < 0.0:
+			face_axes |= 4
 		for dx in range(min_d.x, max_d.x + 1):
 			var sx := samples_x[dx - min_d.x]
 			for dy in range(min_d.y, max_d.y + 1):
@@ -161,6 +168,8 @@ class ScaleJob extends TransformJob:
 						destination_colors[destination] = color
 						if source_materials.has(source):
 							destination_materials[destination] = source_materials[source]
+						if source_faces.has(source):
+							destination_faces[destination] = _mirrored_face_map(source_faces[source], face_axes)
 					if track_selection and _source_selection.has(source):
 						destination_selection[destination] = true
 					_candidate_completed += 1
@@ -170,6 +179,11 @@ class ScaleJob extends TransformJob:
 	func _compute_2d(min_d: Vector3i, max_d: Vector3i, layers: Dictionary) -> void:
 		var samples_p := _samples(min_d[p], max_d[p], pivot[p], scale_p)
 		var samples_q := _samples(min_d[q], max_d[q], pivot[q], scale_q)
+		var face_axes := 0
+		if scale_p < 0.0:
+			face_axes |= 1 << p
+		if scale_q < 0.0:
+			face_axes |= 1 << q
 		for layer in layers:
 			for dp in range(min_d[p], max_d[p] + 1):
 				for dq in range(min_d[q], max_d[q] + 1):
@@ -186,6 +200,8 @@ class ScaleJob extends TransformJob:
 						destination_colors[destination] = color
 						if source_materials.has(source):
 							destination_materials[destination] = source_materials[source]
+						if source_faces.has(source):
+							destination_faces[destination] = _mirrored_face_map(source_faces[source], face_axes)
 					if track_selection and _source_selection.has(source):
 						destination_selection[destination] = true
 					_candidate_completed += 1
@@ -198,6 +214,8 @@ class ScaleJob extends TransformJob:
 		if source_volume > source_positions.size() * 4:
 			regions = _occupied_regions()
 		var inverse := view_basis.inverse()
+		var scale_basis := Basis(Vector3(view_scale.x, 0.0, 0.0), Vector3(0.0, view_scale.y, 0.0), Vector3(0.0, 0.0, view_scale.z))
+		var linear := view_basis * scale_basis * inverse
 		var candidate_ranges := []
 		for region in regions:
 			var destination_range := _destination_range_basis(region, inverse)
@@ -209,7 +227,7 @@ class ScaleJob extends TransformJob:
 		for candidate_range in candidate_ranges:
 			if not checkpoint(_candidate_completed):
 				return
-			_compute_view_region(candidate_range[0], candidate_range[1], inverse)
+			_compute_view_region(candidate_range[0], candidate_range[1], inverse, linear)
 
 	func _destination_range_basis(region: AABB, inverse: Basis) -> Array:
 		var src_min := Vector3i(region.position + Vector3.ONE * 0.5)
@@ -229,7 +247,7 @@ class ScaleJob extends TransformJob:
 		var max_d := Vector3i(ceili(hi.x) - 1, ceili(hi.y) - 1, ceili(hi.z) - 1)
 		return [min_d, max_d]
 
-	func _compute_view_region(min_d: Vector3i, max_d: Vector3i, inverse: Basis) -> void:
+	func _compute_view_region(min_d: Vector3i, max_d: Vector3i, inverse: Basis, linear: Basis) -> void:
 		for dz in range(min_d.z, max_d.z + 1):
 			for dy in range(min_d.y, max_d.y + 1):
 				for dx in range(min_d.x, max_d.x + 1):
@@ -244,6 +262,8 @@ class ScaleJob extends TransformJob:
 						destination_colors[destination] = color
 						if source_materials.has(source):
 							destination_materials[destination] = source_materials[source]
+						if source_faces.has(source):
+							destination_faces[destination] = face_map_basis(source_faces[source], linear)
 					if track_selection and _source_selection.has(source):
 						destination_selection[destination] = true
 					_candidate_completed += 1

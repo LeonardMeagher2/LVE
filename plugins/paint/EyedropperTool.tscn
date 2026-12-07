@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://bsblusihptbce"]
 
-[ext_resource type="Script" uid="uid://cticeylt2p15v" path="res://plugins/Eyedropper/EyedropperTool.gd" id="1_ac15l"]
+[ext_resource type="Script" uid="uid://cticeylt2p15v" path="res://plugins/paint/EyedropperTool.gd" id="1_ac15l"]
 [ext_resource type="Material" uid="uid://fbl8lfkbc" path="res://Globals/Rendering/CursorUnshaded.tres" id="2_olwas"]
 [ext_resource type="ArrayMesh" uid="uid://cqj6xncf14cm" path="res://plugins/OutlineCube.tres" id="3_j0o6w"]
 
