@@ -478,6 +478,17 @@ func _face_preview() -> void:
 		expect(material.albedo_color.is_equal_approx(VoxelFrame.material_color(State.current_material)), "the face uses the brush colour")
 		expect(is_equal_approx(material.roughness, State.current_material[VoxelFrame.MATERIAL_ROUGHNESS]), "the face uses the brush roughness")
 	)
+	step("When the pointer leaves the block", func():
+		var miss := PickResult.new()
+		miss.hit = VoxelPicking.NONE
+		miss.target = VoxelPicking.NONE
+		_tool.update_visual(miss)
+	)
+	step("Then the face overlay hides", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		expect(not preview.visible, "the face overlay hides on a miss")
+		expect(preview.installed_cells().is_empty(), "the hidden overlay holds no cell")
+	)
 
 
 func _preview_quads() -> void:
