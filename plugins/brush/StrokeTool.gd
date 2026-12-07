@@ -19,6 +19,7 @@ var _source_document: VoxelDocument
 var _source_frame: VoxelFrame
 var _end_requested := false
 var _pending_centers: Array[Vector3i] = []
+var _pending_center_faces: Array[int] = []
 var _stroke_pattern := {}
 var _stroke_offsets: Array = []
 
@@ -222,7 +223,6 @@ class BrushJob extends VoxelFrame.EditJob:
 			return
 		var dither_enabled := dither_density >= 0.0
 		var collected := {}
-		var collected_faces := {}
 		var completed := 0
 		var center_index := 0
 		for center in centers:
@@ -234,18 +234,17 @@ class BrushJob extends VoxelFrame.EditJob:
 			for offset: Vector3i in use:
 				var cell_position := center + offset
 				if edited_frame.has(cell_position):
-					collected[cell_position] = true
-					collected_faces[cell_position] = center_face
+					collected[_face_target_key(cell_position, center_face)] = [cell_position, center_face]
 				completed += 1
 				if completed % 4096 == 0 and not checkpoint(completed):
 					return
 		var targets: Array = []
 		if edit_context != null and not centers_are_final:
-			targets = edit_context.expand_faces(collected, face, edited_frame, self)
+			targets = _expand_face_targets(collected)
 		else:
-			for cell: Vector3i in collected:
-				if edit_context == null or edit_context.allows(cell):
-					targets.append([cell, collected_faces[cell]])
+			for pair: Array in collected.values():
+				if edit_context == null or edit_context.allows(pair[0]):
+					targets.append(pair)
 		if targets.is_empty() or not checkpoint(0):
 			return
 		stage("Painting faces", targets.size())
@@ -269,6 +268,28 @@ class BrushJob extends VoxelFrame.EditJob:
 		applied_cells = affected
 
 
+	func _expand_face_targets(collected: Dictionary) -> Array:
+		var cells_by_face := {}
+		for pair: Array in collected.values():
+			var cells: Dictionary = cells_by_face.get(pair[1], {})
+			cells[pair[0]] = true
+			cells_by_face[pair[1]] = cells
+		var targets: Array = []
+		var seen := {}
+		for face_index: int in cells_by_face:
+			for target: Array in edit_context.expand_faces(cells_by_face[face_index], face_index, edited_frame, self):
+				var key := _face_target_key(target[0], target[1])
+				if seen.has(key):
+					continue
+				seen[key] = true
+				targets.append(target)
+		return targets
+
+
+	static func _face_target_key(cell_position: Vector3i, face_index: int) -> Vector4i:
+		return Vector4i(cell_position.x, cell_position.y, cell_position.z, face_index)
+
+
 	func _apply_face_pattern() -> void:
 		if face_pattern.is_empty():
 			return
@@ -277,20 +298,20 @@ class BrushJob extends VoxelFrame.EditJob:
 		for center in centers:
 			for offset: Vector3i in face_pattern:
 				var cell_position := center + offset
-				var faces: Dictionary = face_pattern[offset]
+				var overrides: Dictionary = face_pattern[offset]
 				if edit_context != null and edit_context.axes != 0:
 					var destination_faces := {}
-					for face: int in faces:
-						for target: Array in edit_context.expand_faces({cell_position: true}, face, edited_frame, self):
+					for face_index: int in overrides:
+						for target: Array in edit_context.expand_faces({cell_position: true}, face_index, edited_frame, self):
 							var destination: Vector3i = target[0]
 							var destination_map: Dictionary = destination_faces.get(destination, {})
-							destination_map[target[1]] = faces[face]
+							destination_map[target[1]] = overrides[face_index]
 							destination_faces[destination] = destination_map
 					for destination: Vector3i in destination_faces:
 						edited_frame.set_face_overrides(destination, destination_faces[destination])
 						touched[VoxelFrame.chunk_position(destination)] = true
 				elif (edit_context == null or edit_context.allows(cell_position)) and edited_frame.has(cell_position):
-					edited_frame.set_face_overrides(cell_position, faces)
+					edited_frame.set_face_overrides(cell_position, overrides)
 					touched[VoxelFrame.chunk_position(cell_position)] = true
 				completed += 1
 				if completed % 4096 == 0 and not checkpoint(completed):
@@ -456,6 +477,7 @@ func open_stroke() -> VoxelEditTransaction:
 	_stroke_faces = _paints_faces()
 	_stroke_clear_faces = _stroke_faces and _clears_faces()
 	_stroke_face = -1
+	_pending_center_faces = []
 
 
 	_edit_context = tx.edit_context
@@ -487,9 +509,16 @@ func _apply_stroke_to(to: Vector3i) -> void:
 
 
 func _queue_centers(centers: Array[Vector3i]) -> void:
+	if _stroke_faces:
+		for center in centers:
+			_pending_center_faces.append(_face_for_center(center))
 	_pending_centers.append_array(centers)
 	if _job == null:
 		_run_stroke()
+
+
+func _face_for_center(_center: Vector3i) -> int:
+	return _stroke_face
 
 
 func _run_stroke() -> void:
@@ -520,7 +549,9 @@ func _run_stroke() -> void:
 func _build_job() -> BrushJob:
 	var job := BrushJob.new()
 	job.centers = _pending_centers
+	job.faces = _pending_center_faces
 	_pending_centers = []
+	_pending_center_faces = []
 	job.pattern = _stroke_pattern
 	job.offsets = _stroke_offsets
 	job.previous_center = _stroke_last_center
@@ -628,6 +659,7 @@ func _cancel_edit() -> void:
 
 
 	_pending_centers = []
+	_pending_center_faces = []
 	_end_requested = false
 	_stroke_active = false
 	_plane = null
@@ -641,6 +673,11 @@ func _cancel_edit() -> void:
 	abort_stroke()
 
 
+func abort_stroke() -> void:
+	_pending_center_faces = []
+	super.abort_stroke()
+
+
 func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 	var pick := super._pick_start(origin, dir)
 	_stroke_face = VoxelFrame.face_index(pick.entry) if _stroke_faces and pick.hit != VoxelPicking.NONE else -1
@@ -649,6 +686,13 @@ func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 	pick.target = pick.add_target
 	if not State.slice_enabled:
 		pick.plane = VoxelPicking.view_plane(pick.target, origin, _forward())
+	return pick
+
+
+func _pick_drag(origin: Vector3, dir: Vector3) -> PickResult:
+	var pick := super._pick_drag(origin, dir)
+	if _stroke_faces and pick.hit != VoxelPicking.NONE:
+		_stroke_face = VoxelFrame.face_index(pick.entry)
 	return pick
 
 
