@@ -381,6 +381,8 @@ Each axis pose is a parallel projection. The isometric pose is the two-to-one pi
 
 The sprite and the model preview use one light. They read `State.document.lighting_settings` at render time. When that light is empty, they read the live editor viewport scene. Each viewport has an environment panel that edits this same light. `Viewport._save_document_lighting` writes the document and emits `State.lighting_changed`. Each viewport connects that signal to `_restore_document_lighting`, so both panels stay in step. There is no separate export light. `ExportPlugin._normalized_lighting` accepts both stored forms: the document form keeps the energy in the colour alpha, and the viewport form keeps it in `energy` and `ambient_energy`.
 
+The sprite uses the light direction that the viewport stores. The view lock turns that direction with the viewport camera. The lock changes no sprite pixel. A sprite view never applies `view_basis` again.
+
 The GDScript passes then quantise the shade to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
 
 Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file. `sprite_sampling` checks the sampled pixels, the projections, the palette, the layout, and the byte-for-byte repeat.

@@ -30,7 +30,7 @@ func _ready() -> void:
 	test("a block casts a hard shadow on the plate", _shadow_overhang_run, "shadow_overhang")
 	test("a wall casts a shadow at its base", _shadow_wall_run, "shadow_wall")
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
-	test("a view-locked light keeps its shadow", _shadow_locked_run, "shadow_locked")
+	test("a view lock does not change the sprite", _lock_ignored_run, "sprite_ignores_lock")
 	test("a shadow falls away from the light", _shadow_direction_run, "shadow_direction")
 
 
@@ -632,8 +632,8 @@ func _shadow_transparent_run() -> void:
 	)
 
 
-func _shadow_locked_run() -> void:
-	step("Given the overhang and a view-locked light", func():
+func _lock_ignored_run() -> void:
+	step("Given an overhang and a view-locked light", func():
 		for x in 4:
 			for z in 4:
 				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
@@ -643,22 +643,18 @@ func _shadow_locked_run() -> void:
 		State.frames_changed.emit()
 	)
 	var light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
-	var pose: Dictionary = PIXEL_SPRITES.poses("top", 1, {}, Vector3.ZERO)[0]
-	var camera_basis := Basis(pose.right, pose.up, -pose.forward)
-	var relative: Vector3 = camera_basis.inverse() * Vector3(1.0, 0.35, 0.0).normalized()
-	light.view_locked = true
-	light.view_basis = Basis.looking_at(-relative, Vector3.UP)
-	var result: Dictionary = await _export("shadow_locked", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
-	step("Then each turntable view keeps a shadow", func():
-		expect(int(result.error) == OK and result.image != null, "the turntable sheet exports")
-		if result.image == null:
+	var locked := light.duplicate()
+	locked.view_locked = true
+	locked.view_basis = Basis(Vector3.UP, 0.7)
+	var free: Dictionary = await _export("lock_free", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
+	var set: Dictionary = await _export("lock_set", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": locked})
+	step("Then the lock changes no pixel", func():
+		expect(int(free.error) == OK and int(set.error) == OK, "both sheets export")
+		expect(free.image != null and set.image != null, "both sheets load")
+		if free.image == null or set.image == null:
 			return
-		var image: Image = result.image
-		var tile := (image.get_width() - SPRITE_GAP) / 2
-		var first := image.get_region(Rect2i(0, 0, tile, image.get_height()))
-		var second := image.get_region(Rect2i(tile + SPRITE_GAP, 0, tile, image.get_height()))
-		expect(not _black_pixels(first).is_empty(), "the first view holds a shadow")
-		expect(not _black_pixels(second).is_empty(), "the rotated view holds a shadow")
+		expect(free.image.get_data() == set.image.get_data(), "the locked sheet matches the free sheet")
+		expect(not _black_pixels(free.image).is_empty(), "the shared light still casts a shadow")
 	)
 
 
