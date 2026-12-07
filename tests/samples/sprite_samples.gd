@@ -46,7 +46,7 @@ func _run() -> void:
 			"basis": _lighting(Vector3(1.0, 2.0, 3.0)).basis,
 			"color": Color(1.0, 0.86, 0.7, 1.0),
 			"ambient_color": Color(0.10, 0.12, 0.18, 1.0),
-			"shadows": false,
+			"shadows": true,
 			"shaded": true,
 			"view_locked": false,
 			"view_basis": Basis.IDENTITY,

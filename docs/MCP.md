@@ -249,7 +249,7 @@ The server logs one line per tool call with its response bytes in `user://mcp_se
 
 `pixel_art` true quantises the shading into `ramp_steps` steps. False uses smooth shading. `dither` dithers between the two nearest steps. `palette` true quantises the sheet to the document palette, up to `palette_size` colors. All of these default to the export tab value.
 
-The sprite and the model preview use the document view lighting. They read `State.document.lighting_settings` at render time. When that light is empty, they use the live editor viewport. The environment panel in either viewport edits this same light. There is no export light.
+The sprite and the model preview use the document view lighting. They read `State.document.lighting_settings` at render time. When that light is empty, they use the live editor viewport. The environment panel in either viewport edits this same light. There is no export light. When the viewport Shadows toggle is on, the sprite casts hard sampled shadows. A lit face casts one ray toward the light. An opaque cell sets the level to zero, so only the ambient term remains. A transparent cell passes the ray.
 
 Every view uses a CPU voxel sample. The axis views are parallel projections on an integer pixel grid. The isometric view uses the two-to-one pixel projection. Only a 90 degree turntable turn keeps the grid exact. The map sheets and the GIF also work headless.
 

@@ -42,12 +42,12 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`, and `VoxelPlanarRegion._triangles` and `VoxelChartUVBake` call `Geometry2D` from group tasks too. In Godot 4.7 those methods are pure functions of their arguments and keep no state, but the documentation does not promise that. `register_types.cpp` calls `Geometry2D::get_singleton()` once on the main thread, so no worker task can race the lazy singleton binding.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
 6. Keep no GDScript twin of a kernel. A kernel is held by the behavioural scenes in [DEPENDENCIES.md](DEPENDENCIES.md). Give each new kernel a scene that checks the result a user sees.
-7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 11 now. A stale library then fails the version check instead of reading a wrong result.
+7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 12 now. A stale library then fails the version check instead of reading a wrong result.
 8. An exception must not cross the binding. Open each bound method with `LVE_GUARD_BEGIN` and close it with `LVE_GUARD_END` before the last brace. A caught exception pushes one error that names the method, and the method returns its failure shape.
 
 ## Load check
 
-The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 11. The editor needs version 11 or newer.
+The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 12. The editor needs version 12 or newer.
 
 The probe is not a startup test. A missing or old library stops the run in `State._ready` with exit code 1, before any scene runs. `tests/native_probe.gd` checks the version of a built library:
 
@@ -55,7 +55,7 @@ The probe is not a startup test. A missing or old library stops the run in `Stat
 godot --path . res://tests/native_probe.test.tscn
 ```
 
-It passes when the library reports version 11 or newer.
+It passes when the library reports version 12 or newer.
 
 ## Sprite sample
 

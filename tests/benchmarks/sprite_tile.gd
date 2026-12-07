@@ -50,7 +50,6 @@ func _run() -> void:
 		"views": VIEWS,
 		"pixel_art": true,
 		"ramp_steps": 4,
-		"outline": true,
 		"palette": false,
 		"metadata": false,
 		"normal": false,
@@ -61,17 +60,34 @@ func _run() -> void:
 	step("Then the derived tile samples eight frames from eight views", func():
 		expect(true, "the derived measurement starts")
 	)
-	await _measure(exporter, derived, "derived")
+	await _measure(exporter, derived, "derived shadows off", false)
+	await _measure(exporter, derived, "derived shadows on", true)
 	var fixed := base.duplicate()
 	fixed["tile_size"] = LEGACY_TILE
 	step("Then a legacy sixty-four pixel tile samples the same model", func():
 		expect(true, "the legacy measurement starts")
 	)
-	await _measure(exporter, fixed, "legacy")
+	await _measure(exporter, fixed, "legacy shadows off", false)
 	exporter.show_editor_tab()
 
 
-func _measure(exporter: Node, settings: Dictionary, label: String) -> void:
+func _benchmark_lighting(shadows: bool) -> Dictionary:
+	var direction := Vector3(0.4, 1.0, 0.7).normalized()
+	var x := direction.cross(Vector3.UP).normalized()
+	var y := direction.cross(x).normalized()
+	return {
+		"basis": Basis(x, y, direction),
+		"color": Color(1, 1, 1, 1),
+		"ambient_color": Color(0.1, 0.1, 0.1, 1),
+		"shadows": shadows,
+		"shaded": true,
+		"view_locked": false,
+		"view_basis": Basis.IDENTITY,
+	}
+
+
+func _measure(exporter: Node, settings: Dictionary, label: String, shadows: bool) -> void:
+	State.document.lighting_settings = _benchmark_lighting(shadows)
 	var tiles := FRAMES * VIEWS
 	var frames: Array[VoxelFrame] = []
 	for index in FRAMES:

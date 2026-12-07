@@ -201,7 +201,7 @@ The `center` and `sprite_center` choices do not change a sampled sprite.
 The sprite and the model preview use the document view lighting.
 The document stores that light in `lighting`, not in the export settings.
 There is no separate export light.
-Shadows are a renderer option. They do not affect a sampled sprite.
+Shadows affect the sampled sprite and the renderer. The sprite casts hard sampled shadows when the viewport Shadows toggle is on.
 Export camera settings support `yaw`, `pitch`, `distance`, `initial_distance`, `target`, `orthographic`, and `fov`.
 Settings dictionaries can be empty when the document uses defaults.
 
