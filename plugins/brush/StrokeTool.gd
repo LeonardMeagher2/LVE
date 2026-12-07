@@ -38,6 +38,7 @@ var _stroke_erases := false
 var _stroke_faces := false
 var _stroke_clear_faces := false
 var _stroke_face := -1
+var _queued_center_face := -1
 var _edit_context: VoxelFrame.EditContext
 var _job: BrushJob
 var _operation_id := 0
@@ -477,6 +478,7 @@ func open_stroke() -> VoxelEditTransaction:
 	_stroke_faces = _paints_faces()
 	_stroke_clear_faces = _stroke_faces and _clears_faces()
 	_stroke_face = -1
+	_queued_center_face = -1
 	_pending_center_faces = []
 
 
@@ -511,7 +513,9 @@ func _apply_stroke_to(to: Vector3i) -> void:
 func _queue_centers(centers: Array[Vector3i]) -> void:
 	if _stroke_faces:
 		for center in centers:
-			_pending_center_faces.append(_face_for_center(center))
+			var face := _face_for_center(center)
+			_pending_center_faces.append(face)
+			_queued_center_face = face
 	_pending_centers.append_array(centers)
 	if _job == null:
 		_run_stroke()
@@ -660,6 +664,7 @@ func _cancel_edit() -> void:
 
 	_pending_centers = []
 	_pending_center_faces = []
+	_queued_center_face = -1
 	_end_requested = false
 	_stroke_active = false
 	_plane = null
@@ -675,12 +680,14 @@ func _cancel_edit() -> void:
 
 func abort_stroke() -> void:
 	_pending_center_faces = []
+	_queued_center_face = -1
 	super.abort_stroke()
 
 
 func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 	var pick := super._pick_start(origin, dir)
 	_stroke_face = VoxelFrame.face_index(pick.entry) if _stroke_faces and pick.hit != VoxelPicking.NONE else -1
+	_queued_center_face = -1
 	if not _pick_adds() or pick.add_target == VoxelPicking.NONE:
 		return pick
 	pick.target = pick.add_target
@@ -691,8 +698,14 @@ func _pick_start(origin: Vector3, dir: Vector3) -> PickResult:
 
 func _pick_drag(origin: Vector3, dir: Vector3) -> PickResult:
 	var pick := super._pick_drag(origin, dir)
-	if _stroke_faces and pick.hit != VoxelPicking.NONE:
-		_stroke_face = VoxelFrame.face_index(pick.entry)
+	if not _stroke_faces or pick.hit == VoxelPicking.NONE:
+		return pick
+	var new_face := VoxelFrame.face_index(pick.entry)
+	if new_face == _stroke_face:
+		return pick
+	_stroke_face = new_face
+	if _stroke_active and pick.target == _last_target and new_face != _queued_center_face and _paints_existing():
+		_queue_centers([pick.hit])
 	return pick
 
 
