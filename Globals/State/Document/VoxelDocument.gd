@@ -566,7 +566,7 @@ static func _valid_export(data: Variant, tag_count: int) -> bool:
 				if not _integer_in(data[key], 1, 16): return false
 			"palette_size":
 				if not _integer_in(data[key], 2, 256): return false
-			"pixel_art", "dither", "outline", "palette", "use_view_lighting":
+			"pixel_art", "dither", "palette", "outline", "seam":
 				if not data[key] is bool: return false
 			"outline_color":
 				if not _valid_color(data[key], 1.0): return false

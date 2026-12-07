@@ -1418,7 +1418,7 @@ func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
 
 
 func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
-	for key in ["pixel_art", "dither", "outline", "palette", "use_view_lighting"]:
+	for key in ["pixel_art", "dither", "palette"]:
 		if args.has(key):
 			var flag: Variant = args[key]
 			if not flag is bool:
@@ -1430,11 +1430,6 @@ func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
 			if not (number is int or number is float):
 				return false
 			settings[key] = int(number)
-	if args.has("outline_color"):
-		var color_value: Variant = MCPJson.parse_color(args["outline_color"])
-		if color_value == null:
-			return false
-		settings["outline_color"] = color_value
 	return true
 
 
@@ -2146,9 +2141,6 @@ func _get_export_settings() -> Dictionary:
 		return _tool_error("The export settings are not available.")
 	var settings: Dictionary = settings_value
 	var sprite: Dictionary = settings.get("sprite", {}).duplicate()
-	if sprite.has("outline_color"):
-		var color: Color = sprite["outline_color"] if sprite["outline_color"] is Color else Color.BLACK
-		sprite["outline_color"] = MCPJson.hex_color(color)
 	var document := State.document
 	var document_path := ""
 	if document != null and not document.edit_save_path.is_empty():
@@ -2317,7 +2309,7 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
-		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans. outline_color must be a color.")
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 1024:
@@ -2366,10 +2358,8 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
 		"dither": bool(settings.get("dither", false)),
-		"outline": bool(settings.get("outline", true)),
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
-		"use_view_lighting": bool(settings.get("use_view_lighting", true)),
 		"frames": frames,
 		"views": views,
 		"view": view,
@@ -2409,7 +2399,7 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
-		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans. outline_color must be a color.")
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 2048:
@@ -2449,10 +2439,8 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
 		"dither": bool(settings.get("dither", false)),
-		"outline": bool(settings.get("outline", true)),
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
-		"use_view_lighting": bool(settings.get("use_view_lighting", true)),
 		"frames": last - first + 1,
 		"views": views,
 		"view": view,

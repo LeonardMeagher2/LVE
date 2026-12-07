@@ -53,8 +53,9 @@ func _ready() -> void:
 	%LightDirection.get_node("Tip").material_override = material
 	set_process(false)
 	_default_lighting = get_lighting_settings()
-	_sync_lighting_controls(_default_lighting)
-	_sync_shading_controls()
+	if _has_light_controls():
+		_sync_lighting_controls(_default_lighting)
+		_sync_shading_controls()
 	_lighting_document = State.document
 	if document_lighting:
 		lighting_changed.connect(_save_document_lighting)
@@ -72,6 +73,10 @@ func _ready() -> void:
 		State.document_changed.connect(_restore_document_view)
 		State.workspace_capture_requested.connect(_save_document_view)
 		_restore_document_view()
+
+
+func _has_light_controls() -> bool:
+	return get_node_or_null("%LightColor") != null
 
 
 func _on_slice_changed() -> void:
@@ -126,7 +131,7 @@ func _restore_document_lighting() -> void:
 
 func _on_camera_view_changed() -> void:
 	_sync_field_of_view()
-	if %LockView.button_pressed:
+	if _has_light_controls() and %LockView.button_pressed:
 		$Light.basis = %CameraRig.basis * _view_light_basis
 		_update_light_handle()
 		_save_document_lighting()
@@ -158,7 +163,7 @@ func _on_camera_index_pressed(index:int) -> void:
 
 func get_lighting_settings() -> Dictionary:
 	var environment: Environment = $WorldEnvironment.environment
-	return {"basis": $Light.basis, "color": $Light.light_color, "energy": $Light.light_energy, "ambient_color": environment.ambient_light_color, "ambient_energy": environment.ambient_light_energy, "shadows": $Light.shadow_enabled, "shaded": not $VoxelRenderer.unshaded, "view_locked": %LockView.button_pressed, "view_basis": _view_light_basis}
+	return {"basis": $Light.basis, "color": $Light.light_color, "energy": $Light.light_energy, "ambient_color": environment.ambient_light_color, "ambient_energy": environment.ambient_light_energy, "shadows": $Light.shadow_enabled, "shaded": not $VoxelRenderer.unshaded, "view_locked": %LockView.button_pressed if _has_light_controls() else false, "view_basis": _view_light_basis}
 
 
 func set_lighting_settings(settings: Dictionary) -> void:
@@ -260,7 +265,7 @@ func _set_field_of_view(degrees: float) -> void:
 
 
 func _set_view_mode(mode: ViewMode) -> void:
-	if mode == ViewMode.LIGHT and not %Shaded.button_pressed:
+	if mode == ViewMode.LIGHT and (not _has_light_controls() or not %Shaded.button_pressed):
 		mode = ViewMode.NONE
 	if mode == ViewMode.LIGHT:
 		_on_light_toggle_toggled(true)
@@ -269,10 +274,13 @@ func _set_view_mode(mode: ViewMode) -> void:
 		view_mode = mode
 	%ControlBar.get_node("PanToggle").set_pressed_no_signal(view_mode == ViewMode.PAN)
 	%ControlBar.get_node("RotateToggle").set_pressed_no_signal(view_mode == ViewMode.ROTATE)
-	%LightToggle.set_pressed_no_signal(view_mode == ViewMode.LIGHT)
+	if _has_light_controls():
+		%LightToggle.set_pressed_no_signal(view_mode == ViewMode.LIGHT)
 
 
 func _set_environment_open(value: bool) -> void:
+	if not _has_light_controls():
+		return
 	%EnvironmentMenu.set_pressed_no_signal(value)
 	_on_environment_toggled(value)
 
@@ -306,6 +314,8 @@ func _sync_camera_menu_checks() -> void:
 
 
 func _sync_lighting_controls(settings: Dictionary) -> void:
+	if not _has_light_controls():
+		return
 	var light_color: Color = settings.color
 	var ambient_color: Color = settings.ambient_color
 	light_color.a = 1.0
@@ -320,6 +330,8 @@ func _sync_lighting_controls(settings: Dictionary) -> void:
 
 
 func _sync_shading_controls() -> void:
+	if not _has_light_controls():
+		return
 	%Shadows.set_pressed_no_signal($Light.shadow_enabled)
 	var shaded: bool = not $VoxelRenderer.unshaded
 	%Shaded.set_pressed_no_signal(shaded)
@@ -464,7 +476,7 @@ func _handle_light_input(event: InputEvent) -> bool:
 		var current := _light_trackball_vector(event.position)
 		var drag_rotation := Quaternion(_light_trackball_start, current).normalized()
 		$Light.quaternion = (drag_rotation * _light_trackball_rotation).normalized()
-		if %LockView.button_pressed:
+		if _has_light_controls() and %LockView.button_pressed:
 			_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 		_update_light_handle()
 		lighting_changed.emit()

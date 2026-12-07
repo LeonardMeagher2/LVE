@@ -20,11 +20,8 @@ const SPRITE_OPTION_DEFAULTS := {
 	"pixel_art": true,
 	"ramp_steps": 4,
 	"dither": false,
-	"outline": false,
-	"outline_color": Color(0.0, 0.0, 0.0, 1.0),
 	"palette": false,
 	"palette_size": 32,
-	"use_view_lighting": true,
 }
 
 @onready var _menu_item := preload("./MenuBarItem.tscn").instantiate()
@@ -70,7 +67,6 @@ var _model_pending_frame := -1
 var _model_playback := AnimationPlayback.new()
 var _model_camera: EditorCameraRig
 var _model_scene
-var _default_lighting := {}
 var _default_camera := {}
 var _settings_document: VoxelDocument
 var _sheet_projection := Camera3D.PROJECTION_PERSPECTIVE
@@ -119,9 +115,11 @@ func _ready() -> void:
 	if OS.has_feature("mobile"):
 		panels.vertical = true
 	_model_scene = _model_viewport.get_node("ViewportScene")
-	_default_lighting = _model_scene.get_lighting_settings()
 	_default_camera = _capture_export_camera()
 	_model_scene.lighting_changed.connect(_on_model_lighting_changed)
+	var view_scene: Node = context.viewport_scene if context != null else null
+	if view_scene != null and view_scene.has_signal("lighting_changed"):
+		view_scene.connect("lighting_changed", _on_view_lighting_changed)
 	_menu_item.get_node("ExportBtn").toggled.connect(_on_export_toggled)
 	_workspace.visibility_changed.connect(_on_workspace_visibility_changed)
 	_model.get_node("ExportRow/Export").pressed.connect(_choose_gltf_file)
@@ -149,8 +147,6 @@ func _ready() -> void:
 	_sheet_settings.get_node("TurntableRow/Views").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Pixels").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Reset").pressed.connect(_reset_sprite_size)
-	_sheet_settings.get_node("StyleRow/Outline").toggled.connect(_on_outline_toggled)
-	_model.get_node("LightingRow/UseViewLighting").toggled.connect(_on_use_view_lighting_toggled)
 	_sheet_settings.get_node("TurntableRow/Turntable").toggled.connect(_sheet_settings_changed.unbind(1))
 	_controls.get_node("ExportRow/Metadata").toggled.connect(_save_export_settings.unbind(1))
 	_model.get_node("AnimationRow/Center").toggled.connect(_model_settings_changed.unbind(1))
@@ -184,11 +180,8 @@ func _save_export_settings() -> void:
 		"pixel_art": bool(_sprite_options.pixel_art),
 		"ramp_steps": int(_sprite_options.ramp_steps),
 		"dither": bool(_sprite_options.dither),
-		"outline": bool(_sprite_options.outline),
-		"outline_color": _sprite_options.outline_color,
 		"palette": bool(_sprite_options.palette),
 		"palette_size": int(_sprite_options.palette_size),
-		"use_view_lighting": bool(_sprite_options.use_view_lighting),
 		"turntable": _sheet_settings.get_node("TurntableRow/Turntable").button_pressed,
 		"views": _sheet_settings.get_node("TurntableRow/Views").value,
 		"metadata": _controls.get_node("ExportRow/Metadata").button_pressed,
@@ -199,7 +192,6 @@ func _save_export_settings() -> void:
 		"textured": _texture_button.button_pressed,
 		"model_tag": State.document.tags.find(_selected_tag),
 		"sheet_tag": State.document.tags.find(_sheet_tag),
-		"lighting": _sheet_lighting(),
 		"camera": _pending_export_camera.duplicate() if not _pending_export_camera.is_empty() else _capture_export_camera(),
 	}
 
@@ -217,11 +209,9 @@ func _restore_export_settings() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(clampi(int(saved.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)), MIN_PIXELS_PER_VOXEL, MAX_PIXELS_PER_VOXEL))
 	_sprite_options = SPRITE_OPTION_DEFAULTS.duplicate()
 	_sprite_options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
-	for key in ["pixel_art", "ramp_steps", "dither", "outline", "outline_color", "palette", "palette_size", "use_view_lighting"]:
+	for key in ["pixel_art", "ramp_steps", "dither", "palette", "palette_size"]:
 		if saved.has(key):
 			_sprite_options[key] = saved[key]
-	_sheet_settings.get_node("StyleRow/Outline").set_pressed_no_signal(bool(_sprite_options.outline))
-	_model.get_node("LightingRow/UseViewLighting").set_pressed_no_signal(bool(_sprite_options.use_view_lighting))
 	_sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(saved.get("turntable", true))
 	_sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(saved.get("views", 8))
 	_controls.get_node("ExportRow/Metadata").set_pressed_no_signal(saved.get("metadata", false))
@@ -230,8 +220,6 @@ func _restore_export_settings() -> void:
 	_specular_intensity.set_value_no_signal(saved.get("specular_intensity", 1.0))
 	_model.get_node("AnimationRow/Center").set_pressed_no_signal(saved.get("center", false))
 	_texture_button.set_pressed_no_signal(saved.get("textured", false))
-	var lighting: Dictionary = saved.get("lighting", _default_lighting)
-	_model_scene.set_lighting_settings(lighting)
 	_apply_model_lighting()
 	_pending_export_camera = saved.get("camera", {}).duplicate()
 	_model_camera._yaw = _pending_export_camera.get("yaw", _default_camera.yaw)
@@ -280,11 +268,8 @@ func current_export_settings() -> Dictionary:
 			"pixel_art": bool(options.pixel_art),
 			"ramp_steps": int(options.ramp_steps),
 			"dither": bool(options.dither),
-			"outline": bool(options.outline),
-			"outline_color": options.outline_color,
 			"palette": bool(options.palette),
 			"palette_size": int(options.palette_size),
-			"use_view_lighting": bool(options.use_view_lighting),
 			"views": views,
 			"metadata": _controls.get_node("ExportRow/Metadata").button_pressed,
 			"normal": _light_button.button_pressed,
@@ -354,6 +339,7 @@ func _on_workspace_visibility_changed() -> void:
 	if _workspace.is_visible_in_tree():
 		_set_status_context(_export_status)
 		_model_dirty = true
+		_apply_model_lighting()
 		_preview_due_ms = Time.get_ticks_msec() + PREVIEW_DELAY_MS
 	else:
 		_set_status_context(Callable())
@@ -380,19 +366,6 @@ func _on_document_changed() -> void:
 
 func _reset_sprite_size() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(DEFAULT_PIXELS_PER_VOXEL)
-	_sheet_settings_changed()
-
-
-func _on_outline_toggled(pressed: bool) -> void:
-	_sprite_options.outline = pressed
-	_sheet_settings_changed()
-
-
-func _on_use_view_lighting_toggled(pressed: bool) -> void:
-	_sprite_options.use_view_lighting = pressed
-	if not pressed:
-		_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
-	_apply_model_lighting()
 	_sheet_settings_changed()
 
 
@@ -427,36 +400,19 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 
 
 func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> Dictionary:
-	if bool(settings.get("use_view_lighting", true)):
-		var source_document: VoxelDocument = document if document != null else State.document
-		if source_document == State.document:
-			return _normalized_lighting(_view_lighting_source())
-		return _normalized_lighting(source_document.lighting_settings if source_document != null else {})
-	var tab_lighting: Dictionary = settings.get("lighting", {})
-	if tab_lighting.is_empty():
-		tab_lighting = _sheet_lighting()
-	return _normalized_lighting(tab_lighting)
+	var source_document: VoxelDocument = document if document != null else State.document
+	if source_document == State.document or source_document == null:
+		return _normalized_lighting(_view_lighting_source())
+	return _normalized_lighting(source_document.lighting_settings)
 
 
 func _apply_model_lighting() -> void:
 	if not is_instance_valid(_model_scene):
 		return
-	if bool(_sprite_options.use_view_lighting):
-		_applying_view_lighting = true
-		_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
-		_applying_view_lighting = false
-		_sync_model_shading()
-	_sync_light_controls()
-
-
-func _sync_light_controls() -> void:
-	if not is_instance_valid(_model_scene):
-		return
-	var locked := bool(_sprite_options.use_view_lighting) or State.edit_busy()
-	for path in ["%LightColor", "%AmbientColor", "%Shadows", "%Shaded", "%LockView", "%Reset"]:
-		var control: Control = _model_scene.get_node_or_null(path)
-		if control != null:
-			control.disabled = locked
+	_applying_view_lighting = true
+	_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
+	_applying_view_lighting = false
+	_sync_model_shading()
 
 
 func _view_count() -> int:
@@ -554,10 +510,6 @@ func _sheet_settings_changed() -> void:
 	_sync()
 
 
-func _sheet_lighting() -> Dictionary:
-	return _model_scene.get_lighting_settings()
-
-
 func _on_model_lighting_changed() -> void:
 	if _applying_view_lighting:
 		return
@@ -565,8 +517,14 @@ func _on_model_lighting_changed() -> void:
 	_sheet_settings_changed()
 
 
+func _on_view_lighting_changed() -> void:
+	_apply_model_lighting()
+	if is_instance_valid(_workspace) and _workspace.is_visible_in_tree():
+		_sheet_settings_changed()
+
+
 func _sync_model_shading() -> void:
-	var unshaded: bool = not bool(_sheet_lighting().get("shaded", true))
+	var unshaded: bool = not bool(_normalized_lighting(_view_lighting_source()).shaded)
 	_model_renderer.unshaded = unshaded
 	_model_back_renderer.unshaded = unshaded
 
@@ -726,7 +684,6 @@ func _sync() -> void:
 	for path in ["FrameRow/Frames", "ViewRow/View", "ViewRow/Center"]:
 		_sheet_settings.get_node(path).disabled = busy
 	_sheet_settings.get_node("SizeRow/Pixels").editable = not busy
-	_sheet_settings.get_node("StyleRow/Outline").disabled = busy
 	_controls.get_node("ExportRow/Metadata").disabled = busy
 	_sheet_settings.get_node("SizeRow/Reset").disabled = busy
 	_sheet_settings.get_node("TurntableRow/Turntable").disabled = busy
@@ -734,8 +691,6 @@ func _sync() -> void:
 	_model.get_node("AnimationRow/Center").disabled = busy
 	_model.get_node("AnimationRow/Tags").disabled = busy
 	_model.get_node("AnimationRow/Play").disabled = busy or _model_range().x == _model_range().y
-	_model.get_node("LightingRow/UseViewLighting").disabled = busy
-	_sync_light_controls()
 	_refresh_export_status()
 
 
@@ -1130,8 +1085,6 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 					image = _specular_sheet_image(PIXEL_SPRITES.specular_image(sampled.materials, sampled.table, tile))
 				else:
 					var rgba: PackedByteArray = sampled.rgba
-					if bool(settings.get("outline", true)):
-						PIXEL_SPRITES.outline(rgba, sampled.faces, sampled.depths, tile, settings.get("outline_color", Color.BLACK), bool(settings.get("seam", false)))
 					if palette != null:
 						PIXEL_SPRITES.quantise(rgba, palette)
 					image = PIXEL_SPRITES.to_image(rgba, tile)
@@ -1218,7 +1171,6 @@ func _update_sheet_preview() -> void:
 		return
 	var settings := options.duplicate()
 	settings.layout = layout
-	settings.lighting = _sheet_lighting()
 	var normal_on: bool = _light_button.button_pressed and not _gif_enabled()
 	var outputs: Array = ["color"]
 	if normal_on:
@@ -1345,9 +1297,6 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 		return ERR_INVALID_PARAMETER
 	var specular: bool = specular_value
 	var tag_name := str(settings.get("tag_name", ""))
-	var lighting: Dictionary = settings.get("lighting", {})
-	if lighting.is_empty():
-		lighting = _sheet_lighting()
 	if first_frame < 0 or last_frame < first_frame or last_frame >= frame_count or view < 0 or views < 1 or tile_size < 1:
 		return ERR_INVALID_PARAMETER
 	var options := _merged_sprite_options(settings, tab)
@@ -1364,7 +1313,6 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 	if specular:
 		outputs.append("specular")
 	var render_settings := options.duplicate()
-	render_settings.lighting = lighting
 	render_settings.outputs = outputs
 	if path.get_extension().to_lower() != "png":
 		path += ".png"
@@ -1462,9 +1410,6 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 		tile_size = tab.tile_size
 	var view := VIEW_KEYS.find(str(settings.get("view", tab.view)))
 	var views := int(settings.get("views", tab.views))
-	var lighting: Dictionary = settings.get("lighting", {})
-	if lighting.is_empty():
-		lighting = _sheet_lighting()
 	if first < 0 or last < first or last >= frame_count or view < 0 or views < 1 or tile_size < 1 or tile_size > 2048:
 		return ERR_INVALID_PARAMETER
 	var frames: Array[VoxelFrame] = []
@@ -1481,7 +1426,6 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	if path.get_extension().to_lower() != "gif":
 		path += ".gif"
 	var render_settings := options.duplicate()
-	render_settings.lighting = lighting
 	var source_document := State.document
 	State.stop()
 	_exporting = true

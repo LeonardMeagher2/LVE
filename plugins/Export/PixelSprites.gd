@@ -7,8 +7,6 @@ const MATERIAL_STRIDE := 9
 const MATERIAL_METALLIC := 7
 const MATERIAL_ROUGHNESS := 8
 const PIXEL_PADDING := 1
-const SEAM_DEPTH_STEP := 0.5
-const SEAM_DARKEN := 0.55
 
 const AXIS_VIEWS := {
 	"front": [Vector3(0.0, 0.0, -1.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0)],
@@ -287,65 +285,6 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		"normals": result[5],
 		"kernel_us": kernel_us,
 	}
-
-
-static func outline(rgba: PackedByteArray, faces: PackedInt32Array, depths: PackedFloat32Array, tile: Vector2i, color: Color, seam: bool) -> void:
-	if faces.size() != tile.x * tile.y:
-		return
-	var filled := PackedByteArray()
-	filled.resize(faces.size())
-	for index in faces.size():
-		filled[index] = 1 if faces[index] >= 0 else 0
-	var edges := PackedByteArray()
-	edges.resize(faces.size())
-	var outline := PackedByteArray([color.r8, color.g8, color.b8, 255])
-	for y in tile.y:
-		for x in tile.x:
-			var index := y * tile.x + x
-			if filled[index] == 1:
-				if seam:
-					_darken_seam(rgba, faces, depths, filled, tile, x, y, index)
-				continue
-			var touching := false
-			if x > 0 and filled[index - 1] == 1:
-				touching = true
-			elif x + 1 < tile.x and filled[index + 1] == 1:
-				touching = true
-			elif y > 0 and filled[index - tile.x] == 1:
-				touching = true
-			elif y + 1 < tile.y and filled[index + tile.x] == 1:
-				touching = true
-			if touching:
-				edges[index] = 1
-	for index in tile.x * tile.y:
-		if edges[index] != 1:
-			continue
-		rgba[index * 4] = outline[0]
-		rgba[index * 4 + 1] = outline[1]
-		rgba[index * 4 + 2] = outline[2]
-		rgba[index * 4 + 3] = outline[3]
-
-
-static func _darken_seam(rgba: PackedByteArray, faces: PackedInt32Array, depths: PackedFloat32Array, filled: PackedByteArray, tile: Vector2i, x: int, y: int, index: int) -> void:
-	var face := faces[index]
-	var depth := depths[index]
-	var neighbours: Array[int] = []
-	if x > 0:
-		neighbours.append(index - 1)
-	if x + 1 < tile.x:
-		neighbours.append(index + 1)
-	if y > 0:
-		neighbours.append(index - tile.x)
-	if y + 1 < tile.y:
-		neighbours.append(index + tile.x)
-	for neighbour in neighbours:
-		if filled[neighbour] != 1 or faces[neighbour] == face:
-			continue
-		if absf(depths[neighbour] - depth) < SEAM_DEPTH_STEP:
-			continue
-		for channel in 3:
-			rgba[index * 4 + channel] = int(roundf(float(rgba[index * 4 + channel]) * SEAM_DARKEN))
-		return
 
 
 static func quantise(rgba: PackedByteArray, palette: RefCounted) -> void:
