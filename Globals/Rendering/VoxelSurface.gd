@@ -119,6 +119,7 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 			for corner: int in corners:
 				face_normals.append(source_normals[source_indices[offset + corner]])
 			var start := Vector2i(roundi(origin[column_axis] + 0.5), roundi(origin[row_axis] + 0.5))
+			var face := axis * 2 + (1 if plane.y > 0 else 0)
 			var quad_material: PackedFloat32Array
 			if frame:
 				var anchor := origin + world_origin
@@ -127,7 +128,7 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 				anchor[row_axis] += 0.5
 				var anchor_cell := Vector3i(anchor.round())
 				var anchor_chunk: VoxelFrame.Chunk = frame.chunks[VoxelFrame.chunk_position(anchor_cell)]
-				quad_material = anchor_chunk.get_material(anchor_cell)
+				quad_material = anchor_chunk.face_material(anchor_cell, face)
 			else:
 				quad_material = VoxelFrame.material(source_arrays[Mesh.ARRAY_COLOR][first])
 			var key := [plane, quad_material]
@@ -144,7 +145,8 @@ static func _groups_from_arrays(source_arrays: Array, frame: VoxelFrame, world_o
 						sample[axis] -= plane.y * 0.5
 						sample[column_axis] += x + 0.5
 						sample[row_axis] += y + 0.5
-						cell_materials[Vector3i(sample.round())] = quad_material
+						var sample_cell := Vector3i(sample.round())
+						cell_materials[Vector4i(sample_cell.x, sample_cell.y, sample_cell.z, face)] = quad_material
 					group.cells[point] = true
 					if not use_corner_normals:
 						for corner in 4:
