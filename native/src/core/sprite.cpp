@@ -154,9 +154,10 @@ void sprite_sample(
 		const float p_origin_offset[3],
 		int p_width,
 		int p_height,
-		const float p_light[3],
+		const float p_light_direction[3],
+		const float p_light_color[3],
+		const float p_ambient_color[3],
 		int p_ramp_steps,
-		float p_ambient,
 		bool p_dither,
 		bool p_shade,
 		bool p_smooth_normals,
@@ -195,12 +196,11 @@ void sprite_sample(
 	std::unordered_map<MaterialKey, int, MaterialKeyHash> material_ids;
 	std::unordered_map<CornerKey, CornerNormal, CornerKeyHash> corner_cache;
 	const int steps = p_ramp_steps;
-	const float ambient = p_ambient < 0.0f ? 0.0f : (p_ambient > 1.0f ? 1.0f : p_ambient);
-	float light[3] = { p_light[0], p_light[1], p_light[2] };
-	const float light_length = std::sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
+	float light_direction[3] = { p_light_direction[0], p_light_direction[1], p_light_direction[2] };
+	const float light_length = std::sqrt(light_direction[0] * light_direction[0] + light_direction[1] * light_direction[1] + light_direction[2] * light_direction[2]);
 	if (light_length > 0.00001f) {
 		for (int axis = 0; axis < 3; axis++) {
-			light[axis] /= light_length;
+			light_direction[axis] /= light_length;
 		}
 	}
 
@@ -449,23 +449,22 @@ void sprite_sample(
 									normal[2] = nz / length;
 								}
 							}
-							float factor = 1.0f;
-							const bool emissive = material[4] > 0.0f || material[5] > 0.0f || material[6] > 0.0f;
-							if (p_shade && !emissive) {
-								float lit = 0.5f * (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]) + 0.5f;
-								if (lit < 0.0f) {
-									lit = 0.0f;
-								} else if (lit > 1.0f) {
-									lit = 1.0f;
+							float level = 0.0f;
+							if (p_shade) {
+								float ndl = normal[0] * p_light_direction[0] + normal[1] * p_light_direction[1] + normal[2] * p_light_direction[2];
+								if (ndl < 0.0f) {
+									ndl = 0.0f;
+								} else if (ndl > 1.0f) {
+									ndl = 1.0f;
 								}
 								if (steps <= 0) {
-									factor = ambient + (1.0f - ambient) * lit;
+									level = ndl;
 								} else if (steps <= 1) {
-									factor = 1.0f;
+									level = 1.0f;
 								} else {
-									const float position = lit * (float)(steps - 1);
-									int32_t level = (int32_t)std::floor((double)position);
-									const float fraction = position - (float)level;
+									const float position = ndl * (float)(steps - 1);
+									int32_t step_index = (int32_t)std::floor((double)position);
+									const float fraction = position - (float)step_index;
 									float threshold = 0.5f;
 									if (p_dither) {
 										const int32_t pixel_x = (int32_t)(pixel % p_width);
@@ -473,21 +472,31 @@ void sprite_sample(
 										threshold = ((float)BAYER_4[pixel_y & 3][pixel_x & 3] + 0.5f) / 16.0f;
 									}
 									if (fraction > threshold) {
-										level += 1;
+										step_index += 1;
 									}
-									if (level > steps - 1) {
-										level = steps - 1;
+									if (step_index > steps - 1) {
+										step_index = steps - 1;
 									}
-									if (level < 0) {
-										level = 0;
+									if (step_index < 0) {
+										step_index = 0;
 									}
-									factor = ambient + (1.0f - ambient) * ((float)level / (float)(steps - 1));
+									level = (float)step_index / (float)(steps - 1);
 								}
 							}
 							uint8_t *target = r_out.rgba.data() + pixel * 4;
-							target[0] = to_byte(material[0] * factor);
-							target[1] = to_byte(material[1] * factor);
-							target[2] = to_byte(material[2] * factor);
+							for (int channel = 0; channel < 3; channel++) {
+								float value = material[channel];
+								if (p_shade) {
+									value = value * (p_ambient_color[channel] + p_light_color[channel] * level);
+								}
+								value += material[4 + channel];
+								if (value < 0.0f) {
+									value = 0.0f;
+								} else if (value > 1.0f) {
+									value = 1.0f;
+								}
+								target[channel] = to_byte(value);
+							}
 							target[3] = 255;
 							r_out.faces[(size_t)pixel] = face;
 							r_out.depths[(size_t)pixel] = (float)t;

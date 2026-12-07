@@ -28,7 +28,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 10;
+constexpr int LVE_NATIVE_VERSION = 11;
 
 namespace {
 
@@ -68,7 +68,7 @@ void LVENative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("region_polygons", "cells", "protected_points", "prepared_points", "prepared_counts", "prepared_units"), &LVENative::region_polygons);
 	ClassDB::bind_method(D_METHOD("build_surface", "padded_colors", "padded_ids", "materials", "occupied_planes", "face_ids", "smooth_normals"), &LVENative::build_surface);
 	ClassDB::bind_method(D_METHOD("build_outline", "locations", "grids", "cancel"), &LVENative::build_outline);
-	ClassDB::bind_method(D_METHOD("sprite_sample", "locations", "grids", "sparse_slots", "sparse_values", "materials", "face_keys", "face_rows", "bounds_position", "bounds_size", "rays", "origin_offset", "width", "height", "light", "ramp_steps", "ambient", "dither", "shade", "smooth_normals"), &LVENative::sprite_sample);
+	ClassDB::bind_method(D_METHOD("sprite_sample", "locations", "grids", "sparse_slots", "sparse_values", "materials", "face_keys", "face_rows", "bounds_position", "bounds_size", "rays", "origin_offset", "width", "height", "light_direction", "light_color", "ambient_color", "ramp_steps", "dither", "shade", "smooth_normals"), &LVENative::sprite_sample);
 	ClassDB::bind_method(D_METHOD("ray_voxel", "origin", "direction", "bounds", "locations", "grids", "sparse_slots", "sparse_values", "slice_axis", "slice_first", "slice_count"), &LVENative::ray_voxel);
 	ClassDB::bind_method(D_METHOD("search_region", "locations", "grids", "sparse_slots", "sparse_values", "materials", "seed", "target", "connected", "slice_axis", "slice_first", "slice_count", "mask", "cancel"), &LVENative::search_region);
 	ClassDB::bind_method(D_METHOD("spray_candidates", "center", "size", "min_chunk", "max_chunk", "row_masks", "selection_masks", "use_selection", "cancel"), &LVENative::spray_candidates);
@@ -510,7 +510,7 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	LVE_GUARD_END("build_outline", Array())
 }
 
-Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light, int p_ramp_steps, float p_ambient, bool p_dither, bool p_shade, bool p_smooth_normals) const {
+Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light_direction, const Vector3 &p_light_color, const Vector3 &p_ambient_color, int p_ramp_steps, bool p_dither, bool p_shade, bool p_smooth_normals) const {
 	LVE_GUARD_BEGIN("sprite_sample")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_width <= 0 || p_height <= 0) {
@@ -593,7 +593,9 @@ Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array 
 	const float bounds_position[3] = { p_bounds_position.x, p_bounds_position.y, p_bounds_position.z };
 	const float bounds_size[3] = { p_bounds_size.x, p_bounds_size.y, p_bounds_size.z };
 	const float origin_offset[3] = { p_origin_offset.x, p_origin_offset.y, p_origin_offset.z };
-	const float light[3] = { p_light.x, p_light.y, p_light.z };
+	const float light_direction[3] = { p_light_direction.x, p_light_direction.y, p_light_direction.z };
+	const float light_color[3] = { p_light_color.x, p_light_color.y, p_light_color.z };
+	const float ambient_color[3] = { p_ambient_color.x, p_ambient_color.y, p_ambient_color.z };
 
 	lve::SpriteResult sampled;
 	lve::sprite_sample(
@@ -606,9 +608,10 @@ Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array 
 			origin_offset,
 			p_width,
 			p_height,
-			light,
+			light_direction,
+			light_color,
+			ambient_color,
 			p_ramp_steps,
-			p_ambient,
 			p_dither,
 			p_shade,
 			p_smooth_normals,
