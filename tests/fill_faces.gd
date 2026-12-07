@@ -25,6 +25,10 @@ var _target := VoxelPicking.NONE
 var _elapsed_ms := 0
 var _started_ms := 0
 var _drag_pos := Vector2.ZERO
+var _top_cell := Vector3i.ZERO
+var _side_cell := Vector3i.ZERO
+var _press_pos := Vector2.ZERO
+var _side_pos := Vector2.INF
 
 
 func _ready() -> void:
@@ -43,6 +47,8 @@ func _ready() -> void:
 	test("a mixed 16 by 16 by 16 surface fills within the test timeout", _mixed_surface, "fill_face_mixed")
 	test("a click on a face starts a face fill", _click_face, "fill_face_click")
 	test("a drag after a face press stays a face fill", _drag_face, "fill_face_drag")
+	test("a drag onto another face seeds the new face", _drag_side_face, "fill_face_drag_side")
+	test("a click on a side face fills the side", _press_side_face, "fill_face_side_press")
 
 
 func before_test() -> void:
@@ -457,6 +463,57 @@ func _top_view() -> void:
 	camera_rig().center_on(frame.get_bounds())
 
 
+func _isometric_view() -> void:
+	camera_rig().is_orthogonal = true
+	camera_rig().set_view("isometric")
+	camera_rig().center_on(frame.get_bounds())
+
+
+func _face_plane_point(cell: Vector3i, face_index: int) -> Vector3:
+	var axis := face_index >> 1
+	var normal := Vector3.ZERO
+	normal[axis] = 1.0 if (face_index & 1) == 1 else -1.0
+	return Vector3(cell) + normal * 0.49
+
+
+func _aim_face_point(cell: Vector3i, face_index: int) -> Vector2:
+	var pos := camera_rig().unproject_position(_face_plane_point(cell, face_index))
+	var pick := aim(pos)
+	expect(pick.hit != VoxelPicking.NONE, "the face point hits a cell")
+	expect(pick.target == cell, "the face point hits its cell")
+	expect(VoxelFrame.face_index(pick.entry) == face_index, "the face point enters through its face")
+	return pos
+
+
+func _motion(pos: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = pos
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	viewport.push_input(event)
+
+
+func _plate_with_side_block() -> void:
+	var cells := {}
+	for z in range(0, 2):
+		for x in range(0, 2):
+			cells[Vector3i(x, 0, z)] = VoxelFrame.material(_gray)
+	for y in range(1, 3):
+		for z in range(0, 2):
+			for x in range(5, 7):
+				cells[Vector3i(x, y, z)] = VoxelFrame.material(_gray)
+	frame.set_cells(cells)
+	var red := VoxelFrame.material(_red)
+	for y in range(1, 3):
+		for z in range(0, 2):
+			for x in range(5, 7):
+				for index in VoxelFrame.FACE_SLOTS:
+					if index == _left and x == 5:
+						continue
+					frame.set_face_material(Vector3i(x, y, z), index, red)
+	State.document._bounds_dirty = true
+	sync_viewport()
+
+
 func _click(pos: Vector2) -> void:
 	var press := InputEventMouseButton.new()
 	press.button_index = MOUSE_BUTTON_LEFT
@@ -538,3 +595,55 @@ func _click_face() -> void:
 		expect(_cells_keep_material(_cells(0, 5, 0, 5)), "every cell keeps its full material")
 		expect(_face_count() == 96, "the click fills the whole plate shell")
 	)
+
+
+func _drag_side_face() -> void:
+	step("Given a gray plate and a raised block with a gray side", func():
+		_plate_with_side_block()
+		_isometric_view()
+		_top_cell = Vector3i(0, 0, 0)
+		_side_cell = Vector3i(5, 1, 0)
+		_press_pos = _aim_face_point(_top_cell, _up)
+		_side_pos = _aim_face_point(_side_cell, _left)
+		expect(frame.face_material(_side_cell, _left) == VoxelFrame.material(_gray), "the block side shares the plate material")
+		expect(frame.face_material(Vector3i(5, 2, 0), _up) == VoxelFrame.material(_red), "the block top holds another material")
+	)
+	step("When the user presses the plate top", func():
+		_press(_press_pos)
+	)
+	await _settle()
+	step("Then the press fills the plate top and leaves the block side", func():
+		expect(frame.face_material(_top_cell, _up) == VoxelFrame.material(_blue), "the press fills the plate top face")
+		expect(frame.face_material(_side_cell, _left) == VoxelFrame.material(_gray), "the press leaves the block side")
+	)
+	step("When the user drags to the block side", func():
+		_motion(_side_pos)
+		_release(_side_pos)
+	)
+	await _settle()
+	step("Then the drag fills the block side and leaves the block top", func():
+		expect(frame.face_material(_side_cell, _left) == VoxelFrame.material(_blue), "the drag fills the block side face")
+		expect(frame.face_material(Vector3i(5, 2, 1), _left) == VoxelFrame.material(_blue), "the drag fills the whole block side")
+		expect(frame.face_material(Vector3i(5, 2, 0), _up) == VoxelFrame.material(_red), "the drag leaves the block top material")
+		expect(_cells_keep_material(_box_cells(0, 1, 0, 0, 0, 1)), "the plate keeps its material")
+	)
+
+
+func _press_side_face() -> void:
+	step("Given a gray plate and a raised block with a gray side", func():
+		_plate_with_side_block()
+		_isometric_view()
+		_side_cell = Vector3i(5, 1, 0)
+		_side_pos = _aim_face_point(_side_cell, _left)
+	)
+	step("When the user clicks the block side", func():
+		_click(_side_pos)
+	)
+	await _settle()
+	step("Then the click fills the side face and leaves the plate top", func():
+		expect(frame.face_material(_side_cell, _left) == VoxelFrame.material(_blue), "the press fills the block side face")
+		expect(frame.face_material(Vector3i(5, 2, 1), _left) == VoxelFrame.material(_blue), "the press fills the whole block side")
+		expect(frame.face_material(Vector3i(5, 2, 0), _up) == VoxelFrame.material(_red), "the press leaves the block top material")
+		expect(frame.face_material(Vector3i(0, 0, 0), _up) == VoxelFrame.material(_gray), "the press leaves the plate top")
+	)
+
