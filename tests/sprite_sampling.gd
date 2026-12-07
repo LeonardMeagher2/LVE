@@ -31,6 +31,7 @@ func _ready() -> void:
 	test("a wall casts a shadow at its base", _shadow_wall_run, "shadow_wall")
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
 	test("a view-locked light keeps its shadow", _shadow_locked_run, "shadow_locked")
+	test("a shadow falls away from the light", _shadow_direction_run, "shadow_direction")
 
 
 func before_test() -> void:
@@ -584,6 +585,30 @@ func _shadow_wall_run() -> void:
 			return
 		expect(_black_pixels(plain.image).is_empty(), "the unshadowed ground is lit")
 		expect(not _black_pixels(shadowed.image).is_empty(), "the wall shadows the ground at its base")
+	)
+
+
+func _shadow_direction_run() -> void:
+	step("Given a wall on the low edge of a plate", func():
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), VoxelFrame.material(Color.WHITE))
+		for y in range(1, 4):
+			for z in 4:
+				State.document.set_cell(0, Vector3i(0, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var away := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var toward := _lighting(Vector3(-1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var lit: Dictionary = await _export("shadow_away", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": away})
+	var dark: Dictionary = await _export("shadow_toward", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": toward})
+	step("Then only a light beyond the wall shadows the plate", func():
+		expect(int(lit.error) == OK and int(dark.error) == OK, "both sheets export")
+		expect(lit.image != null and dark.image != null, "both sheets load")
+		if lit.image == null or dark.image == null:
+			return
+		expect(_black_pixels(lit.image).is_empty(), "a light away from the plate leaves the plate lit")
+		expect(not _black_pixels(dark.image).is_empty(), "a light beyond the wall shadows the plate")
 	)
 
 
