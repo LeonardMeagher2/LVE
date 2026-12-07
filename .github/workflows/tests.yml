@@ -12,8 +12,8 @@ concurrency:
 
 env:
   GODOT_VERSION: 4.7.2
-  EXCLUDE: clipboard_lifecycle,cut_and_delete,export_frame_anchor,floor_plane,mcp_server,sprite,sprite_normal
-  NATIVE_SCENES: surface_rendering planar_geometry terrain_tools spray export_atlas gif_export face_materials export_faces fill_faces
+  EXCLUDE: clipboard_lifecycle,cut_and_delete,export_frame_anchor,floor_plane,mcp_server,sprite_normal
+  NATIVE_SCENES: surface_rendering planar_geometry terrain_tools spray export_atlas gif_export face_materials export_faces fill_faces sprite_sampling
 
 jobs:
   linux:
