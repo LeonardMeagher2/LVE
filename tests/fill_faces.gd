@@ -49,6 +49,7 @@ func _ready() -> void:
 	test("a drag after a face press stays a face fill", _drag_face, "fill_face_drag")
 	test("a drag onto another face seeds the new face", _drag_side_face, "fill_face_drag_side")
 	test("a click on a side face fills the side", _press_side_face, "fill_face_side_press")
+	test("a drag to another face of one cell queues the new face", _same_cell_face, "fill_face_same_cell")
 
 
 func before_test() -> void:
@@ -645,4 +646,48 @@ func _press_side_face() -> void:
 		expect(frame.face_material(Vector3i(5, 2, 1), _left) == VoxelFrame.material(_blue), "the press fills the whole block side")
 		expect(frame.face_material(Vector3i(5, 2, 0), _up) == VoxelFrame.material(_red), "the press leaves the block top material")
 		expect(frame.face_material(Vector3i(0, 0, 0), _up) == VoxelFrame.material(_gray), "the press leaves the plate top")
+	)
+
+
+func _same_cell_face() -> void:
+	step("Given a single gray cell and an isometric face fill", func():
+		frame.clear()
+		frame.set_cell(Vector3i.ZERO, VoxelFrame.material(_gray))
+		State.document._bounds_dirty = true
+		sync_viewport()
+		_isometric_view()
+		_top_cell = Vector3i.ZERO
+		_side_cell = Vector3i.ZERO
+		_press_pos = _aim_face_point(_top_cell, _up)
+		_side_pos = _aim_face_point(_side_cell, _left)
+		expect(_top_cell == _side_cell, "the press and the drag use the same cell")
+		expect(State.undo_redo.get_history_count() == 0, "the history is empty")
+	)
+	step("When the user presses the top face", func():
+		_press(_press_pos)
+	)
+	await _settle()
+	step("Then the press fills the top face", func():
+		expect(frame.face_material(Vector3i.ZERO, _up) == VoxelFrame.material(_blue), "the press fills the top face")
+	)
+	step("When the user drags to the side face of the same cell", func():
+		_motion(_side_pos)
+	)
+	await _settle()
+	step("Then the drag queues the side face of the same cell", func():
+		expect(tool._queued_seeds.has(Vector4i(0, 0, 0, _left)), "the drag queues the side face of the same cell")
+		expect(frame.face_material(Vector3i.ZERO, _left) == VoxelFrame.material(_blue), "the side face holds the brush material")
+		expect(frame.face_material(Vector3i.ZERO, _up) == VoxelFrame.material(_blue), "the top face holds the brush material")
+		expect(frame.get_material(Vector3i.ZERO) == VoxelFrame.material(_gray), "the cell keeps its material")
+	)
+	step("When the user releases the brush", func():
+		_release(_side_pos)
+	)
+	await _settle()
+	step("Then the stroke keeps one undo step", func():
+		expect(State.undo_redo.get_history_count() == 1, "the drag adds no undo step")
+		State.undo_redo.undo()
+		expect(frame.get_material(Vector3i.ZERO) == VoxelFrame.material(_gray), "the undo keeps the cell")
+		expect(frame.face_material(Vector3i.ZERO, _up) == VoxelFrame.material(_gray), "the undo drops the top face")
+		expect(frame.face_material(Vector3i.ZERO, _left) == VoxelFrame.material(_gray), "the undo drops the side face")
 	)
