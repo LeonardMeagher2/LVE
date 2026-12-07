@@ -102,8 +102,11 @@ func _save_document_lighting() -> void:
 	var ambient_color: Color = settings.ambient_color
 	light_color.a = settings.energy
 	ambient_color.a = settings.ambient_energy
+	var basis: Basis = settings.basis
+	if not document_view:
+		basis = State.document.lighting_settings.get("basis", basis)
 	State.document.lighting_settings = {
-		"basis": settings.basis,
+		"basis": basis,
 		"color": light_color,
 		"ambient_color": ambient_color,
 		"shadows": settings.shadows,
@@ -115,6 +118,8 @@ func _save_document_lighting() -> void:
 
 
 func _restore_document_lighting() -> void:
+	if _light_dragging:
+		return
 	_light_dragging = false
 	var saved := State.document.lighting_settings
 	var settings := get_lighting_settings()
@@ -135,14 +140,22 @@ func _restore_document_lighting() -> void:
 	set_lighting_settings(settings)
 	_loading_document_lighting = false
 	_lighting_document = State.document
+	_apply_camera_lock()
 	_apply_shadow_range()
+
+func _apply_camera_lock() -> void:
+	if document_view or not %LockView.button_pressed:
+		return
+	$Light.basis = %CameraRig.basis * _view_light_basis
+	_update_light_handle()
 
 func _on_camera_view_changed() -> void:
 	_sync_field_of_view()
-	if document_view and %LockView.button_pressed:
+	if %LockView.button_pressed:
 		$Light.basis = %CameraRig.basis * _view_light_basis
 		_update_light_handle()
-		_save_document_lighting()
+		if document_view:
+			_save_document_lighting()
 	_apply_shadow_range()
 
 
@@ -361,7 +374,7 @@ func _on_ambient_color_changed(color: Color) -> void:
 
 
 func _on_lock_view_toggled(pressed: bool) -> void:
-	if pressed and document_view:
+	if pressed:
 		_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 	lighting_changed.emit()
 
@@ -474,7 +487,7 @@ func _handle_light_input(event: InputEvent) -> bool:
 		var current := _light_trackball_vector(event.position)
 		var drag_rotation := Quaternion(_light_trackball_start, current).normalized()
 		$Light.quaternion = (drag_rotation * _light_trackball_rotation).normalized()
-		if document_view and %LockView.button_pressed:
+		if %LockView.button_pressed:
 			_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 		_update_light_handle()
 		lighting_changed.emit()

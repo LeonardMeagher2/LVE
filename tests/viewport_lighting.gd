@@ -7,6 +7,8 @@ var _relative := Basis.IDENTITY
 var _unlocked := Basis.IDENTITY
 var _lighting_events := 0
 var _main_restores := 0
+var _drag_start := Vector2.ZERO
+var _drag_basis := Basis.IDENTITY
 
 
 func _ready() -> void:
@@ -14,7 +16,8 @@ func _ready() -> void:
 	test("the saved document lighting applies to a light and environment", _saved_lighting, "saved_lighting")
 	test("the light lock follows the camera and resets with the document", _lock_run)
 	test("a document load restores the locked light", _lock_load, "lock_load")
-	test("the export panel cannot change the shared lock basis", _export_lock, "export_lock")
+	test("the export preview locks the light to its view", _export_lock, "export_lock")
+	test("the light handle drags the light across many motions", _light_drag, "light_drag")
 	test("the shadow range covers the document bounds", _shadow_range, "shadow_range")
 	test("the export preview gets the shadow range", _export_shadow_range, "export_shadow_range")
 	test("the environment row owns the light widget and shading controls", _environment_run)
@@ -139,12 +142,14 @@ func _lock_load() -> void:
 
 func _export_lock() -> void:
 	var view_basis := Basis(Vector3.UP, 0.5)
+	var free_basis := Basis(Vector3.UP, 0.2)
 	var exporter: Node = plugin("ExportPlugin")
 	var export_scene: Node = exporter._model_scene
+	var export_light: DirectionalLight3D = export_scene.get_node("Light")
 	step("Given a document that stores a locked light", func():
 		_prepare()
 		State.document.lighting_settings = {
-			"basis": Basis(Vector3.UP, 0.2),
+			"basis": free_basis,
 			"color": Color(1, 1, 1, 1),
 			"ambient_color": Color(0, 0, 0, 1),
 			"shadows": false,
@@ -156,28 +161,61 @@ func _export_lock() -> void:
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._sync()
 	)
-	step("Then the export panel shows the lock and the stored basis", func():
+	step("Then the export preview locks the light to its own view", func():
 		expect(export_scene.get_node("%LockView").button_pressed, "the export lock box is checked")
 		expect(export_scene._view_light_basis.is_equal_approx(view_basis), "the export view basis matches the document")
+		expect(export_light.basis.is_equal_approx(exporter._model_camera.basis * view_basis), "the export light follows the preview")
 	)
 	step("When the export camera rotates and the export panel changes the light color", func():
 		exporter._model_camera._yaw += 0.4
 		exporter._model_camera._update()
 		export_scene.get_node("%LightColor").color_changed.emit(Color(0.4, 0.5, 1.0))
 	)
-	step("Then the editor keeps its lock and basis", func():
+	step("Then the preview keeps the lock and the document keeps its basis", func():
+		expect(export_light.basis.is_equal_approx(exporter._model_camera.basis * view_basis), "the export light follows the rotated preview")
 		expect(scene.get_node("%LockView").button_pressed, "the editor lock stays checked")
 		expect(scene._view_light_basis.is_equal_approx(view_basis), "the editor view basis stays")
 		expect(State.document.lighting_settings.view_basis.is_equal_approx(view_basis), "the document view basis stays")
+		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its free light basis")
 	)
 	step("When the export panel unlocks", func():
 		export_scene.get_node("%LockView").button_pressed = false
 	)
-	step("Then the document keeps the view basis", func():
+	step("Then the document keeps the view basis and the free light", func():
 		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
 		expect(State.document.lighting_settings.view_basis.is_equal_approx(view_basis), "the export lock keeps the stored basis")
+		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the export lock keeps the free light basis")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _light_drag() -> void:
+	step("Given the light widget on a known light", func():
+		_prepare()
+		scene.get_node("%LightToggle").button_pressed = true
+		light.basis = Basis(Vector3.UP, 0.3)
+		scene._update_light_handle()
+		var camera := camera_rig()
+		_drag_start = camera.unproject_position(scene.to_global(scene._light_center + light.basis.z * scene._light_orbit_radius))
+		scene._begin_light_drag(_drag_start, camera)
+	)
+	step("When the user moves the pointer once", func():
+		var motion := InputEventMouseMotion.new()
+		motion.position = _drag_start + Vector2(40.0, 0.0)
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		scene._handle_light_input(motion)
+		_drag_basis = light.basis
+	)
+	step("Then the drag keeps the pointer for the next motion", func():
+		expect(scene._light_dragging, "the drag keeps the pointer")
+		expect(not light.basis.is_equal_approx(Basis(Vector3.UP, 0.3)), "the first motion turns the light")
+		var motion := InputEventMouseMotion.new()
+		motion.position = _drag_start + Vector2(80.0, 0.0)
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		scene._handle_light_input(motion)
+		expect(not light.basis.is_equal_approx(_drag_basis), "the second motion turns the light")
+		expect(State.document.lighting_settings.basis.is_equal_approx(light.basis), "the document stores the drag")
+	)
 
 
 func _shadow_range() -> void:
