@@ -61,7 +61,7 @@ Each frame has these fields.
 | Key | Type | Contents |
 | --- | --- | --- |
 | `delay_ms` | Integer | Frame duration in milliseconds |
-| `voxels` | Untyped array | `[3, chunk_records]` |
+| `voxels` | Untyped array | `[4, chunk_records]` |
 
 Each material holds nine floats: color RGBA, emission RGB, metallic, and roughness.
 Palette entries and voxels use the same material layout.
@@ -71,7 +71,7 @@ Editing a swatch changes future strokes, not existing voxels.
 The palette controls use the voxel color multiplied by emission strength for emission RGB.
 Older independent emission RGB values remain stored until the color or emission strength changes.
 
-Each chunk record is `[location, materials, nodes]`.
+Each chunk record is `[location, materials, nodes, faces]`.
 
 - `location` is a `Vector3i` chunk coordinate.
 - Each chunk contains 16 × 16 × 16 voxel positions.
@@ -84,10 +84,18 @@ Each chunk record is `[location, materials, nodes]`.
 - Child index bits select X, Y, and Z offsets, in that order.
 - No node can subdivide a one-voxel region.
 - Every node must belong to the chunk tree.
+- `faces` is a `PackedInt32Array` of pairs.
+- Each pair holds a face key and a material index.
+- The face key is `slot * 6 + face`.
+- The slot is `x + 16 * (y + 16 * z)` in the chunk.
+- The face index is `axis * 2` for a negative face and `axis * 2 + 1` for a positive face.
+- A material index at a face must differ from the base material of its slot.
+- The loader also reads voxel storage version 3.
+- Version 3 records have no face list.
 
 The loader also reads document versions 1 and 2.
 Their color palettes receive black emission, metallic 0, and roughness 1.
-The loader also reads voxel storage versions 1 and 2.
+The loader also reads voxel storage versions 1, 2, and 3.
 Saving writes the current versions.
 
 Palette PNG export stores colors only.

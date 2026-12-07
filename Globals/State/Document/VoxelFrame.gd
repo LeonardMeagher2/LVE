@@ -18,13 +18,17 @@ const CHUNK_SIZE := 16
 
 const CHUNK_SHIFT := 4
 
-const STORAGE_VERSION := 3
+const STORAGE_VERSION := 4
 
-const STORAGE_RECORD_SIZE := 3
+const STORAGE_RECORD_SIZE := 4
+
+const VERSION_3_RECORD_SIZE := 3
 
 const VERSION_2_RECORD_SIZE := 5
 
 const VERSION_1_RECORD_SIZE := 3
+
+const FACE_SLOTS := 6
 
 
 const MATERIAL_STRIDE := 9
@@ -44,6 +48,13 @@ const DEFAULT_METALLIC := 0.0
 const DEFAULT_ROUGHNESS := 1.0
 
 const DIRECTIONS := [Vector3i.RIGHT, Vector3i.LEFT, Vector3i.UP, Vector3i.DOWN, Vector3i.BACK, Vector3i.FORWARD]
+
+
+static func face_index(direction: Vector3i) -> int:
+	var axis := direction.abs().max_axis_index()
+	if direction[axis] == 0:
+		return -1
+	return axis * 2 + (1 if direction[axis] > 0 else 0)
 
 
 static var _occupancy_lock := Mutex.new()
@@ -320,6 +331,8 @@ class Chunk extends RefCounted:
 
 	var shared_materials := false
 
+	var face_materials: Dictionary = {}
+
 	var serialized_record: Array = []
 
 	var positions_by_color: Dictionary = {}
@@ -480,6 +493,7 @@ class Chunk extends RefCounted:
 		chunk_copy.occupied_bounds = occupied_bounds
 		chunk_copy.bounds_dirty = bounds_dirty
 		chunk_copy.shared_materials = shared_materials
+		chunk_copy.face_materials = face_materials.duplicate()
 
 
 		VoxelFrame._occupancy_lock.lock()
@@ -494,6 +508,89 @@ class Chunk extends RefCounted:
 		if local_cell.x < 0 or local_cell.y < 0 or local_cell.z < 0 or local_cell.x >= VoxelFrame.CHUNK_SIZE or local_cell.y >= VoxelFrame.CHUNK_SIZE or local_cell.z >= VoxelFrame.CHUNK_SIZE:
 			return 0
 		return cell_id_at_slot(cell_slot(local_cell))
+
+
+	func face_key(cell_position: Vector3i, face: int) -> int:
+		return cell_slot(cell_position - origin()) * VoxelFrame.FACE_SLOTS + face
+
+
+	func face_material_id(cell_position: Vector3i, face: int) -> int:
+		var id: int = face_materials.get(face_key(cell_position, face), 0)
+		return id if id > 0 else material_id(cell_position)
+
+
+	func face_material(cell_position: Vector3i, face: int) -> PackedFloat32Array:
+		var id: int = face_materials.get(face_key(cell_position, face), 0)
+		if id > 0:
+			return materials.slice((id - 1) * MATERIAL_STRIDE, id * MATERIAL_STRIDE)
+		return get_material(cell_position)
+
+
+	func face_snapshot() -> PackedInt32Array:
+		if face_materials.is_empty():
+			return PackedInt32Array()
+		var snapshot := PackedInt32Array()
+		snapshot.resize(VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE * VoxelFrame.FACE_SLOTS)
+		for key: int in face_materials:
+			snapshot[key] = face_materials[key]
+		return snapshot
+
+
+	func set_face_material(cell_position: Vector3i, face: int, cell_material: PackedFloat32Array) -> void:
+		var base_id := material_id(cell_position)
+		if base_id == 0:
+			return
+		var key := face_key(cell_position, face)
+		if VoxelFrame.is_empty(cell_material):
+			face_materials.erase(key)
+			_refresh_shared_materials()
+			return
+		var override_id := _material_row(cell_material)
+		if override_id == base_id:
+			face_materials.erase(key)
+		else:
+			face_materials[key] = override_id
+		_refresh_shared_materials()
+
+
+	func clear_face_material(cell_position: Vector3i, face: int) -> void:
+		face_materials.erase(face_key(cell_position, face))
+		_refresh_shared_materials()
+
+
+	func clear_face_materials(cell_position: Vector3i) -> void:
+		var slot := cell_slot(cell_position - origin())
+		for face in VoxelFrame.FACE_SLOTS:
+			face_materials.erase(slot * VoxelFrame.FACE_SLOTS + face)
+		_refresh_shared_materials()
+
+
+	func _material_row(cell_material: PackedFloat32Array) -> int:
+		for id in range(1, materials.size() / MATERIAL_STRIDE + 1):
+			if _id_matches_material(id, cell_material):
+				return id
+		materials.append_array(cell_material)
+		return materials.size() / MATERIAL_STRIDE
+
+
+	func _refresh_shared_materials() -> void:
+		var usage := {}
+		if grid.is_empty():
+			for id in _sparse_values:
+				if id > 0:
+					usage[id] = int(usage.get(id, 0)) + 1
+		else:
+			for id in grid:
+				if id > 0:
+					usage[id] = int(usage.get(id, 0)) + 1
+		for id: int in face_materials.values():
+			if id > 0:
+				usage[id] = int(usage.get(id, 0)) + 1
+		shared_materials = false
+		for id in usage:
+			if usage[id] > 1:
+				shared_materials = true
+				return
 
 
 	func has(cell_position: Vector3i) -> bool:
@@ -517,8 +614,8 @@ class Chunk extends RefCounted:
 	func equals(other: Chunk) -> bool:
 		if occupied_count != other.occupied_count:
 			return false
-
-
+		if not _faces_equal(other):
+			return false
 		if grid.is_empty() and other.grid.is_empty():
 			if _sparse_slots == other._sparse_slots and _sparse_values == other._sparse_values and materials == other.materials:
 				return true
@@ -542,6 +639,23 @@ class Chunk extends RefCounted:
 		return true
 
 
+	func _faces_equal(other: Chunk) -> bool:
+		if face_materials.is_empty() and other.face_materials.is_empty():
+			return true
+		if face_materials.size() != other.face_materials.size():
+			return false
+		for key: int in face_materials:
+			if not other.face_materials.has(key):
+				return false
+			var slot := key / VoxelFrame.FACE_SLOTS
+			var local_cell := Vector3i(slot % VoxelFrame.CHUNK_SIZE, (slot / VoxelFrame.CHUNK_SIZE) % VoxelFrame.CHUNK_SIZE, slot / (VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE))
+			var cell_position := local_cell + origin()
+			var face := key % VoxelFrame.FACE_SLOTS
+			if face_material(cell_position, face) != other.face_material(cell_position, face):
+				return false
+		return true
+
+
 	func content_key() -> PackedInt64Array:
 		if _content_key_revision == voxel_revision and not _content_key.is_empty():
 			return _content_key
@@ -551,7 +665,17 @@ class Chunk extends RefCounted:
 			cells.resize(VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE * VoxelFrame.CHUNK_SIZE)
 			for index in _sparse_slots.size():
 				cells[_sparse_slots[index]] = _sparse_values[index]
-		_content_key = PackedInt64Array([hash(cells), hash(materials), occupied_count])
+		var face_hash := 0
+		if not face_materials.is_empty():
+			var faces := PackedInt64Array()
+			faces.resize(face_materials.size())
+			var index := 0
+			for key: int in face_materials:
+				faces[index] = key | (int(face_materials[key]) << 32)
+				index += 1
+			faces.sort()
+			face_hash = hash(faces)
+		_content_key = PackedInt64Array([hash(cells), hash(materials), face_hash, occupied_count])
 		_content_key_revision = voxel_revision
 		return _content_key
 
@@ -598,6 +722,8 @@ class Chunk extends RefCounted:
 		grid[slot] = 0
 		occupied_count -= 1
 		occupancy_revision += 1
+		for face in VoxelFrame.FACE_SLOTS:
+			face_materials.erase(slot * VoxelFrame.FACE_SLOTS + face)
 		if materials.size() > occupied_count * MATERIAL_STRIDE * 2:
 			_compact()
 
@@ -624,6 +750,11 @@ class Chunk extends RefCounted:
 			if id > 0 and not seen.has(id):
 				seen[id] = true
 				used_ids.append(id)
+		for key: int in face_materials:
+			var face_id: int = face_materials[key]
+			if face_id > 0 and not seen.has(face_id):
+				seen[face_id] = true
+				used_ids.append(face_id)
 		used_ids.sort()
 		var remap := PackedInt32Array()
 		remap.resize(materials.size() / MATERIAL_STRIDE + 1)
@@ -648,6 +779,18 @@ class Chunk extends RefCounted:
 			grid[slot] = remapped
 			if remapped > 0:
 				usage[remapped] += 1
+		var compacted_faces := {}
+		for key: int in face_materials:
+			var old_id: int = face_materials[key]
+			if old_id <= 0 or old_id >= remap.size():
+				continue
+			var remapped_id := remap[old_id]
+			var slot := key / VoxelFrame.FACE_SLOTS
+			var base := grid[slot]
+			if remapped_id <= 0 or remapped_id == base:
+				continue
+			compacted_faces[key] = remapped_id
+			usage[remapped_id] += 1
 		var shared := false
 		for id in range(1, usage.size()):
 			if usage[id] > 1:
@@ -655,6 +798,7 @@ class Chunk extends RefCounted:
 				break
 
 
+		face_materials = compacted_faces
 		materials = compacted
 		shared_materials = shared
 
@@ -843,6 +987,79 @@ func matches(cell_position: Vector3i, cell_material: PackedFloat32Array) -> bool
 	return chunk != null and chunk.matches(cell_position, cell_material)
 
 
+func writable_chunk(location: Vector3i) -> Chunk:
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null:
+		chunk = Chunk.new()
+		chunk.location = location
+		chunks[location] = chunk
+	elif _shared_chunks.has(location):
+		chunk = chunk.copy()
+		chunks[location] = chunk
+		_shared_chunks.erase(location)
+	return chunk
+
+
+func face_material_id(cell_position: Vector3i, face: int) -> int:
+	var chunk: Chunk = chunks.get(chunk_position(cell_position))
+	return chunk.face_material_id(cell_position, face) if chunk else 0
+
+
+func face_material(cell_position: Vector3i, face: int) -> PackedFloat32Array:
+	var chunk: Chunk = chunks.get(chunk_position(cell_position))
+	return chunk.face_material(cell_position, face) if chunk else material(Color.TRANSPARENT)
+
+
+func set_face_material(cell_position: Vector3i, face: int, cell_material: PackedFloat32Array) -> void:
+	if face < 0 or face >= FACE_SLOTS:
+		return
+	var location := chunk_position(cell_position)
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null or chunk.material_id(cell_position) == 0:
+		return
+	var key := chunk.face_key(cell_position, face)
+	if is_empty(cell_material) and not chunk.face_materials.has(key):
+		return
+	if chunk.face_material(cell_position, face) == cell_material:
+		return
+	var target := writable_chunk(location)
+	target.set_face_material(cell_position, face, cell_material)
+	target.voxel_revision += 1
+	target.serialized_record.clear()
+
+
+func clear_face_material(cell_position: Vector3i, face: int) -> void:
+	if face < 0 or face >= FACE_SLOTS:
+		return
+	var location := chunk_position(cell_position)
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null or not chunk.face_materials.has(chunk.face_key(cell_position, face)):
+		return
+	var target := writable_chunk(location)
+	target.clear_face_material(cell_position, face)
+	target.voxel_revision += 1
+	target.serialized_record.clear()
+
+
+func clear_face_materials(cell_position: Vector3i) -> void:
+	var location := chunk_position(cell_position)
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null:
+		return
+	var slot := Chunk.cell_slot(cell_position - chunk.origin())
+	var found := false
+	for face in FACE_SLOTS:
+		if chunk.face_materials.has(slot * FACE_SLOTS + face):
+			found = true
+			break
+	if not found:
+		return
+	var target := writable_chunk(location)
+	target.clear_face_materials(cell_position)
+	target.voxel_revision += 1
+	target.serialized_record.clear()
+
+
 func set_cell(cell_position: Vector3i, cell_material: PackedFloat32Array) -> void:
 	var chunk_location := chunk_position(cell_position)
 	var chunk: Chunk = chunks.get(chunk_location)
@@ -853,14 +1070,8 @@ func set_cell(cell_position: Vector3i, cell_material: PackedFloat32Array) -> voi
 			return
 	elif id > 0 and chunk.matches(cell_position, cell_material):
 		return
-	if chunk == null:
-		chunk = Chunk.new()
-		chunk.location = chunk_location
-		chunks[chunk_location] = chunk
-	elif _shared_chunks.has(chunk_location):
-		chunk = chunk.copy()
-		chunks[chunk_location] = chunk
-		_shared_chunks.erase(chunk_location)
+	if chunk == null or _shared_chunks.has(chunk_location):
+		chunk = writable_chunk(chunk_location)
 	if erased:
 		chunk.erase(cell_position)
 		if chunk.on_bounds(cell_position):
@@ -1226,7 +1437,27 @@ static func _encode_chunk(chunk: Chunk, chunk_location: Vector3i) -> Array:
 		cell_ids[slot] = material_id
 	var octree_nodes := PackedInt32Array()
 	_encode_region(cell_ids, Vector3i.ZERO, CHUNK_SIZE, octree_nodes)
-	return [chunk_location, material_table, octree_nodes]
+	var face_records := PackedInt32Array()
+	if not chunk.face_materials.is_empty():
+		var face_keys: Array = chunk.face_materials.keys()
+		face_keys.sort()
+		for key: int in face_keys:
+			var id: int = chunk.face_materials[key]
+			if id <= 0 or id * MATERIAL_STRIDE > chunk.materials.size():
+				continue
+			var face_material := chunk.materials.slice((id - 1) * MATERIAL_STRIDE, id * MATERIAL_STRIDE)
+			var slot := key / FACE_SLOTS
+			var base_id: int = cell_ids[slot] if slot < cell_ids.size() else 0
+			var material_id: int = material_ids.get(face_material, -1)
+			if material_id < 0:
+				material_id = material_table.size() / MATERIAL_STRIDE
+				material_ids[face_material] = material_id
+				material_table.append_array(face_material)
+			if material_id == base_id:
+				continue
+			face_records.append(key)
+			face_records.append(material_id)
+	return [chunk_location, material_table, octree_nodes, face_records]
 
 
 static func _encode_region(cell_value_ids: PackedInt32Array, region_origin: Vector3i, region_size: int, octree_nodes: PackedInt32Array) -> void:
@@ -1265,8 +1496,12 @@ func restore_storage(serialized_frame: Array) -> void:
 		var chunk := Chunk.new()
 		chunk.location = chunk_location
 		var chunk_origin := chunk_location * CHUNK_SIZE
-		var octree_nodes: PackedInt32Array = serialized_chunk[serialized_chunk.size() - 1]
-		if version == STORAGE_VERSION:
+		var octree_nodes: PackedInt32Array
+		if version >= 3:
+			octree_nodes = serialized_chunk[2]
+		else:
+			octree_nodes = serialized_chunk[serialized_chunk.size() - 1]
+		if version >= 3:
 			var material_table: PackedFloat32Array = serialized_chunk[1]
 
 
@@ -1278,10 +1513,19 @@ func restore_storage(serialized_frame: Array) -> void:
 			var usage := PackedInt32Array()
 			usage.resize(chunk.materials.size() / MATERIAL_STRIDE + 1)
 			_decode_materials(octree_nodes, [0], chunk_origin, CHUNK_SIZE, chunk, usage)
-			for material_id in range(1, usage.size()):
-				if usage[material_id] > 1:
-					chunk.shared_materials = true
-					break
+			var compacted_faces := false
+			if version >= 4:
+				var face_records: PackedInt32Array = serialized_chunk[3]
+				for index in range(0, face_records.size(), 2):
+					chunk.face_materials[face_records[index]] = face_records[index + 1]
+				if not face_records.is_empty():
+					chunk._compact()
+					compacted_faces = true
+			if not compacted_faces:
+				for material_id in range(1, usage.size()):
+					if usage[material_id] > 1:
+						chunk.shared_materials = true
+						break
 		else:
 			var emission_table := PackedColorArray()
 			var finish_table := PackedColorArray()
@@ -1326,7 +1570,7 @@ static func validate_storage(data: Variant, voxel_limit := MAX_STORED_VOXELS) ->
 			return -1
 		locations[location] = true
 		var value_count := -1
-		if version == STORAGE_VERSION:
+		if version >= 3:
 			var material_table: PackedFloat32Array = record[1]
 			if not _valid_material_values(material_table):
 				return -1
@@ -1343,13 +1587,32 @@ static func validate_storage(data: Variant, voxel_limit := MAX_STORED_VOXELS) ->
 				if not _valid_material_table(emission_table, finish_table):
 					return -1
 			value_count = color_table.size() * (emission_table.size() + 1)
-		var nodes: PackedInt32Array = record[record.size() - 1]
+		var nodes: PackedInt32Array = record[2] if version >= 4 else record[record.size() - 1]
 		if nodes.is_empty() or nodes.size() > 4681:
 			return -1
 		var cursor := [0]
 		var chunk_count := _validate_region(nodes, cursor, value_count, CHUNK_SIZE)
 		if chunk_count < 0 or cursor[0] != nodes.size():
 			return -1
+		if version >= 4:
+			var face_records: PackedInt32Array = record[3]
+			if face_records.size() % 2 != 0 or face_records.size() > CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE * FACE_SLOTS * 2:
+				return -1
+			if not face_records.is_empty():
+				var cell_ids := PackedInt32Array()
+				cell_ids.resize(CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE)
+				_decode_value_region(nodes, [0], Vector3i.ZERO, CHUNK_SIZE, cell_ids)
+				var seen_faces := {}
+				for index in range(0, face_records.size(), 2):
+					var key := face_records[index]
+					var material_id := face_records[index + 1]
+					if key < 0 or key >= CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE * FACE_SLOTS or seen_faces.has(key):
+						return -1
+					if material_id < 1 or material_id >= value_count:
+						return -1
+					if material_id == cell_ids[key / FACE_SLOTS]:
+						return -1
+					seen_faces[key] = true
 		occupied += chunk_count
 		if occupied > voxel_limit:
 			return -1
@@ -1357,10 +1620,12 @@ static func validate_storage(data: Variant, voxel_limit := MAX_STORED_VOXELS) ->
 
 
 static func _valid_record(record: Variant, version: int) -> bool:
-	var record_size := STORAGE_RECORD_SIZE if version == STORAGE_VERSION else (VERSION_2_RECORD_SIZE if version == 2 else VERSION_1_RECORD_SIZE)
+	var record_size := STORAGE_RECORD_SIZE if version >= 4 else (VERSION_3_RECORD_SIZE if version == 3 else (VERSION_2_RECORD_SIZE if version == 2 else VERSION_1_RECORD_SIZE))
 	if not record is Array or record.size() != record_size or not record[0] is Vector3i:
 		return false
-	if version == STORAGE_VERSION:
+	if version >= 4:
+		return record[1] is PackedFloat32Array and record[2] is PackedInt32Array and record[3] is PackedInt32Array
+	if version == 3:
 		return record[1] is PackedFloat32Array and record[2] is PackedInt32Array
 	if version == 2:
 		return record[1] is PackedColorArray and record[2] is PackedColorArray and record[3] is PackedColorArray and record[4] is PackedInt32Array
@@ -1445,6 +1710,26 @@ static func _decode_region(octree_nodes: PackedInt32Array, node_cursor: Array, c
 	for child_index in 8:
 		var child_offset := Vector3i(child_index & 1, (child_index >> 1) & 1, (child_index >> 2) & 1) * child_size
 		_decode_region(octree_nodes, node_cursor, color_table, emission_table, finish_table, region_origin + child_offset, child_size, chunk)
+
+
+static func _decode_value_region(octree_nodes: PackedInt32Array, node_cursor: Array, region_origin: Vector3i, region_size: int, cell_ids: PackedInt32Array) -> void:
+	var material_id := octree_nodes[node_cursor[0]]
+	node_cursor[0] += 1
+	if material_id == 0:
+		return
+	if material_id > 0:
+		var z_step := CHUNK_SIZE * CHUNK_SIZE
+		for z in range(region_origin.z, region_origin.z + region_size):
+			var z_base := z * z_step
+			for y in range(region_origin.y, region_origin.y + region_size):
+				var row_start := z_base + y * CHUNK_SIZE + region_origin.x
+				for x in region_size:
+					cell_ids[row_start + x] = material_id
+		return
+	var child_size := region_size >> 1
+	for child_index in 8:
+		var child_offset := Vector3i(child_index & 1, (child_index >> 1) & 1, (child_index >> 2) & 1) * child_size
+		_decode_value_region(octree_nodes, node_cursor, region_origin + child_offset, child_size, cell_ids)
 
 
 static func _decode_materials(octree_nodes: PackedInt32Array, node_cursor: Array, region_origin: Vector3i, region_size: int, chunk: Chunk, usage: PackedInt32Array) -> void:
