@@ -24,6 +24,7 @@ const SPRITE_OPTION_DEFAULTS := {
 	"outline_color": Color(0.0, 0.0, 0.0, 1.0),
 	"palette": false,
 	"palette_size": 32,
+	"use_view_lighting": true,
 }
 
 @onready var _menu_item := preload("./MenuBarItem.tscn").instantiate()
@@ -81,6 +82,7 @@ var _sheet_tag: AnimationTag
 var _model_frames: Array[VoxelFrame] = []
 var _model_step := 0
 var _result_message := ""
+var _applying_view_lighting := false
 
 
 func _ready() -> void:
@@ -148,6 +150,7 @@ func _ready() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Reset").pressed.connect(_reset_sprite_size)
 	_sheet_settings.get_node("StyleRow/Outline").toggled.connect(_on_outline_toggled)
+	_model.get_node("LightingRow/UseViewLighting").toggled.connect(_on_use_view_lighting_toggled)
 	_sheet_settings.get_node("TurntableRow/Turntable").toggled.connect(_sheet_settings_changed.unbind(1))
 	_controls.get_node("ExportRow/Metadata").toggled.connect(_save_export_settings.unbind(1))
 	_model.get_node("AnimationRow/Center").toggled.connect(_model_settings_changed.unbind(1))
@@ -185,6 +188,7 @@ func _save_export_settings() -> void:
 		"outline_color": _sprite_options.outline_color,
 		"palette": bool(_sprite_options.palette),
 		"palette_size": int(_sprite_options.palette_size),
+		"use_view_lighting": bool(_sprite_options.use_view_lighting),
 		"turntable": _sheet_settings.get_node("TurntableRow/Turntable").button_pressed,
 		"views": _sheet_settings.get_node("TurntableRow/Views").value,
 		"metadata": _controls.get_node("ExportRow/Metadata").button_pressed,
@@ -213,10 +217,11 @@ func _restore_export_settings() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(clampi(int(saved.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)), MIN_PIXELS_PER_VOXEL, MAX_PIXELS_PER_VOXEL))
 	_sprite_options = SPRITE_OPTION_DEFAULTS.duplicate()
 	_sprite_options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
-	for key in ["pixel_art", "ramp_steps", "dither", "outline", "outline_color", "palette", "palette_size"]:
+	for key in ["pixel_art", "ramp_steps", "dither", "outline", "outline_color", "palette", "palette_size", "use_view_lighting"]:
 		if saved.has(key):
 			_sprite_options[key] = saved[key]
 	_sheet_settings.get_node("StyleRow/Outline").set_pressed_no_signal(bool(_sprite_options.outline))
+	_model.get_node("LightingRow/UseViewLighting").set_pressed_no_signal(bool(_sprite_options.use_view_lighting))
 	_sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(saved.get("turntable", true))
 	_sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(saved.get("views", 8))
 	_controls.get_node("ExportRow/Metadata").set_pressed_no_signal(saved.get("metadata", false))
@@ -227,6 +232,7 @@ func _restore_export_settings() -> void:
 	_texture_button.set_pressed_no_signal(saved.get("textured", false))
 	var lighting: Dictionary = saved.get("lighting", _default_lighting)
 	_model_scene.set_lighting_settings(lighting)
+	_apply_model_lighting()
 	_pending_export_camera = saved.get("camera", {}).duplicate()
 	_model_camera._yaw = _pending_export_camera.get("yaw", _default_camera.yaw)
 	_model_camera._pitch = _pending_export_camera.get("pitch", _default_camera.pitch)
@@ -278,6 +284,7 @@ func current_export_settings() -> Dictionary:
 			"outline_color": options.outline_color,
 			"palette": bool(options.palette),
 			"palette_size": int(options.palette_size),
+			"use_view_lighting": bool(options.use_view_lighting),
 			"views": views,
 			"metadata": _controls.get_node("ExportRow/Metadata").button_pressed,
 			"normal": _light_button.button_pressed,
@@ -381,6 +388,77 @@ func _on_outline_toggled(pressed: bool) -> void:
 	_sheet_settings_changed()
 
 
+func _on_use_view_lighting_toggled(pressed: bool) -> void:
+	_sprite_options.use_view_lighting = pressed
+	if not pressed:
+		_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
+	_apply_model_lighting()
+	_sheet_settings_changed()
+
+
+func _view_lighting_source() -> Dictionary:
+	var document := State.document
+	if document != null and not document.lighting_settings.is_empty():
+		return document.lighting_settings
+	var scene: Node = context.viewport_scene if context != null else null
+	if scene != null and scene.has_method("get_lighting_settings"):
+		return scene.call("get_lighting_settings")
+	return document.lighting_settings if document != null else {}
+
+
+static func _normalized_lighting(source: Dictionary) -> Dictionary:
+	var color: Color = source.get("color", Color.WHITE)
+	var ambient: Color = source.get("ambient_color", Color.BLACK)
+	var energy := float(source.get("energy", color.a))
+	var ambient_energy := float(source.get("ambient_energy", ambient.a))
+	var basis: Basis = source.get("basis", Basis.IDENTITY)
+	var view_basis: Basis = source.get("view_basis", Basis.IDENTITY)
+	return {
+		"basis": basis,
+		"color": Color(color.r, color.g, color.b, 1.0),
+		"energy": energy,
+		"ambient_color": Color(ambient.r, ambient.g, ambient.b, 1.0),
+		"ambient_energy": ambient_energy,
+		"shadows": bool(source.get("shadows", false)),
+		"shaded": bool(source.get("shaded", true)),
+		"view_locked": bool(source.get("view_locked", false)),
+		"view_basis": view_basis,
+	}
+
+
+func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> Dictionary:
+	if bool(settings.get("use_view_lighting", true)):
+		var source_document: VoxelDocument = document if document != null else State.document
+		if source_document == State.document:
+			return _normalized_lighting(_view_lighting_source())
+		return _normalized_lighting(source_document.lighting_settings if source_document != null else {})
+	var tab_lighting: Dictionary = settings.get("lighting", {})
+	if tab_lighting.is_empty():
+		tab_lighting = _sheet_lighting()
+	return _normalized_lighting(tab_lighting)
+
+
+func _apply_model_lighting() -> void:
+	if not is_instance_valid(_model_scene):
+		return
+	if bool(_sprite_options.use_view_lighting):
+		_applying_view_lighting = true
+		_model_scene.set_lighting_settings(_normalized_lighting(_view_lighting_source()))
+		_applying_view_lighting = false
+		_sync_model_shading()
+	_sync_light_controls()
+
+
+func _sync_light_controls() -> void:
+	if not is_instance_valid(_model_scene):
+		return
+	var locked := bool(_sprite_options.use_view_lighting) or State.edit_busy()
+	for path in ["%LightColor", "%AmbientColor", "%Shadows", "%Shaded", "%LockView", "%Reset"]:
+		var control: Control = _model_scene.get_node_or_null(path)
+		if control != null:
+			control.disabled = locked
+
+
 func _view_count() -> int:
 	if not is_instance_valid(_sheet_settings):
 		return 1
@@ -481,6 +559,8 @@ func _sheet_lighting() -> Dictionary:
 
 
 func _on_model_lighting_changed() -> void:
+	if _applying_view_lighting:
+		return
 	_sync_model_shading()
 	_sheet_settings_changed()
 
@@ -547,6 +627,7 @@ func _refresh_model() -> void:
 	preview_document.edit_playing = was_playing
 	_show_model_frame()
 	_apply_export_camera()
+	_apply_model_lighting()
 	_on_preview_camera_changed()
 	_model_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
@@ -653,6 +734,8 @@ func _sync() -> void:
 	_model.get_node("AnimationRow/Center").disabled = busy
 	_model.get_node("AnimationRow/Tags").disabled = busy
 	_model.get_node("AnimationRow/Play").disabled = busy or _model_range().x == _model_range().y
+	_model.get_node("LightingRow/UseViewLighting").disabled = busy
+	_sync_light_controls()
 	_refresh_export_status()
 
 
@@ -973,7 +1056,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var tile: Vector2i = plan.tile
 	var timings: Dictionary = settings.get("timings", {})
 	var timing := settings.has("timings")
-	var lighting: Dictionary = settings.get("lighting", _sheet_lighting())
+	var lighting := _sprite_render_lighting(settings, document)
 	var light_color: Color = lighting.get("color", Color.WHITE)
 	var light_rgb := Vector3(light_color.r, light_color.g, light_color.b) * float(lighting.get("energy", 1.0))
 	var ambient: Color = lighting.get("ambient_color", Color.BLACK)
