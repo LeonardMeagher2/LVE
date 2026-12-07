@@ -339,11 +339,11 @@ flowchart TD
   UV --> DOC["GLTFExport.export_gltf writes GLTFDocument"]
 ```
 
-The blocky path passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
+The blocky path passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projection reads the face material of each quad. The chart bake reads the same face material for each texel. A face override changes the atlas color and not the geometry. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
 
 The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. The blocky path reaches that pass.
 
-When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by full material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
+When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by its face material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
 ### 5.2 GIF
 
