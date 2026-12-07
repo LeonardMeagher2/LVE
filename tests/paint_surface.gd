@@ -182,7 +182,7 @@ func _hover(pos: Vector2) -> void:
 
 
 func _wait_cursor() -> void:
-	var cursor: MeshInstance3D = _tool.get_node("Cursor")
+	var cursor: MeshInstance3D = _tool.get_node("FacePreview")
 	var deadline := Time.get_ticks_msec() + 10000
 	while (_tool._hover_job != null or not _tool.is_surface_preview_settled() or not cursor.is_settled()) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
@@ -289,9 +289,9 @@ func _preview() -> void:
 	)
 	await _wait_cursor()
 	step("Then the cursor shows the pressed face on the footprint cells", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _expected_world()), "the preview shows every footprint cell")
-		var cursor: MeshInstance3D = _tool.get_node("Cursor")
+		var cursor: MeshInstance3D = _tool.get_node("FacePreview")
 		expect(cursor.mesh is ArrayMesh, "the face preview uses per-cell geometry")
 	)
 	step("When the user clicks the previewed cells", func():
@@ -309,7 +309,7 @@ func _preview() -> void:
 	)
 	await _wait_cursor()
 	step("Then the preview narrows to the selected cell", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _cell_set([target])), "the preview shows only the selected cell")
 	)
 	step("When the user clicks the narrowed preview", func():
@@ -330,7 +330,7 @@ func _preview_move() -> void:
 	)
 	await _wait_cursor()
 	step("Then the center preview shows the top-face footprint", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _expected_world()), "the center preview matches the footprint")
 		expect(_shown.size() == 75, "the center footprint holds three brush layers")
 	)
@@ -341,7 +341,7 @@ func _preview_move() -> void:
 	)
 	await _wait_cursor()
 	step("Then the preview shows the clipped footprint", func():
-		var shown: Dictionary = _tool.get_node("Cursor").installed_cells()
+		var shown: Dictionary = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(shown, _expected_world()), "the moved preview shows the new footprint")
 		expect(shown.size() < 75, "the edge footprint drops the cells outside the block")
 		expect(not _same_set(shown, _shown), "the edge preview differs from the center preview")
@@ -366,7 +366,7 @@ func _symmetry() -> void:
 	)
 	await _wait_cursor()
 	step("Then the preview holds the source and the mirrored cell", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _cell_set([_mirror_source, Vector3i(-_mirror_source.x, _mirror_source.y, _mirror_source.z)])), "the preview keeps the source and the mirror")
 	)
 	step("When the user paints the source cell", func():
@@ -416,7 +416,7 @@ func _preview_worker() -> void:
 	await _wait_cursor()
 	step("Then the large preview expands on the worker", func():
 		expect(_tool.last_preview_inline == false, "the large preview left the inline path")
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _expected_world()), "the worker preview matches the footprint")
 	)
 	step("When the cursor moves while the worker is busy", func():
@@ -424,11 +424,11 @@ func _preview_worker() -> void:
 		_moved = _screen_pos_of(Vector3i(0, 12, 2))
 		_hover(_moved)
 		target = aim(_moved).target
-		expect(_same_set(_tool.get_node("Cursor").installed_cells(), old_world), "the old preview stays visible while the worker runs")
+		expect(_same_set(_tool.get_node("FacePreview").installed_cells(), old_world), "the old preview stays visible while the worker runs")
 	)
 	await _wait_cursor()
 	step("Then the worker preview replaces the old set", func():
-		_shown = _tool.get_node("Cursor").installed_cells()
+		_shown = _tool.get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _expected_world()), "the moved worker preview matches the footprint")
 	)
 	step("When the user paints the moved worker preview", func():

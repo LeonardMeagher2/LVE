@@ -2,7 +2,7 @@ extends "res://tests/test.gd"
 
 
 const STROKE_TOOL := preload("res://plugins/brush/StrokeTool.gd")
-const PAINT_TOOL := preload("res://plugins/paint/PaintBrushTool.gd")
+const FACE_PREVIEW := preload("res://plugins/paint/FacePreview.gd")
 const DitherMask := preload("res://Globals/State/Tools/DitherMask.gd")
 const NEIGHBORS := [
 	Vector3i.LEFT,
@@ -28,6 +28,7 @@ var mirror_face := -1
 var aim_pos := Vector2.ZERO
 var expected := PackedFloat32Array()
 var _tool: Node3D
+var _clear_preview_material: Material
 
 
 func _ready() -> void:
@@ -41,7 +42,10 @@ func _ready() -> void:
 	test("a face erase job clears the override", _paint_erase, "face_paint_erase")
 	test("a press on an empty cell writes no face", _paint_empty, "face_paint_empty")
 	test("a bulk erase clears the face of an emptied cell", _bulk_erase, "face_paint_bulk_erase")
-	test("the face preview shows the face and keeps the cell material", _face_preview, "face_preview")
+	test("the face preview shows only the pressed face and keeps the cell material", _face_preview, "face_preview")
+	test("the face preview grows with the brush diameter", _preview_quads, "face_preview_quads")
+	test("the face preview mirrors the pressed faces with symmetry", _preview_symmetry, "face_preview_symmetry")
+	test("the face preview uses a distinct clear material", _preview_clear, "face_preview_clear")
 	test("the clear face option clears the face and keeps the cell", _clear_face, "face_clear")
 	test("the dither face writes only the mask-selected cells", _dither_face, "face_dither")
 	test("the spray face writes the pressed face on the sampled cells", _spray_face, "face_spray")
@@ -150,13 +154,13 @@ func _top_view() -> void:
 
 
 func _wait_cursor() -> void:
-	var cursor: MeshInstance3D = _tool.get_node("Cursor")
+	var cursor: MeshInstance3D = _tool.get_node("FacePreview")
 	var deadline := Time.get_ticks_msec() + 10000
 	while (_tool._hover_job != null or not _tool.is_surface_preview_settled() or not cursor.is_settled()) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 	expect(_tool._hover_job == null, "the pattern job finished")
 	expect(_tool.is_surface_preview_settled(), "the preview job finished")
-	expect(cursor.is_settled(), "the cursor mesh finished")
+	expect(cursor.is_settled(), "the face preview finished")
 
 
 func _press(pos: Vector2) -> void:
@@ -398,6 +402,31 @@ func _bulk_erase() -> void:
 	)
 
 
+func _face_quad_faces(preview: MeshInstance3D) -> Array:
+	var arrays: Array = preview.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var faces: Array = []
+	var index := 0
+	while index < vertices.size():
+		var normal := normals[index]
+		var center := (vertices[index] + vertices[index + 1] + vertices[index + 2] + vertices[index + 3]) * 0.25
+		var axis := normal.abs().max_axis_index()
+		var facing := 1.0 if normal[axis] > 0.0 else -1.0
+		var cell := Vector3i(center.round())
+		cell[axis] = roundi(center[axis] - facing * (0.5 + FACE_PREVIEW.FACE_OFFSET))
+		faces.append([cell, axis * 2 + (1 if facing > 0.0 else 0)])
+		index += 4
+	return faces
+
+
+func _has_face(faces: Array, cell: Vector3i, face: int) -> bool:
+	for entry: Array in faces:
+		if entry[0] == cell and entry[1] == face:
+			return true
+	return false
+
+
 func _face_preview() -> void:
 	step("Given a face brush over the block center", func():
 		_settings.diameter = 1
@@ -405,29 +434,150 @@ func _face_preview() -> void:
 		_hover(center)
 	)
 	await _wait_cursor()
-	step("Then the preview shows the aimed cell and writes nothing", func():
-		var cursor: MeshInstance3D = _tool.get_node("Cursor")
-		expect(cursor.installed_cells().has(target), "the preview shows the aimed cell")
-		expect(cursor.mesh is ArrayMesh, "the face preview uses per-cell geometry")
-		expect(cursor.mesh.get_surface_count() > 0, "the face preview has a surface")
+	step("Then the preview shows only the aimed face and writes nothing", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		expect(preview.installed_cells().has(target), "the preview shows the aimed cell")
+		expect(preview.mesh is ArrayMesh, "the face preview uses a face mesh")
+		expect(preview.mesh.get_surface_count() == 1, "the face preview has one surface")
+		var arrays: Array = preview.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		expect(vertices.size() == 4, "the preview holds four vertices for one face")
+		expect(indices.size() == 6, "the preview holds two triangles for one face")
 		var frame := State.get_current_voxel_frame()
 		expect(frame.get_material(target) == VoxelFrame.material(_gray), "the preview writes no cell")
 		expect(_face_count(frame) == 0, "the preview writes no face")
 	)
-	step("Then the preview payload keeps the cell material and the pressed face", func():
-		var job := PAINT_TOOL.SurfacePreviewJob.new()
-		job.frame = State.get_current_voxel_frame()
-		job.context = State.drawing_context()
-		job.center = target
-		job.pattern = {Vector3i.ZERO: Color.TRANSPARENT}
-		job.face = face
-		job.material = State.current_material
-		job.run()
-		expect(job.payload != null, "the preview builds a payload")
-		expect(job.payload.faces.has(target), "the payload carries the pressed face")
-		expect(job.payload.faces[target][face] == State.current_material, "the pressed face holds the brush material")
-		expect(job.payload.spots[target] == VoxelFrame.material(_gray), "the preview base is the cell material")
+	step("Then the quad sits on the offset face plane with no cell body", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		var arrays: Array = preview.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var axis := face >> 1
+		var facing := 1.0 if (face & 1) == 1 else -1.0
+		var normal := Vector3.ZERO
+		normal[axis] = facing
+		var plane := float(target[axis]) + facing * (0.5 + FACE_PREVIEW.FACE_OFFSET)
+		var aligned := true
+		for index in vertices.size():
+			if normals[index].dot(normal) < 0.999:
+				aligned = false
+			if not is_equal_approx(vertices[index][axis], plane):
+				aligned = false
+		expect(aligned, "every quad vertex sits on the offset plane and faces outward")
+		var box: AABB = preview.mesh.get_aabb()
+		expect(is_zero_approx(box.size[axis]), "the quad has no thickness across the face")
+		expect(is_equal_approx(box.size[(axis + 1) % 3], 1.0), "the quad spans one cell across")
+		expect(is_equal_approx(box.size[(axis + 2) % 3], 1.0), "the quad spans one cell along")
 	)
+	step("Then the preview uses the brush material", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		var material := preview.material_override as StandardMaterial3D
+		expect(material != null, "the paint preview has a lit material")
+		expect(not preview.clear_display, "the paint preview is not a clear display")
+		expect(material.albedo_color.is_equal_approx(VoxelFrame.material_color(State.current_material)), "the face uses the brush colour")
+		expect(is_equal_approx(material.roughness, State.current_material[VoxelFrame.MATERIAL_ROUGHNESS]), "the face uses the brush roughness")
+	)
+
+
+func _preview_quads() -> void:
+	var narrow := 0
+	step("Given a diameter-1 face hover", func():
+		_settings.diameter = 1
+		_aim_center()
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the preview holds one quad", func():
+		narrow = _face_quad_faces(_tool.get_node("FacePreview")).size()
+		expect(narrow == 1, "the diameter-1 hover holds one quad")
+	)
+	step("When the user sets the diameter to 3", func():
+		_settings.diameter = 3
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the preview holds one quad per existing footprint cell", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		var faces := _face_quad_faces(preview)
+		var frame := State.get_current_voxel_frame()
+		var existing := 0
+		for offset: Vector3i in _settings.pattern():
+			if frame.has(target + offset):
+				existing += 1
+		expect(faces.size() > narrow, "the wider brush shows more quads")
+		expect(faces.size() == existing, "every existing footprint cell holds one quad")
+		for offset: Vector3i in _settings.pattern():
+			var cell := target + offset
+			if frame.has(cell):
+				expect(_has_face(faces, cell, face), "each footprint cell holds the pressed face")
+	)
+
+
+func _preview_symmetry() -> void:
+	step("Given X symmetry at the origin and a face brush", func():
+		_settings.diameter = 1
+		State.symmetry_axes = 1
+		State.symmetry_origin = Vector3.ZERO
+		var found := false
+		for candidate: Vector2 in [center, center + Vector2(140.0, 0.0), center + Vector2(0.0, 140.0), center + Vector2(140.0, 140.0)]:
+			if not _aim_at(candidate):
+				continue
+			mirror = _mirror_of(target, 1)
+			if mirror == target or not State.get_current_voxel_frame().has(mirror):
+				continue
+			mirror_face = VoxelFrame.mirror_face(face, 1)
+			aim_pos = candidate
+			found = true
+			break
+		expect(found, "the aim finds a source that its mirror does not cover")
+		_hover(aim_pos)
+	)
+	await _wait_cursor()
+	step("Then the preview holds the source quad and the mirrored quad", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		var faces := _face_quad_faces(preview)
+		expect(faces.size() == 2, "the preview holds two quads")
+		expect(preview.installed_cells().has(target), "the preview shows the source cell")
+		expect(preview.installed_cells().has(mirror), "the preview shows the mirrored cell")
+		expect(_has_face(faces, target, face), "the source quad sits on the pressed face")
+		expect(_has_face(faces, mirror, mirror_face), "the mirror quad sits on the mirrored face")
+		State.symmetry_axes = 0
+		State.symmetry_origin = State.DEFAULT_SYMMETRY_ORIGIN
+	)
+
+
+func _preview_clear() -> void:
+	step("Given the clear option and a face hover", func():
+		_settings.diameter = 1
+		_settings.clear_faces = true
+		_aim_center()
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the preview shows the clear material", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		var material := preview.material_override as StandardMaterial3D
+		expect(preview.clear_display, "the clear preview reports its clear state")
+		expect(material != null, "the clear preview has a material")
+		expect(material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED, "the clear face is unshaded")
+		expect(material.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA, "the clear face is translucent")
+		expect(material.albedo_color.a < 1.0, "the clear face shows the voxel behind it")
+		expect(_face_quad_faces(preview).size() == 1, "the clear preview holds the pressed face quad")
+		_clear_preview_material = material
+	)
+	step("When the user turns the clear option off", func():
+		_settings.clear_faces = false
+		_hover(center)
+	)
+	await _wait_cursor()
+	step("Then the paint preview uses a different material", func():
+		var preview: MeshInstance3D = _tool.get_node("FacePreview")
+		expect(not preview.clear_display, "the paint preview is not a clear display")
+		expect(preview.material_override != _clear_preview_material, "the paint face does not use the clear material")
+		expect((preview.material_override as StandardMaterial3D).shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED, "the paint face is lit")
+	)
+
 
 
 func _clear_face() -> void:
@@ -492,7 +642,7 @@ func _dither_face() -> void:
 	step("Then the cursor shows the face-selected cells", func():
 		var frame := State.get_current_voxel_frame()
 		var selected := DitherMask.filter_pattern(_settings.pattern(), target, 0.5, frame, target, face)
-		var shown: Dictionary = _tool.get_node("Cursor").installed_cells()
+		var shown: Dictionary = _tool.get_node("FacePreview").installed_cells()
 		expect(shown.size() == selected.size(), "the preview shows the face-selected cells")
 		for offset: Vector3i in selected:
 			expect(shown.has(target + offset), "the preview holds each selected cell")

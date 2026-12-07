@@ -142,7 +142,7 @@ func _set_option(control_name: String, value: float) -> void:
 
 func _wait_cursor() -> void:
 	var tool := active_tool_node("PaintPlugin")
-	var cursor: MeshInstance3D = tool.get_node("Cursor")
+	var cursor: MeshInstance3D = tool.get_node("FacePreview")
 	var deadline := Time.get_ticks_msec() + 5000
 	while (tool._hover_job != null or not cursor.is_settled()) and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
@@ -236,7 +236,7 @@ func _origin() -> void:
 	)
 	await _wait_cursor()
 	step("Then the hovered cell starts the preview pattern", func():
-		_shown = active_tool_node("PaintPlugin").get_node("Cursor").installed_cells()
+		_shown = active_tool_node("PaintPlugin").get_node("FacePreview").installed_cells()
 		expect(_shown.has(target), "the cursor cell has the first threshold")
 	)
 	step("When the user clicks the origin", func():
@@ -259,7 +259,7 @@ func _origin() -> void:
 	)
 	await _wait_cursor()
 	step("Then the new cursor cell starts a new preview pattern", func():
-		_shown = active_tool_node("PaintPlugin").get_node("Cursor").installed_cells()
+		_shown = active_tool_node("PaintPlugin").get_node("FacePreview").installed_cells()
 		expect(_shown.has(target), "the new stroke starts a new pattern")
 	)
 	step("When the user clicks the new origin", func():
@@ -277,7 +277,7 @@ func _preview() -> void:
 	)
 	await _wait_cursor()
 	step("Then the cursor shows the selected pressed faces", func():
-		_shown = active_tool_node("PaintPlugin").get_node("Cursor").installed_cells()
+		_shown = active_tool_node("PaintPlugin").get_node("FacePreview").installed_cells()
 		var expected := _expected(0.5)
 		expect(_same_set(_shown, expected), "the preview keeps half of the pressed faces")
 	)
@@ -294,7 +294,7 @@ func _preview() -> void:
 	)
 	await _wait_cursor()
 	step("Then the cursor shows the lower face share", func():
-		_shown = active_tool_node("PaintPlugin").get_node("Cursor").installed_cells()
+		_shown = active_tool_node("PaintPlugin").get_node("FacePreview").installed_cells()
 		expect(_same_set(_shown, _expected(0.25)), "the preview follows the density")
 	)
 	step("When the user clicks again", func():
@@ -321,7 +321,7 @@ func _preview_move() -> void:
 		face = VoxelFrame.face_index(pick.entry)
 		_move_pos = pos
 		_hover(pos)
-		var cursor: MeshInstance3D = active_tool_node("PaintPlugin").get_node("Cursor")
+		var cursor: MeshInstance3D = active_tool_node("PaintPlugin").get_node("FacePreview")
 		var expected := _expected(0.5)
 		expect(cursor.is_settled(), "the inline preview installs in the same input")
 		expect(_same_set(cursor.installed_cells(), expected), "the moved cursor shows the new pressed faces")
