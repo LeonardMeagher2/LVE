@@ -42,12 +42,12 @@ Close every Godot process before you run `scons`. The link replaces `bin/lve_nat
 4. Do not touch the scene tree, signals, or `ClassDB` from a worker thread. A stateless engine singleton is allowed off-thread when its method reads only its arguments. `Geometry2D` is the one current case. `triangulate_polygon_engine` in `native/src/lve_native.cpp` calls `Geometry2D::triangulate_polygon`, and `VoxelPlanarRegion._triangles` and `VoxelChartUVBake` call `Geometry2D` from group tasks too. In Godot 4.7 those methods are pure functions of their arguments and keep no state, but the documentation does not promise that. `register_types.cpp` calls `Geometry2D::get_singleton()` once on the main thread, so no worker task can race the lazy singleton binding.
 5. Keep bounds checks in debug builds. A bad native write must not stop the editor.
 6. Keep no GDScript twin of a kernel. A kernel is held by the behavioural scenes in [DEPENDENCIES.md](DEPENDENCIES.md). Give each new kernel a scene that checks the result a user sees.
-7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 10 now. A stale library then fails the version check instead of reading a wrong result.
+7. Bump `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` and `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` together when a binding changes. Both hold 11 now. A stale library then fails the version check instead of reading a wrong result.
 8. An exception must not cross the binding. Open each bound method with `LVE_GUARD_BEGIN` and close it with `LVE_GUARD_END` before the last brace. A caught exception pushes one error that names the method, and the method returns its failure shape.
 
 ## Load check
 
-The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 10. The editor needs version 10 or newer.
+The library is mandatory. `State._ready` calls `available()` before anything else. The guard pushes one error and quits with code 1 when the check fails. An older library also pushes the version error. `REQUIRED_VERSION` in `Globals/Native/Kernels.gd` and `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp` are 11. The editor needs version 11 or newer.
 
 The probe is not a startup test. A missing or old library stops the run in `State._ready` with exit code 1, before any scene runs. `tests/native_probe.gd` checks the version of a built library:
 
@@ -55,13 +55,13 @@ The probe is not a startup test. A missing or old library stops the run in `Stat
 godot --path . res://tests/native_probe.test.tscn
 ```
 
-It passes when the library reports version 10 or newer.
+It passes when the library reports version 11 or newer.
 
 ## Sprite sample
 
-`sprite_sample` in `native/src/core/sprite.cpp` marches one ray for each sprite pixel. It takes the packed frame chunks, the frame bounds, the ray array, and the shade settings. `PixelSprites` builds the rays in GDScript. The kernel returns six arrays: the RGBA bytes, the entry face, the depth, the material row, the material table, and the per-pixel normal.
+`sprite_sample` in `native/src/core/sprite.cpp` marches one ray for each sprite pixel. It takes the packed frame chunks, the frame bounds, the ray array, the light direction, the premultiplied light and ambient colours, and the shade settings. `PixelSprites` builds the rays in GDScript. The kernel returns six arrays: the RGBA bytes, the entry face, the depth, the material row, the material table, and the per-pixel normal.
 
-The kernel stops at the first cell whose material alpha is one. It reads a face override for the crossed face. It quantises the shade into `ramp_steps` steps from the ambient value to white, and it can dither between the two nearest steps. `tests/sprite_sampling.gd` holds the kernel.
+The kernel stops at the first cell whose material alpha is one. It reads a face override for the crossed face. It shades each channel as `albedo * (ambient + light * level) + emission`, where `level` is the clamped dot of the normal and the light direction, quantised into `ramp_steps` levels. A step of zero or less keeps the dot unquantised. It can dither between the two nearest steps. `tests/sprite_sampling.gd` holds the kernel.
 
 With `smooth_normals` true it uses the same corner rule as `VoxelSurface._corner_normal`. A corner sums `0.5 - offset` over the occupied cells of its 2 by 2 by 2 block and normalizes the sum. The kernel bilinearly blends the four corners of the struck face at the hit point, and it keeps a corner cache for the call. A zero corner falls back to the face normal. The returned normal drives both the shade and the normal sheet.
 
