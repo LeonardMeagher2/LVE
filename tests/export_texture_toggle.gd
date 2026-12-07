@@ -1,7 +1,6 @@
 extends "res://tests/test.gd"
 
 const EXPORT := preload("res://plugins/Export/GLTFExport.gd")
-const FIXTURE := preload("res://tests/helpers/marching_fixture.gd")
 const OUTPUT := "user://simple_texture_export.glb"
 var frame: VoxelFrame
 var job: RefCounted
@@ -11,7 +10,6 @@ var export_error := OK
 func _ready() -> void:
 	timeout = 30.0
 	test("blocky uses one palette texel per material", _palette_blocky, "palette_blocky")
-	test("low-poly uses the same one-texel palette", _palette_marching, "palette_marching")
 	test("the simple texture glTF keeps one palette image", _palette_gltf, "palette_gltf")
 
 
@@ -54,36 +52,9 @@ func _palette_blocky() -> void:
 	)
 
 
-func _palette_marching() -> void:
-	step("Given a sphere with four materials", func():
-		frame = FIXTURE.sphere_frame(3, 4)
-	)
-	step("When the export uses the simple texture", func():
-		job = EXPORT.ExportJob.new()
-		job.frames.append(frame)
-		job.mesh_style = 1
-		job.smooth_normals = true
-		job.textured = false
-		job.center_origin = false
-		job.run()
-	)
-	step("Then the frame splits by material and samples the same palette setup", func():
-		expect(job.error == OK, "the simple marching job completes")
-		var arrays: Array = job.frame_surfaces[0]
-		expect(arrays[Mesh.ARRAY_TEX_UV] is PackedVector2Array, "the marching frame carries palette UVs")
-		expect(arrays[Mesh.ARRAY_COLOR] == null, "the marching frame carries no vertex colors")
-		print("MEASURE palette_marching: patches=%d" % (job.shared_atlas.patches.size() if job.shared_atlas != null else -1))
-		expect(job.shared_atlas != null and job.shared_atlas.patches.size() == 4, "the palette holds one patch per material")
-		expect(job.shared_material != null and job.shared_material.albedo_texture != null, "the material samples the palette")
-		_assert_compact(arrays)
-		_assert_triangle_patches(arrays, job.shared_atlas)
-	)
-
-
 func _palette_gltf() -> void:
 	step("Given a two-color document", func():
 		State.document = VoxelDocument.new()
-		State.document.mesh_style = 0
 		frame = State.get_current_voxel_frame()
 		for z in 2:
 			for y in 2:

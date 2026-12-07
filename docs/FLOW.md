@@ -20,7 +20,7 @@ Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads
 | Fill and wand | `FillTool.handle_input`, `WandSelectTool.handle_input` | `search_region`, `apply_change_set`, `build_outline` |
 | Terrain drag | `TerrainTool.handle_input` | `terrain_sample_map`, `terrain_surface_batch`, `terrain_surface_along`, `terrain_collect_steps`, `terrain_build_steps`, `terrain_smooth_fields` |
 | Outline and picking | `SelectionPlugin._on_selection_changed`, `VoxelPicking.start_pick` | `build_outline`, `ray_voxel` |
-| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_marching`, `build_greedy`, all four simplifier kernels, `assign_uvs`, both `gif_*` kernels |
+| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_greedy`, `assign_uvs`, both `gif_*` kernels |
 | Undo and redo | `State.undo`, `State.redo` | none on the restore path |
 
 ---
@@ -92,10 +92,7 @@ flowchart TD
   US --> LS["VoxelRenderer._launch_surface"]:::perSample
   LS --> TASK["WorkerThreadPool.add_task"]
   TASK --> GB["VoxelMeshBuilder.run"]
-  TASK --> MB["VoxelMarchingMeshBuilder.run"]
   GB --> SNAP["LVENativeKernels.build_snapshot"]:::native
-  MB --> SMP["VoxelMarchingMeshBuilder._sample"]
-  SMP --> NM["LVENativeKernels.build_marching"]:::native
   SNAP --> SHAPE{"snapshot has five arrays"}
   SHAPE -- "no" --> EMPTY["VoxelMeshBuilder._clear_surface"]
   SHAPE -- "yes" --> TM{"texture_materials and a frame"}
@@ -104,24 +101,20 @@ flowchart TD
   NS --> KS["LVENativeKernels.build_surface"]:::native
   KS --> UVS["VoxelSurfaceUv._finish_uvs"]
   NG --> CACHE["VoxelRenderer._cache_surface"]
-  NM --> CACHE
   UVS --> CACHE
-  CACHE --> GATE["_consume_inflight and _group_ready"]
-  GATE --> INST["VoxelRenderer._install"]
+  CACHE --> INST["VoxelRenderer._install"]
   INST --> MI["MeshInstance3D"]
 ```
 
 The surface job runs on a worker thread. `_update_surfaces` reaps a finished task and caches its surface. A chunk that is not ready stays in `_pending_surface_keys` until a later pass.
 
-`_flush_updates` calls `VoxelFrame.crosstalk_chunks` for every changed cell. With marching on, the reach is `VoxelMarchingMeshBuilder.MESH_PADDING`. A cell within that reach of a chunk face asks for its own chunk and up to seven neighbors. A coalesced stroke could ask once per union of the affected chunks.
+`_flush_updates` calls `VoxelFrame.crosstalk_chunks` for every changed cell. A cell on a chunk face asks for its own chunk and the chunks that share that face. A coalesced stroke could ask once per union of the affected chunks.
 
 The renderer never clears `VoxelMeshBuilder.texture_materials`, so the viewport takes the `run_native` route and reaches `build_surface`. A blocky glTF export clears the flag and reaches `build_greedy` instead. `VoxelPreview` sets the flag for its solid preview from `use_material_atlas` only.
 
 `_signature` hashes the content of every neighbor chunk. `VoxelFrame.Chunk.content_key` hashes the 4096-entry grid, the material table and the occupied count. The hash is cached against `voxel_revision`. The first request after an edit pays for the chunk and its neighbors.
 
 `VoxelMeshBuilder.run` also stops early when the chunk is enclosed. The same path serves a failed `VoxelSurface.run_native` and a greedy result of the wrong shape. Each path calls `_clear_surface` and returns, so the last cached surface stays in place.
-
-`_group_ready` is the install gate. It runs only for the marching style. It holds a chunk surface back while a neighbor that shares a seam face has a pending surface. The neighbor surface is neither displayed nor cached. This keeps the seam consistent while chunks land out of order.
 
 ---
 
@@ -318,7 +311,7 @@ flowchart TD
 
 ## 5. Export
 
-Three exporters share the kernels. The GLTF path meshes each frame in C++ and then simplifies it. It has two mesh styles, and `State.document.mesh_style` selects one. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
+Three exporters share the kernels. The GLTF path builds a blocky mesh for each frame in C++ and projects it into an atlas. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
 
 The turntable count comes from the sheet settings. With the turntable off, `ExportPlugin._view_count` returns 1. With it on, `_view_count` clamps the count to `MIN_VIEWS` 2 through `MAX_VIEWS` 64. The sprite sheet and the GIF read `views` from the settings dictionary and reject only a count below 1.
 
@@ -329,32 +322,7 @@ flowchart TD
   classDef native fill:#123f63,stroke:#08283f,color:#ffffff
 
   IN["ExportPlugin.export_gltf_settings"] --> JOB["GLTFExport.ExportJob.run"]
-  JOB --> STYLE{"mesh_style == 1"}
-  STYLE -- "yes" --> CHUNK["GLTFExport.ExportJob._build_marching_chunks"]
-  STYLE -- "no" --> BLOCK["GLTFExport.ExportJob._build_blocky_mesh"]
-  CHUNK --> BCHUNK["GLTFExport.ExportJob._build_marching_chunk"]
-  BCHUNK --> BODY["GLTFExport.ExportJob._build_chunk_shape"]
-  BODY --> MB["VoxelMarchingMeshBuilder.run"]
-  MB --> NM["LVENativeKernels.build_marching"]:::native
-  MB --> SNAP["LVENativeKernels.build_snapshot"]:::native
-  CHUNK --> PREPM["GLTFExport.ExportJob._prepare_marching_frame"]
-  PREPM --> SIMP["GLTFExport.ExportJob._simplify_pending_frames"]
-  SIMP --> SIMPF["GLTFExport.ExportJob._simplify_marching"]
-  SIMPF --> DS["VoxelMeshSimplifier.dissolve_surface"]
-  DS --> KDS["LVENativeKernels.dissolve_surface"]:::native
-  SIMPF --> MP["VoxelMeshSimplifier.merge_planar_regions"]
-  MP --> KMP["LVENativeKernels.merge_planar_regions"]:::native
-  SIMPF --> DC["VoxelMeshSimplifier.dissolve_collinear"]
-  DC --> KDC["LVENativeKernels.dissolve_collinear"]:::native
-  SIMPF --> DP["VoxelMeshSimplifier.dissolve_coplanar"]
-  DP --> KDP["LVENativeKernels.dissolve_coplanar"]:::native
-  SIMP --> MERGE["GLTFExport.ExportJob._merge_marching_frame"]
-  MERGE --> PREP["GLTFExport.ExportJob._prepare_chart_frame"]
-  PREP --> CHJP["VoxelChartUVBake.prepare_job"]
-  CHJP --> BAKE["GLTFExport.ExportJob._bake_chart_frames"]
-  BAKE --> CHJB["VoxelChartUVBake.bake_chart_at"]
-  BAKE --> COMMIT["GLTFExport.ExportJob._commit_chart_frame"]
-  COMMIT --> CHJC["VoxelChartUVBake.commit_job"]
+  JOB --> BLOCK["GLTFExport.ExportJob._build_blocky_mesh"]
   BLOCK --> BCT["GLTFExport.ExportJob._build_blocky_chunk_task"]
   BCT --> BC["GLTFExport.ExportJob._build_blocky_chunk"]
   BC --> VMB["VoxelMeshBuilder.run"]
@@ -371,13 +339,11 @@ flowchart TD
   UV --> DOC["GLTFExport.export_gltf writes GLTFDocument"]
 ```
 
-Only the blocky style passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
+The blocky path passes through `_finish`. Its groups come from the pressed arrays of its mesh, and the blocky export projects them. The projected call passes no corner occupancy, so `_finish` walks the vertex loop in GDScript. `finish_surface` has no binding, and `build_surface` is its only caller.
 
-The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. Both styles reach that pass.
+The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs`. `VoxelSurfaceUv._finish_uvs` takes the local-UV branch only for a mesh that already carries `Mesh.ARRAY_TEX_UV2`. It has no per-patch loop for a missing kernel, so a failed call returns false and the surface is dropped. The blocky path reaches that pass.
 
-`_simplify_marching` calls the simplifier six times. The order is dissolve, planar merge, dissolve again, collinear, coplanar, collinear again. `plugins/Export/GLTFExport.gd` lines 697 to 742 hold the calls. Each call keeps its result only when the result holds five arrays. A failed kernel leaves the previous mesh in place. The method returns early unless the export uses smooth normals and the mesh has triangles. A flat export pays no simplify pass. `simplify.cpp` welds by position and material id, so the planar merge never joins two materials.
-
-When `textured` is false, which is the default, both styles use one atlas texel per material. The blocky path projects each plane by full material and adds a one-texel patch for each material. The marching path maps each chunk material to the same shared atlas. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
+When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by full material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
 ### 5.2 GIF
 
@@ -388,7 +354,6 @@ flowchart TD
   IN["ExportPlugin.export_gif_settings"] --> RS["ExportPlugin._sheet_render_settings"]
   RS --> RF["ExportPlugin._render_gif_frames"]
   RF --> VR["VoxelRenderer over a SubViewport"]
-  VR --> NM["LVENativeKernels.build_marching"]:::native
   VR --> IMG["viewport texture get_image"]
   IMG --> FIT["ExportPlugin._fit_frames"]
   FIT --> PAL["ExportPalette.adaptive_colors"]

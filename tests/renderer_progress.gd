@@ -487,7 +487,7 @@ func _forget_view_key(location: Vector3i) -> void:
 	var active: VoxelFrame = renderer._get_frame()
 	if active == null or not active.chunks.has(location):
 		return
-	var key := VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1, State.document.mesh_style)
+	var key := VoxelRenderer._signature(active, location, State.document.smooth_normals, -1, 0, 1)
 	if not VoxelRenderer._surface_cache.has(key):
 		return
 	var entry: Dictionary = VoxelRenderer._surface_cache[key]

@@ -36,6 +36,8 @@ The payload is an untyped dictionary with string keys.
 All document fields are required, except the workspace fields and `size`.
 Older version 3 files omit them.
 A missing `size` means no document bound.
+Older files can contain `mesh_style`.
+The loader ignores that key.
 
 | Key | Type | Contents |
 | --- | --- | --- |
@@ -43,7 +45,6 @@ A missing `size` means no document bound.
 | `frames` | Untyped array | Frame dictionaries |
 | `tags` | Untyped array | Animation tag dictionaries |
 | `smooth_normals` | Boolean | Model shading option |
-| `mesh_style` | Integer | Surface style. `0` uses axis-aligned blocks. `1` uses a low-poly marching-cubes surface. Optional. Older files use `0`. |
 | `lighting` | Untyped dictionary | Editor lighting settings |
 | `export` | Untyped dictionary | Export workspace settings |
 | `material` | `PackedFloat32Array` | Active nine-float material. Optional. |

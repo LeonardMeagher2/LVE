@@ -40,9 +40,7 @@ flowchart TD
   subgraph RENDER["Globals/Rendering and ui/Viewport"]
     VR["VoxelRenderer"]
     VMB["VoxelMeshBuilder"]
-    VMMB["VoxelMarchingMeshBuilder"]
     VSF["VoxelSurface"]
-    VSM["VoxelMeshSimplifier"]
     VPV["VoxelPreview"]
   end
 
@@ -52,10 +50,9 @@ flowchart TD
   subgraph CORE["native/src/core"]
     C1["change_set.cpp expand.cpp"]
     C2["greedy.cpp surface.cpp finish.cpp planar.cpp"]
-    C3["marching.cpp simplify.cpp"]
     C4["snapshot.cpp outline.cpp pick.cpp region.cpp spray.cpp"]
     C5["terrain.cpp gif.cpp"]
-    H1["chunk_coords.h seam.h vec_math.h dissolve_rule.h"]
+    H1["chunk_coords.h vec_math.h"]
   end
 
   GC["godot-cpp bindings"]
@@ -68,7 +65,6 @@ flowchart TD
   TT -->|"packed step arrays"| K
   SPI -->|"VoxelSelection reference"| VPV
   EPL -->|"VoxelFrame frames"| GLTF
-  GLTF -->|"mesh arrays"| VSM
 
   STG -->|"signals with Vector3i lists"| VR
   VF -->|"chunk Dictionary snapshot"| VR
@@ -79,15 +75,12 @@ flowchart TD
   VRS -->|"Array of PackedInt32Array grids"| K
   VPK -->|"Vector3 ray, AABB bounds"| K
   VMB -->|"PackedColorArray padded cells"| K
-  VMMB -->|"PackedByteArray occupancy"| K
   VSF -->|"PackedInt32Array group records"| K
-  VSM -->|"PackedVector3Array positions"| K
   VPV -->|"PackedInt32Array masks, Callable"| K
   VR -->|"mesh arrays, no kernel call"| VMB
-  VR -->|"mesh arrays, no kernel call"| VMMB
 
   K -->|"Array of Packed arrays, Callable"| B
-  K -.->|"requires native_version 5"| B
+  K -.->|"requires native_version 6"| B
   B -->|"Ptr into packed arrays, std vector"| CORE
   B -->|"PackedXArray, Variant, Callable"| GC
   GC -->|"class registration, engine calls"| ENG
@@ -97,7 +90,7 @@ flowchart TD
 
 The core kernels hold no Godot type. `native/src/core/*.cpp` includes only `vector`, `cstdint`, `cstring`, `cmath`, `algorithm`, `unordered_map`, `unordered_set`, `map`, `array`, `limits`, `utility`, `cstddef`, and its own headers. No file under `native/src/core/` includes `godot_cpp/`. The files outside that folder do: `lve_native.cpp`, `lve_native.h`, `register_types.cpp` and `register_types.h`.
 
-The renderer depends on the mesh builders, not on `Kernels.gd`. `VoxelRenderer._launch_surface` builds a `VoxelMeshBuilder` or a `VoxelMarchingMeshBuilder` and starts it on `WorkerThreadPool`. The builder is the last GDScript object before the kernel.
+The renderer depends on the mesh builder, not on `Kernels.gd`. `VoxelRenderer._launch_surface` builds a `VoxelMeshBuilder` and starts it on `WorkerThreadPool`. The builder is the last GDScript object before the kernel.
 
 `VoxelSurface` depends on `VoxelAtlas` for the patch layout. `run_native` sends the padded cell arrays to `build_surface` and then finishes the UVs. `build_projected` builds the blocky export surface through `_finish`, which walks the groups in GDScript. The region path, `VoxelSurfaceCleanup._native_polygons`, has no GDScript body, so a missing kernel gives no polygon. `_group_loops` returns the `planar_loops` result only. `_group_polygons` sends a unit-loop group to `VoxelPlanarRegion.triangulate` and every other group to `region_polygons`. The unit-loop group stays in GDScript because the triangulator reuses the prepared loops, and the native call would copy them in and slice each polygon out. `planar_geometry` holds both region kernels.
 
@@ -111,7 +104,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 5. The binding reports `LVE_NATIVE_VERSION`, which is 5 at `native/src/lve_native.cpp` line 29. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
+`Globals/Native/Kernels.gd` line 6 requires native version 6. The binding reports `LVE_NATIVE_VERSION`, which is 6 at `native/src/lve_native.cpp` line 32. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 
@@ -173,10 +166,8 @@ flowchart LR
     NU["VoxelSurfaceUv._native_uvs"]
     NP["VoxelSurfaceCleanup._native_polygons"]
     NL["VoxelSurfaceCleanup planar loops"]
-    NM["VoxelMarchingMeshBuilder._native_surface"]
   end
   subgraph EXPO["export path"]
-    SIM["VoxelMeshSimplifier four kernels"]
     GIF["GifEncoder"]
   end
   subgraph PROBE["probe"]
@@ -189,23 +180,14 @@ flowchart LR
   NU -->|"4 args"| AUV["assign_uvs: 4 -> PackedVector2Array"]
   NP -->|"5 args"| RPO["region_polygons: 5 -> 6 points, indices, 4 offset tables"]
   NL -->|"1 arg"| PLO["planar_loops: 1 -> 2 points, counts"]
-  NM -->|"11 args"| BMA["build_marching: 11 -> 7 positions, normals, colors, indices, vertex materials, material table, dissolve edges"]
-  SIM -->|"8 args"| DSU["dissolve_surface: 8 -> 5"]
-  SIM -->|"7 args"| MPR["merge_planar_regions: 7 -> 5"]
-  SIM -->|"7 args"| DCL["dissolve_collinear: 7 -> 5"]
-  SIM -->|"7 args"| DCP["dissolve_coplanar: 7 -> 5"]
   GIF -->|"2 args"| GLZ["gif_lzw_encode: 2 -> PackedByteArray"]
   GIF -->|"5 args"| GID["gif_index_image: 5 -> PackedByteArray"]
   CV -->|"1 arg"| CNT["count_values: 1 -> int"]
 ```
 
-The simplifier kernels share one result shape. All four return positions, normals, colors, indices and materials in that order. `native/src/lve_native.cpp` writes that shape three times. The first is inline in `dissolve_surface` at lines 1676 to 1680. The second is inline in `merge_planar_regions` at lines 1734 to 1738. The third is the `simplify_output` helper at lines 1772 to 1776. `dissolve_collinear` and `dissolve_coplanar` use the helper. `VoxelMeshSimplifier` checks that a result holds five slots and returns it. It does not index a slot.
-
 `build_surface` returns 6 slots. `VoxelSurface.run_native` stores slot 3 in `Mesh.ARRAY_TEX_UV` as patch ids, and `_finish_uvs` replaces them with the `assign_uvs` output.
 
-`finish_surface` has no binding. `build_surface` is its only caller, at `native/src/lve_native.cpp` line 1807.
-
-`build_marching` returns 7 slots. The constant first slot is gone, so `VoxelMarchingMeshBuilder._native_surface` starts at `result[0]`. It reads slots 0 to 5, and slot 6, the dissolve edge list, only when `trace_native_edges` is set.
+`finish_surface` has no binding. `build_surface` is its only caller.
 
 ---
 
@@ -224,8 +206,7 @@ flowchart TD
   subgraph MESH["mesh and export scenes"]
     MRP["mesher_read_parity"]
     PGE["planar_geometry"]
-    MSC["marching_snapshot, marching_mesh, marching_chunks, marching_material, marching_dissolve, marching_bridge"]
-    EXP["export_atlas, export_low_poly, export_simplification, export_smooth_meshing, export_vertex_welding, gltf_export"]
+    EXP["export_atlas, export_vertex_welding, gltf_export"]
     GEX["gif_export"]
   end
   subgraph FIELD["terrain and probe scenes"]
@@ -241,10 +222,8 @@ flowchart TD
     K5["ray_voxel"]
     K6["build_snapshot, build_greedy"]
     K7["build_surface"]
-    K8["build_marching"]
     K9["planar_loops"]
     K10["region_polygons"]
-    K11["dissolve_surface, merge_planar_regions, dissolve_collinear, dissolve_coplanar"]
     K12["assign_uvs"]
     K13["gif_index_image, gif_lzw_encode"]
     K14["spray_candidates"]
@@ -257,7 +236,6 @@ flowchart TD
   subgraph BENCH["tests/benchmarks"]
     SW["stroke_write"]
     MSP["mesher_phases"]
-    MSU["marching_surface"]
     MPI["mesh_parallel"]
     TLC["terrain_latency"]
     SLC["spray_cost"]
@@ -273,10 +251,7 @@ flowchart TD
   MRP -->|"textured patches and UV invariants"| K7
   PGE -->|"exact cell coverage on every mask"| K9
   PGE -->|"exact cell coverage on every fixture"| K10
-  MSC -->|"watertight mesh, dissolve, atlas, chunks"| K8
-  EXP -->|"export geometry and atlas look"| K8
-  EXP -->|"simplified export mesh"| K11
-  EXP -->|"one UV per vertex"| K12
+  EXP -->|"atlas look and one UV per vertex"| K12
   GEX -->|"index stream and whole file"| K13
   SPC -->|"distinct exposed cells at every width"| K14
   TER -->|"anchored surfaces on a rough fixture"| K15
@@ -290,7 +265,6 @@ flowchart TD
   SW --> K2
   MSP --> K6
   MSP --> K7
-  MSU --> K8
   MPI --> K6
   MPI --> K7
   TLC --> K16
@@ -303,7 +277,7 @@ The scenes keep their names and now assert behaviour. Each scene checks a proper
 
 `erase_parity` erases eleven fixtures through a selection mask. It checks the surviving cells, the erased cells, the chunk set, a mixed batch, a cancellation, a document round trip and undo. `paint_strokes` builds a bulk brush stamp. `region_search_parity` checks connected and disconnected membership, the seed contract, a barrier split, the slice band, the batch cursor and both tool workflows. `outline_parity` checks the lattice, the axis alignment, the segment counts, determinism and the preview cache. The pick scenes check the hit cell and the entry face.
 
-`mesher_read_parity` checks whole quads, the half-integer lattice, unit smooth normals, axis-aligned flat normals, the index range, enclosure and a translucent cell. Its second case checks the textured patch ids, UVs, normals and atlas. `planar_geometry` checks exact cell coverage through the native loops and through the native polygons on every mask and edge fixture. The marching scenes check the bridge, the chunk ownership, the dissolve, the atlas patch and the snapshot hash. The export scenes check the simplified mesh, the atlas look and one UV per vertex. `gif_export` checks the index stream and the whole file.
+`mesher_read_parity` checks whole quads, the half-integer lattice, unit smooth normals, axis-aligned flat normals, the index range, enclosure and a translucent cell. Its second case checks the textured patch ids, UVs, normals and atlas. `planar_geometry` checks exact cell coverage through the native loops and through the native polygons on every mask and edge fixture. The export scenes check the atlas look and one UV per vertex. `gif_export` checks the index stream and the whole file.
 
 `terrain_normals` checks that each returned cell is occupied and open toward its normal, that the smooth weights stay inside their context, and that the sample map anchors a live surface and rejects a buried one. `terrain_tools` runs the Build steps and the first stroke on an empty floor. `native_probe` checks that the library loads and reads packed arrays.
 
@@ -334,44 +308,28 @@ No workflow runs the suite. `.github/workflows/build-presets.yml` builds the nat
 ```mermaid
 flowchart TD
   subgraph CPP["inside native/src/core"]
-    D1["dissolve_rule.h:15-27 dissolve constants"]
-    D2["dissolve_rule.h:135 fan_cut, :316 fan_triangulate"]
-    M3["marching.cpp:693-706 dissolve state"]
-    S3["simplify.cpp:1137 dissolve_straight"]
-    S4["simplify.cpp:1253 dissolve_flat_faces"]
     U1["surface.cpp:183 append_unit_square"]
     U2["planar.cpp:757 unit_faces"]
     U3["planar.cpp:774 unit_square_faces"]
     HC["chunk_coords.h:18 chunk_coordinate"]
     T1["terrain.cpp:34 chunk_coordinate"]
     F1["finish.cpp:112 finish_surface"]
-    L1["lve_native.cpp:1807 build_surface calls finish_surface"]
+    L1["lve_native.cpp build_surface calls finish_surface"]
   end
 
   subgraph GD["GDScript copies"]
-    G1["VoxelMarchingMeshBuilder.gd:52-58 dissolve constants"]
-    G7["VoxelMeshSimplifier.gd:4-6 three constants"]
     G6["VoxelSurfaceCleanup.gd:16 unit-loop groups use REGION"]
   end
 
-  D1 -.->|"seven of the thirteen"| G1
-  D1 -.->|"three of them"| G7
-  M3 -.->|"fan gate and walk"| D2
-  S3 -.->|"scalar gates"| D2
-  S4 -.->|"scalar gates"| D2
   F1 --> L1
   U1 -.->|"same quad, other winding"| U2
   U1 -.->|"same quad, other winding"| U3
   T1 -.->|"a second copy with a literal shift of 4"| HC
 ```
 
-`marching.cpp` and `simplify.cpp` used to carry a private copy of the same small vector library. Both now include `native/src/core/vec_math.h`, which holds `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key` and `clampd`. `planar.h` includes the same header, so `surface.cpp` and `planar.cpp` see one `Vec2`.
+`vec_math.h` holds `Vec2`, `Vec3`, `Vec3i`, `Col`, the arithmetic operators, `dot`, `cross`, `length`, `normalized`, `position_key` and `clampd`. `planar.h` includes the same header, so `surface.cpp` and `planar.cpp` see one `Vec2`.
 
 `round_half_away` lives in `native/src/core/rounding.h`. `surface.cpp` called the same rule `round_double`, and `finish.cpp` re-implemented it with a truncate and a compare. Both now call the one helper.
-
-`marching.cpp` and `simplify.cpp` both remove vertices to flatten a surface. The rule and the fan triangulator now live in `native/src/core/dissolve_rule.h`. `fan_cut` at line 135 answers whether an ear can be cut. `fan_triangulate` at line 316 runs the ear walk and the closest-apex fan. The scalar gates serve both files. The vertex queue walk stays duplicated. `marching.cpp:2834` `dissolve_smooth_vertices` walks a `Surfaces` and reports its edge set. The simplifier walks a `Mesh` in `Dissolver.run` with its own compaction. Merging the loop means merging the mesh types. `marching.cpp` keeps its state in the members at 693 to 706. `simplify.cpp` has `dissolve_straight` at 1137 and `dissolve_flat_faces` at 1253.
-
-`dissolve_rule.h` holds thirteen constants at lines 15 to 27. `VoxelMarchingMeshBuilder.gd` lines 52 to 58 restate seven of them, and only `DISSOLVE_LINK_LIMIT` is read, at line 98. `VoxelMeshSimplifier.gd` lines 4 to 6 hold a third copy of three of them, and all three are read.
 
 A unit square polygon uses two index orders. `unit_square.h` holds `3,0,1,1,2,3`. `append_unit_square_order` serves three sites: `append_unit_square` in `surface.cpp`, and `triangles` and `unit_square_faces` in `planar.cpp`. `unit_faces` in `planar.cpp` keeps `0,1,2,0,2,3`, which is the other diagonal. The two orders describe the same quad, and the second one cannot move to the helper without changing the mesh.
 
@@ -408,16 +366,13 @@ Section 3 lists the deleted goldens and references. A row whose proof named one 
 
 ### 5.2 Open targets
 
-| Id | Target | Evidence | Change | Proof | Risk |
-| --- | --- | --- | --- | --- | --- |
-| 16 | The vertex queue walk is duplicated. The rule and the fan triangulator are shared, the loop is not | `marching.cpp:2834` `dissolve_smooth_vertices` walks a `Surfaces`, `simplify.cpp:49` `Dissolver.run` walks a `Mesh` with its own compaction | One walk behind a mesh adapter | `marching_dissolve`, `export_simplification` | High. Moving the state machine is the visual quality path |
+No open target remains after the low-poly removal.
 
 ### 5.3 Considered and dropped
 
 - The surface key is already content based and cached. `Chunk.content_key` returns its stored value while `voxel_revision` holds, so `_signature` pays one cache hit per neighbor, not a 4096-cell hash. A revision stamp would not remove that call.
 - The mask and sample sizes are two values, and `probe()` reads the library version on every call. A shared header would not prevent a stale library, which is the real failure.
 - The projected blocky export keeps its own GDScript vertex loop in `VoxelSurface._finish`. That loop is not a copy of `finish_surface`, because the projected path uses the group index as the patch and appends no patch ids, which the native result cannot express without an atlas patch.
-- The six unused GDScript dissolve constants need a delete, not a unification. Six of the seven in `VoxelMarchingMeshBuilder.gd` are never read.
 - The cached `available()` check costs one branch after the first call. No measurement shows it matters.
 - Id 6 is dropped. The test-only availability switch is gone from `Kernels.gd`, and `tests/native_fallbacks` is deleted with the GDScript bodies. The library is mandatory, so no body runs without it.
 - R6 is dropped. The golden capture and the seven fixtures are deleted with the set.

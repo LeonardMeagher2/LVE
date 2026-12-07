@@ -23,13 +23,6 @@ func _run() -> void:
 		expect(welded[Mesh.ARRAY_INDEX][1] == welded[Mesh.ARRAY_INDEX][8], "both quads reference the same upper seam vertex")
 		expect(welded[Mesh.ARRAY_INDEX][4] == welded[Mesh.ARRAY_INDEX][6], "both quads reference the same lower seam vertex")
 	)
-	step("When the welded quads are simplified", func():
-		welded = export_job._simplify_frame(welded, 0)
-	)
-	step("Then simplification can merge the indexed surface", func():
-		expect(welded[Mesh.ARRAY_INDEX].size() == 6, "the surface becomes one quad")
-		expect(welded[Mesh.ARRAY_VERTEX].size() == 4, "the simplified quad has four vertices")
-	)
 	step("When adjacent quads have different colors", func():
 		welded = export_job._weld_frame(_quads(Color.BLUE, Vector3.UP), 0)
 	)

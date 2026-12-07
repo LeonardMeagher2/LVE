@@ -23,7 +23,6 @@ static var _profile_rescan_us := 0
 @export var frames: Array[VoxelFrame] = []
 @export var tags: Array[AnimationTag] = []
 @export var smooth_normals := false
-@export_range(0, 1, 1) var mesh_style := 0
 @export var lighting_settings: Dictionary = {}
 @export var export_settings: Dictionary = {}
 @export var edit_material := PackedFloat32Array()
@@ -78,7 +77,7 @@ func document_data() -> Dictionary:
 	var tag_data := []
 	for tag in tags:
 		tag_data.append({"name": tag.name, "from": tag.from, "to": tag.to, "loop_mode": tag.loop_mode, "repeats": tag.repeats})
-	var data := {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "mesh_style": mesh_style, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
+	var data := {"palette": palette_data, "frames": frame_data, "tags": tag_data, "smooth_normals": smooth_normals, "lighting": _storage_settings(lighting_settings), "export": _storage_settings(export_settings), "view": _storage_settings(view_settings), "camera": _storage_settings(edit_camera), "edit_frame": edit_frame, "edit_tag": edit_tag if not tags.is_empty() else -1, "edit_playing": edit_playing, "size": size}
 	if not edit_material.is_empty():
 		data["material"] = edit_material.duplicate()
 	if not edit_aids.is_empty():
@@ -191,8 +190,6 @@ static func decode_document(data: PackedByteArray) -> VoxelDocument:
 	for tag_data in fields.tags:
 		document.add_tag(tag_data.name, tag_data.from, tag_data.to, tag_data.loop_mode, tag_data.repeats)
 	document.smooth_normals = fields.smooth_normals
-	var stored_style: Variant = fields.get("mesh_style", 0)
-	document.mesh_style = int(stored_style) if stored_style is int else 0
 	document.lighting_settings = fields.lighting
 	document.export_settings = fields.export
 	var legacy_tools: Variant = fields.get("tools", {})
@@ -382,7 +379,7 @@ static func _valid_document_data(data: Variant) -> bool:
 		return false
 	if not data.get("edit_playing", false) is bool:
 		return false
-	return data.get("smooth_normals") is bool and _integer_in(data.get("mesh_style", 0), 0, 1) and _valid_document_size(data.get("size")) and _valid_lighting(data.get("lighting"), false) and _valid_export(data.get("export"), data.tags.size()) and _valid_material_setting(data.get("material")) and _valid_edit_aids(data.get("editing", {})) and _valid_tool_settings(data.get("tools", {})) and _valid_view_settings(data.get("view", {})) and _valid_camera(data.get("camera", {}))
+	return data.get("smooth_normals") is bool and _valid_document_size(data.get("size")) and _valid_lighting(data.get("lighting"), false) and _valid_export(data.get("export"), data.tags.size()) and _valid_material_setting(data.get("material")) and _valid_edit_aids(data.get("editing", {})) and _valid_tool_settings(data.get("tools", {})) and _valid_view_settings(data.get("view", {})) and _valid_camera(data.get("camera", {}))
 
 
 static func _valid_tool_settings(data: Variant) -> bool:

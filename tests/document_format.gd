@@ -35,7 +35,6 @@ func _run() -> void:
 		for mode in 4:
 			source.add_tag("Tag %s 🦩" % mode, 0, 2, mode, mode)
 		source.smooth_normals = true
-		source.mesh_style = 1
 		source.size = Vector3i(5, 6, 7)
 		source.edit_frame = 1
 		source.edit_tag = 2
@@ -76,7 +75,6 @@ func _run() -> void:
 			if loaded:
 				expect(loaded.document_data() == source.document_data(), "the %s file preserves every document field" % suffix)
 				expect(loaded.size == source.size, "the file preserves the centered document size")
-				expect(loaded.mesh_style == 1, "the file preserves the low-poly mesh style")
 				expect(loaded.edit_frame == 1 and loaded.edit_tag == 2, "the file preserves the frame and tag")
 				expect(loaded.edit_material == source.edit_material, "the file preserves the active material")
 				expect(loaded.edit_aids == source.edit_aids, "the file preserves the editing aids")
@@ -114,6 +112,15 @@ func _run() -> void:
 			expect(loaded.edit_material == source.edit_material, "the legacy material migrates")
 			expect(loaded.edit_aids == source.edit_aids, "the legacy editing aids migrate")
 			expect(not loaded.document_data().has("tools"), "the legacy tool options are dropped")
+	)
+	step("When an older document stores a mesh style", func():
+		var fields := source.document_data().duplicate(true)
+		fields["mesh_style"] = 1
+		_write(_path("_styled.lve"), _wrap(var_to_bytes(fields)))
+		var loaded := VoxelDocument.load_file(prefix + "_styled.lve")
+		expect(loaded != null, "a document with a mesh style still loads")
+		if loaded != null:
+			expect(not loaded.document_data().has("mesh_style"), "the mesh style is dropped when the document saves")
 	)
 	step("When the user opens a document PNG renamed to a plain PNG", func():
 		_write(_path("_renamed.png"), FileAccess.get_file_as_bytes(prefix + ".lve.png"))

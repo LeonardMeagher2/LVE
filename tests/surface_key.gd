@@ -239,12 +239,10 @@ func _measure_cache_eviction() -> void:
 	var saved_order: Array[PackedInt64Array] = VoxelRenderer._surface_use_order.duplicate()
 	var saved_bytes: int = VoxelRenderer._surface_cache_bytes
 	var saved_filled: int = VoxelRenderer._surface_cache_filled
-	var saved_low_poly: bool = VoxelRenderer._surface_cache_has_low_poly
 	VoxelRenderer._surface_cache.clear()
 	VoxelRenderer._surface_use_order.clear()
 	VoxelRenderer._surface_cache_bytes = 0
 	VoxelRenderer._surface_cache_filled = 0
-	VoxelRenderer._surface_cache_has_low_poly = false
 	var limit := VoxelRenderer.SURFACE_CACHE_LIMIT_ENTRIES
 	for index in limit + 1:
 		VoxelRenderer._cache_surface(PackedInt64Array([0, index + 1]), null, 0, null)
@@ -255,7 +253,6 @@ func _measure_cache_eviction() -> void:
 	VoxelRenderer._surface_use_order = saved_order
 	VoxelRenderer._surface_cache_bytes = saved_bytes
 	VoxelRenderer._surface_cache_filled = saved_filled
-	VoxelRenderer._surface_cache_has_low_poly = saved_low_poly
 
 
 func _benchmark() -> void:

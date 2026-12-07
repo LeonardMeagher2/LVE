@@ -80,7 +80,7 @@ func _sync_model_settings() -> void:
 
 
 func _on_model_settings_pressed() -> void:
-	%DocumentSettingsModal.open(State.document.size, State.document.smooth_normals, State.document.mesh_style)
+	%DocumentSettingsModal.open(State.document.size, State.document.smooth_normals)
 
 
 func save_doc(path: String) -> Error:
