@@ -121,13 +121,6 @@ static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 			return Vector2(delta.dot(pose.right) * k, -delta.dot(pose.up) * k)
 
 
-static func tile_for(content: Dictionary) -> Vector2i:
-	var size: Vector2i = content.size
-	if size.x <= 0 or size.y <= 0:
-		return Vector2i.ZERO
-	return size + Vector2i.ONE * (PIXEL_PADDING * 2)
-
-
 static func content_tile(poses: Array, bounds: AABB, k: int, fixed: int) -> Vector2i:
 	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
 	for pose in poses:
