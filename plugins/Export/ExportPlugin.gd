@@ -1013,6 +1013,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
 		"dither": bool(settings.get("dither", false)) and bool(settings.get("pixel_art", true)),
 		"shade": bool(lighting.get("shaded", true)),
+		"shadows": bool(lighting.get("shadows", false)),
 		"smooth_normals": bool(settings.get("smooth_normals", document.smooth_normals if document != null else false)),
 	}
 	var palette: RefCounted = null

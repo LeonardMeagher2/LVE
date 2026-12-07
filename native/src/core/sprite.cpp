@@ -161,6 +161,7 @@ void sprite_sample(
 		bool p_dither,
 		bool p_shade,
 		bool p_smooth_normals,
+		bool p_shadows,
 		SpriteResult &r_out) {
 	const int64_t pixel_count = (int64_t)p_width * (int64_t)p_height;
 	r_out.rgba.assign((size_t)(pixel_count * 4), 0);
@@ -260,6 +261,156 @@ void sprite_sample(
 		p_out[0] = nx;
 		p_out[1] = ny;
 		p_out[2] = nz;
+	};
+
+	auto cell_opaque = [&](int32_t p_x, int32_t p_y, int32_t p_z, int32_t p_face) -> bool {
+		const LocationKey key = { chunk_coordinate(p_x), chunk_coordinate(p_y), chunk_coordinate(p_z) };
+		const auto found = chunk_index.find(key);
+		if (found == chunk_index.end()) {
+			return false;
+		}
+		const SpriteChunk &chunk = p_chunks[found->second];
+		const int32_t local_x = p_x - chunk.location[0] * CHUNK;
+		const int32_t local_y = p_y - chunk.location[1] * CHUNK;
+		const int32_t local_z = p_z - chunk.location[2] * CHUNK;
+		if (local_x < 0 || local_y < 0 || local_z < 0 || local_x >= CHUNK || local_y >= CHUNK || local_z >= CHUNK) {
+			return false;
+		}
+		const int32_t slot = local_x + CHUNK * (local_y + CHUNK * local_z);
+		const int32_t row = cell_row(chunk, slot);
+		if (row <= 0) {
+			return false;
+		}
+		int32_t used_row = row;
+		if (p_face >= 0) {
+			const auto override_row = faces[(size_t)found->second].find(slot * SPRITE_FACE_SLOTS + p_face);
+			if (override_row != faces[(size_t)found->second].end() && override_row->second > 0) {
+				used_row = override_row->second;
+			}
+		}
+		const float *material = material_row(chunk, used_row);
+		return material != nullptr && material[3] >= 0.999f;
+	};
+
+	auto shadow_hit = [&](const float p_origin[3], const float p_direction[3], const int32_t p_hit_cell[3]) -> bool {
+		double enter = -infinity;
+		double exit = infinity;
+		bool inside = true;
+		for (int axis = 0; axis < 3; axis++) {
+			const double direction = (double)p_direction[axis];
+			if (direction == 0.0) {
+				if ((double)p_origin[axis] < (double)lo[axis] || (double)p_origin[axis] > (double)hi[axis]) {
+					inside = false;
+				}
+				continue;
+			}
+			double near_t = ((double)lo[axis] - (double)p_origin[axis]) / direction;
+			double far_t = ((double)hi[axis] - (double)p_origin[axis]) / direction;
+			if (near_t > far_t) {
+				const double swap = near_t;
+				near_t = far_t;
+				far_t = swap;
+			}
+			if (near_t > enter) {
+				enter = near_t;
+			}
+			if (far_t < exit) {
+				exit = far_t;
+			}
+		}
+		if (!inside || enter > exit || exit <= 0.0) {
+			return false;
+		}
+		int32_t step[3];
+		int32_t cell_min[3];
+		int32_t cell_max[3];
+		int32_t cell[3];
+		for (int axis = 0; axis < 3; axis++) {
+			step[axis] = p_direction[axis] > 0.0f ? 1 : -1;
+			cell_min[axis] = (int32_t)std::floor((double)lo[axis]);
+			cell_max[axis] = (int32_t)std::floor((double)hi[axis]) - 1;
+			cell[axis] = (int32_t)std::floor((double)p_origin[axis]);
+		}
+		double t = 0.0;
+		int entry_axis = -1;
+		if (enter > 0.0) {
+			t = enter;
+			float point[3];
+			for (int axis = 0; axis < 3; axis++) {
+				point[axis] = p_origin[axis] + p_direction[axis] * (float)enter;
+				if (p_direction[axis] < 0.0f) {
+					cell[axis] = (int32_t)std::ceil((double)point[axis]) - 1;
+				} else {
+					cell[axis] = (int32_t)std::floor((double)point[axis]);
+				}
+				if (cell[axis] < cell_min[axis]) {
+					cell[axis] = cell_min[axis];
+				} else if (cell[axis] > cell_max[axis]) {
+					cell[axis] = cell_max[axis];
+				}
+			}
+			double nearest = -infinity;
+			for (int axis = 0; axis < 3; axis++) {
+				const double direction = (double)p_direction[axis];
+				if (direction == 0.0) {
+					continue;
+				}
+				const double near_t = direction > 0.0
+						? ((double)lo[axis] - (double)p_origin[axis]) / direction
+						: ((double)hi[axis] - (double)p_origin[axis]) / direction;
+				if (near_t > nearest) {
+					nearest = near_t;
+					entry_axis = axis;
+				}
+			}
+		} else {
+			for (int axis = 0; axis < 3; axis++) {
+				if (cell[axis] < cell_min[axis]) {
+					cell[axis] = cell_min[axis];
+				} else if (cell[axis] > cell_max[axis]) {
+					cell[axis] = cell_max[axis];
+				}
+			}
+		}
+		double t_max[3] = { infinity, infinity, infinity };
+		double t_delta[3] = { infinity, infinity, infinity };
+		for (int axis = 0; axis < 3; axis++) {
+			const double direction = (double)p_direction[axis];
+			if (direction == 0.0) {
+				continue;
+			}
+			t_delta[axis] = std::fabs(1.0 / direction);
+			const double base = (double)cell[axis] + (step[axis] > 0 ? 1.0 : 0.0);
+			t_max[axis] = (base - (double)p_origin[axis]) / direction;
+		}
+		const int32_t max_steps = (cell_max[0] - cell_min[0]) + (cell_max[1] - cell_min[1]) + (cell_max[2] - cell_min[2]) + 2;
+		int32_t face = entry_axis >= 0 ? entry_axis * 2 + (step[entry_axis] > 0 ? 0 : 1) : -1;
+		for (int32_t index = 0; index < max_steps; index++) {
+			const bool is_hit_cell = cell[0] == p_hit_cell[0] && cell[1] == p_hit_cell[1] && cell[2] == p_hit_cell[2];
+			if (!is_hit_cell && cell_opaque(cell[0], cell[1], cell[2], face)) {
+				return true;
+			}
+			if (t_max[0] < t_max[1] && t_max[0] < t_max[2]) {
+				cell[0] += step[0];
+				face = 0 * 2 + (step[0] > 0 ? 0 : 1);
+				t = t_max[0];
+				t_max[0] += t_delta[0];
+			} else if (t_max[1] < t_max[2]) {
+				cell[1] += step[1];
+				face = 1 * 2 + (step[1] > 0 ? 0 : 1);
+				t = t_max[1];
+				t_max[1] += t_delta[1];
+			} else {
+				cell[2] += step[2];
+				face = 2 * 2 + (step[2] > 0 ? 0 : 1);
+				t = t_max[2];
+				t_max[2] += t_delta[2];
+			}
+			if (t > exit) {
+				break;
+			}
+		}
+		return false;
 	};
 
 	for (int64_t pixel = 0; pixel < pixel_count; pixel++) {
@@ -457,7 +608,19 @@ void sprite_sample(
 								} else if (ndl > 1.0f) {
 									ndl = 1.0f;
 								}
-								if (steps <= 0) {
+								bool shadowed = false;
+								if (p_shadows && ndl > 0.0f && face >= 0) {
+									float face_normal[3] = { 0.0f, 0.0f, 0.0f };
+									face_normal[face / 2] = (face % 2 == 0) ? -1.0f : 1.0f;
+									float shadow_origin[3];
+									for (int axis = 0; axis < 3; axis++) {
+										shadow_origin[axis] = shifted_origin[axis] + p_direction[axis] * (float)t + face_normal[axis] * 0.001f;
+									}
+									shadowed = shadow_hit(shadow_origin, light_direction, cell);
+								}
+								if (shadowed) {
+									level = 0.0f;
+								} else if (steps <= 0) {
 									level = ndl;
 								} else if (steps <= 1) {
 									level = 1.0f;

@@ -270,7 +270,8 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		int(settings.get("ramp_steps", 4)),
 		bool(settings.get("dither", false)),
 		bool(settings.get("shade", true)),
-		bool(settings.get("smooth_normals", false))
+		bool(settings.get("smooth_normals", false)),
+		bool(settings.get("shadows", false))
 	)
 	var kernel_us := Time.get_ticks_usec() - started
 	if result.size() != 6:

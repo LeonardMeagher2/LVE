@@ -48,6 +48,7 @@ void sprite_sample(
 		bool p_dither,
 		bool p_shade,
 		bool p_smooth_normals,
+		bool p_shadows,
 		SpriteResult &r_out);
 
 } // namespace lve
