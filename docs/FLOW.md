@@ -378,7 +378,7 @@ flowchart TD
 
 Each axis pose is a parallel projection. The isometric pose is the two-to-one pixel projection, not a camera. Only a 90 degree turntable turn keeps a voxel corner on a pixel boundary. The current view reads the model camera transform, so a perspective camera gives one ray direction for each pixel.
 
-`sprite_sample` returns the RGBA bytes, the entry face, the depth, the material row, and the material table. It stops at the first cell whose material alpha is one, so a translucent cell passes the ray. Its shade steps run from the ambient value to white. The GDScript passes then add the outline, threshold the alpha, and quantise to the document palette. The normal sheet encodes the view-space face normal. The specular sheet holds the material metallic and shininess.
+`sprite_sample` returns the RGBA bytes, the entry face, the depth, the material row, the material table, and the per-pixel normal. It stops at the first cell whose material alpha is one, so a translucent cell passes the ray. Its shade steps run from the ambient value to white. With smooth normals it blends the corner normals of the struck face. The GDScript passes then add the outline and quantise to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
 
 Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file. `sprite_sampling` checks the sampled pixels, the projections, the palette, the layout, and the byte-for-byte repeat.
 

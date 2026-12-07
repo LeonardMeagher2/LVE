@@ -104,7 +104,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 9. The binding reports `LVE_NATIVE_VERSION`, which is 9 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
+`Globals/Native/Kernels.gd` line 6 requires native version 10. The binding reports `LVE_NATIVE_VERSION`, which is 10 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 
@@ -183,7 +183,7 @@ flowchart LR
   NL -->|"1 arg"| PLO["planar_loops: 1 -> 2 points, counts"]
   GIF -->|"2 args"| GLZ["gif_lzw_encode: 2 -> PackedByteArray"]
   GIF -->|"5 args"| GID["gif_index_image: 5 -> PackedByteArray"]
-  SPS -->|"18 args"| SSP["sprite_sample: 18 -> 5 rgba, faces, depths, material ids, materials"]
+  SPS -->|"19 args"| SSP["sprite_sample: 19 -> 6 rgba, faces, depths, material ids, materials, normals"]
   CV -->|"1 arg"| CNT["count_values: 1 -> int"]
 ```
 
