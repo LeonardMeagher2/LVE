@@ -1095,6 +1095,45 @@ func clear_face_materials(cell_position: Vector3i) -> void:
 	target.serialized_record.clear()
 
 
+func face_overrides(cell_position: Vector3i) -> Dictionary:
+	var chunk: Chunk = chunks.get(chunk_position(cell_position))
+	if chunk == null:
+		return {}
+	var slot := Chunk.cell_slot(cell_position - chunk.origin())
+	var overrides := {}
+	for face in FACE_SLOTS:
+		if chunk.face_materials.has(slot * FACE_SLOTS + face):
+			overrides[face] = chunk.face_material(cell_position, face)
+	return overrides
+
+
+func set_face_overrides(cell_position: Vector3i, faces: Dictionary) -> void:
+	var location := chunk_position(cell_position)
+	var chunk: Chunk = chunks.get(location)
+	if chunk == null or chunk.material_id(cell_position) == 0:
+		return
+	var needed := false
+	for face in faces:
+		if faces[face] != chunk.face_material(cell_position, face):
+			needed = true
+			break
+	if not needed:
+		for face in FACE_SLOTS:
+			if not faces.has(face) and chunk.face_materials.has(chunk.face_key(cell_position, face)):
+				needed = true
+				break
+	if not needed:
+		return
+	var target := writable_chunk(location)
+	for face in FACE_SLOTS:
+		if faces.has(face):
+			target.set_face_material(cell_position, face, faces[face])
+		else:
+			target.clear_face_material(cell_position, face)
+	target.voxel_revision += 1
+	target.serialized_record.clear()
+
+
 func set_cell(cell_position: Vector3i, cell_material: PackedFloat32Array) -> void:
 	var chunk_location := chunk_position(cell_position)
 	var chunk: Chunk = chunks.get(chunk_location)
