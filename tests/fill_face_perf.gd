@@ -2,7 +2,6 @@ extends "res://tests/test.gd"
 
 
 const FILL_TOOL := preload("res://plugins/paint/FillTool.gd")
-const REGION_SEARCH := preload("res://Globals/State/VoxelRegionSearch.gd")
 
 var _gray := Color.from_rgba8(150, 150, 150)
 var _blue := Color.from_rgba8(60, 60, 200)
@@ -15,13 +14,14 @@ var _build_us := 0
 var _search_us := 0
 var _apply_us := 0
 var _found := 0
-var _stream_started := 0
 var _start_frame := 0
+var _started_ms := 0
 
 
 func _ready() -> void:
 	timeout = 120.0
 	test("a 32 by 32 face fill measures the field build, the search, and the apply", _phases, "fill_face_phase_cost")
+	test("a 96 by 96 plate with side faces measures the phases", _large_phases, "fill_face_phase_large")
 	test("a large face fill streams across frames", _streamed, "fill_face_stream")
 
 
@@ -47,8 +47,8 @@ func before_test() -> void:
 	_search_us = 0
 	_apply_us = 0
 	_found = 0
-	_stream_started = 0
 	_start_frame = 0
+	_started_ms = 0
 	await get_tree().process_frame
 
 
@@ -79,10 +79,10 @@ func _phase_job(seed_cell: Vector3i) -> Array:
 	job.replacement_material = State.current_material
 	var face_material: PackedFloat32Array = frame.face_material(seed_cell, _up)
 	var build_started := Time.get_ticks_usec()
-	var field: VoxelFrame = job.build_face_field(face_material)
+	var field: Dictionary = job.build_face_field(face_material)
 	var build_done := Time.get_ticks_usec()
 	var changes := {}
-	REGION_SEARCH.find(changes, field, seed_cell, face_material, true, true, job.selection_mask, job)
+	job.search_faces(field, changes, Callable())
 	var search_done := Time.get_ticks_usec()
 	var chunks: Array[Vector3i] = job.write_faces(changes.keys(), job.source_frame)
 	var apply_done := Time.get_ticks_usec()
@@ -98,7 +98,7 @@ func _phases() -> void:
 	step("When the face fill runs three times on a copy", func():
 		for attempt in 3:
 			var measured := _phase_job(Vector3i(16, 0, 16))
-			print("fill_face_phase %d: build=%d us search=%d us apply=%d us cells=%d" % [attempt, measured[0], measured[1], measured[2], measured[3]])
+			print("fill_face_phase %d: build=%d us search=%d us apply=%d us faces=%d" % [attempt, measured[0], measured[1], measured[2], measured[3]])
 			if attempt == 2:
 				_build_us = measured[0]
 				_search_us = measured[1]
@@ -106,7 +106,7 @@ func _phases() -> void:
 				_found = measured[3]
 	)
 	step("Then the phases cover the plate and stay small", func():
-		expect(_found == 1024, "the search finds every plate face")
+		expect(_found == 2176, "the search finds the whole plate shell")
 		expect(_apply_us > 0, "the face apply measures a positive time")
 		expect(_build_us + _search_us + _apply_us < 500000, "the three phases stay under half a second")
 		expect(frame.face_material(Vector3i(16, 0, 16), _up) == VoxelFrame.material(_gray), "the phase run leaves the live frame untouched")
@@ -119,7 +119,7 @@ func _phases() -> void:
 	await _settle()
 	step("Then the tool path writes the whole plate", func():
 		print("fill_face_tool: %d us total" % _apply_us)
-		expect(_face_count() == 1024, "the tool path writes one face override per cell")
+		expect(_face_count() == 2176, "the tool path writes the plate shell")
 		expect(_apply_us < 500000, "the tool path finishes under half a second")
 	)
 	step("When the tool fills the same plate with cells", func():
@@ -143,22 +143,45 @@ func _face_count() -> int:
 	return faces
 
 
+func _large_phases() -> void:
+	step("Given a ninety-six by ninety-six gray plate", func():
+		_plate(96)
+		expect(frame.count() == 9216, "the plate holds nine thousand two hundred and sixteen cells")
+	)
+	step("When the face fill runs twice on a copy", func():
+		for attempt in 2:
+			var measured := _phase_job(Vector3i(48, 0, 48))
+			print("fill_face_phase_large %d: build=%d us search=%d us apply=%d us faces=%d" % [attempt, measured[0], measured[1], measured[2], measured[3]])
+			if attempt == 1:
+				_build_us = measured[0]
+				_search_us = measured[1]
+				_apply_us = measured[2]
+				_found = measured[3]
+	)
+	step("Then the search covers the plate shell", func():
+		expect(_found == 18816, "the search finds the whole plate shell")
+		expect(_apply_us > 0, "the face apply measures a positive time")
+		expect(_build_us + _search_us + _apply_us < 2000000, "the three phases stay under two seconds")
+		expect(frame.face_material(Vector3i(48, 0, 48), _up) == VoxelFrame.material(_gray), "the phase run leaves the live frame untouched")
+	)
+
+
 func _streamed() -> void:
 	step("Given a ninety-six by ninety-six gray plate", func():
 		_plate(96)
 		expect(frame.count() == 9216, "the plate holds nine thousand two hundred and sixteen cells")
 		_start_frame = Engine.get_process_frames()
+		_started_ms = Time.get_ticks_msec()
 	)
 	step("When the tool fills the plate", func():
-		_stream_started = Time.get_ticks_msec()
 		expect(tool.driver_fill(Vector3i(48, 0, 48), _up) == OK, "the fill accepts the seed")
 	)
 	await _settle()
 	step("Then the fill streams and completes", func():
 		var frames := Engine.get_process_frames() - _start_frame
-		var elapsed_ms := Time.get_ticks_msec() - _stream_started
+		var elapsed_ms := Time.get_ticks_msec() - _started_ms
 		print("fill_face_stream: %d ms over %d frames" % [elapsed_ms, frames])
-		expect(_face_count() == 9216, "the streamed fill writes one face override per cell")
+		expect(_face_count() == 18816, "the streamed fill writes the plate shell")
 		expect(frames > 1, "the streamed fill yields between slices")
 		expect(frame.get_material(Vector3i(48, 0, 48)) == VoxelFrame.material(_gray), "the streamed fill keeps the cell material")
 	)
