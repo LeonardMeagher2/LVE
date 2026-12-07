@@ -209,10 +209,14 @@ func _face_option() -> void:
 		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the dither shows the face option")
 		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
 	)
-	step("Then the face option hides for the fill and the eyedropper", func():
-		for tool: int in [PaintToolSettings.Tools.FILL, PaintToolSettings.Tools.EYEDROPPER]:
-			_settings.tool = tool
-			expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the tool hides the face option")
+	step("Then the face option shows for the fill without the clear option", func():
+		_settings.tool = PaintToolSettings.Tools.FILL
+		expect(plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the fill shows the face option")
+		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions/Clear").visible, "the fill shows no clear option")
+	)
+	step("Then the face option hides for the eyedropper", func():
+		_settings.tool = PaintToolSettings.Tools.EYEDROPPER
+		expect(not plugin("PaintPlugin")._options.get_node("FaceOptions").visible, "the tool hides the face option")
 		_settings.tool = PaintToolSettings.Tools.PAINTBRUSH
 		expect(_settings.faces, "the face setting stays on")
 	)

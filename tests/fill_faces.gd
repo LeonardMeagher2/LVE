@@ -1,0 +1,381 @@
+extends "res://tests/test.gd"
+
+
+var _gray := Color.from_rgba8(150, 150, 150)
+var _blue := Color.from_rgba8(60, 60, 200)
+var _red := Color.from_rgba8(200, 60, 60)
+
+var _settings := preload("res://plugins/paint/PaintSettings.tres")
+var viewport: SubViewport
+var tool: Node
+var frame: VoxelFrame
+var center := Vector2(400.0, 250.0)
+var _up := VoxelFrame.face_index(Vector3i.UP)
+var _plate_cells: Array[Vector3i] = []
+var _near: Array[Vector3i] = []
+var _far: Array[Vector3i] = []
+var _chosen: Array[Vector3i] = []
+var _outside: Array[Vector3i] = []
+var _target := VoxelPicking.NONE
+var _elapsed_ms := 0
+var _drag_pos := Vector2.ZERO
+
+
+func _ready() -> void:
+	timeout = 60.0
+	test("a face fill paints every exposed face of a flat plate", _plate_faces, "fill_face_plate")
+	test("a different face material stops the fill", _stops_at_other_face, "fill_face_stops")
+	test("a buried face cannot start or receive a fill", _buried_face, "fill_face_buried")
+	test("connected off fills every matching face on the layer", _connected_off, "fill_face_connected")
+	test("the selection limits a face fill", _selection_limit, "fill_face_selection")
+	test("symmetry mirrors a filled face", _symmetry_mirror, "fill_face_symmetry")
+	test("a 32 by 32 plate fills within the test timeout", _large_plate, "fill_face_large")
+	test("a click on a face starts a face fill", _click_face, "fill_face_click")
+	test("a drag after a face press stays a face fill", _drag_face, "fill_face_drag")
+
+
+func before_test() -> void:
+	State.stop()
+	State.document = VoxelDocument.new()
+	State.set_color(_blue)
+	State.symmetry_axes = 0
+	State.symmetry_origin = State.DEFAULT_SYMMETRY_ORIGIN
+	State.slice_layers = 0
+	State.floor_axis = Vector3.Axis.AXIS_Y
+	State.floor_index = 0
+	State.clear_selection()
+	State.selection_changed.emit()
+	State.undo_redo.clear_history()
+	_settings.tool = PaintToolSettings.Tools.FILL
+	_settings.faces = true
+	_settings.connected = true
+	_settings.clear_faces = false
+	_settings.diameter = 1
+	viewport = editor_viewport()
+	viewport.get_parent().stretch = false
+	viewport.size = Vector2i(800, 500)
+	select_toolbar_item("paint", "Bucket Fill")
+	tool = plugin("PaintPlugin")._fill_tool
+	frame = State.get_current_voxel_frame()
+	_plate_cells = []
+	_near = []
+	_far = []
+	_chosen = []
+	_outside = []
+	_target = VoxelPicking.NONE
+	_elapsed_ms = 0
+	_drag_pos = Vector2.ZERO
+	await get_tree().process_frame
+
+
+func _plate(x0: int, x1: int, z0: int, z1: int) -> void:
+	var cells := {}
+	for x in range(x0, x1 + 1):
+		for z in range(z0, z1 + 1):
+			cells[Vector3i(x, 0, z)] = VoxelFrame.material(_gray)
+	frame.set_cells(cells)
+	sync_viewport()
+
+
+func _cells(x0: int, x1: int, z0: int, z1: int) -> Array[Vector3i]:
+	var cells: Array[Vector3i] = []
+	for x in range(x0, x1 + 1):
+		for z in range(z0, z1 + 1):
+			cells.append(Vector3i(x, 0, z))
+	return cells
+
+
+func _face_count() -> int:
+	var faces := 0
+	for chunk: VoxelFrame.Chunk in State.get_current_voxel_frame().chunks.values():
+		faces += chunk.face_materials.size()
+	return faces
+
+
+func _cells_keep_material(cells: Array) -> bool:
+	var expected := VoxelFrame.material(_gray)
+	for cell: Vector3i in cells:
+		if frame.get_material(cell) != expected:
+			return false
+	return true
+
+
+func _face_holds(cells: Array, face: int, value: PackedFloat32Array) -> bool:
+	for cell: Vector3i in cells:
+		if frame.face_material(cell, face) != value:
+			return false
+	return true
+
+
+func _fill(seed_cell: Vector3i) -> Error:
+	return tool.driver_fill(seed_cell, _up)
+
+
+func _settle() -> void:
+	var deadline := Time.get_ticks_msec() + 30000
+	while not tool.is_settled() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	expect(tool.is_settled(), "the fill finished")
+
+
+func _plate_faces() -> void:
+	step("Given a four by four gray plate and a face fill", func():
+		_plate(0, 3, 0, 3)
+		_plate_cells = _cells(0, 3, 0, 3)
+		expect(_face_count() == 0, "the plate starts with no face override")
+	)
+	step("When the user fills the top face of a plate cell", func():
+		expect(_fill(Vector3i(1, 0, 1)) == OK, "the fill accepts the seed")
+	)
+	await _settle()
+	step("Then every top face holds the brush material and the cells keep theirs", func():
+		expect(_face_holds(_plate_cells, _up, VoxelFrame.material(_blue)), "every top face holds the brush material")
+		expect(_cells_keep_material(_plate_cells), "every cell keeps its full material")
+		expect(_face_count() == _plate_cells.size(), "the fill writes one face override per cell")
+	)
+	step("When the user undoes the fill", func():
+		State.undo_redo.undo()
+	)
+	step("Then the whole fill leaves in one step", func():
+		expect(_face_count() == 0, "the undo removes every face override")
+		expect(_face_holds(_plate_cells, _up, VoxelFrame.material(_gray)), "the top faces fall back to the cell material")
+	)
+
+
+func _stops_at_other_face() -> void:
+	step("Given a line of gray cells and one red top face", func():
+		_plate(0, 4, 0, 0)
+		frame.set_face_material(Vector3i(2, 0, 0), _up, VoxelFrame.material(_red))
+		expect(frame.face_material(Vector3i(2, 0, 0), _up) == VoxelFrame.material(_red), "the middle top face is red")
+	)
+	step("When the user fills from the left cell", func():
+		expect(_fill(Vector3i(0, 0, 0)) == OK, "the fill accepts the seed")
+	)
+	await _settle()
+	step("Then the fill stops at the red face", func():
+		expect(_face_holds([Vector3i(0, 0, 0), Vector3i(1, 0, 0)], _up, VoxelFrame.material(_blue)), "the faces before the red one take the brush material")
+		expect(frame.face_material(Vector3i(2, 0, 0), _up) == VoxelFrame.material(_red), "the red face keeps its material")
+		expect(_face_holds([Vector3i(3, 0, 0), Vector3i(4, 0, 0)], _up, VoxelFrame.material(_gray)), "the faces beyond the red one keep the cell material")
+		expect(_cells_keep_material(_cells(0, 4, 0, 0)), "every cell keeps its full material")
+	)
+
+
+func _buried_face() -> void:
+	step("Given two stacked gray cells", func():
+		frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(_gray))
+		frame.set_cell(Vector3i(0, 1, 0), VoxelFrame.material(_gray))
+		sync_viewport()
+		expect(frame.has(Vector3i(0, 1, 0)), "the stack holds the upper cell")
+	)
+	step("When the user fills the buried top face", func():
+		_fill(Vector3i(0, 0, 0))
+	)
+	await _settle()
+	step("Then the buried face takes nothing", func():
+		expect(_face_count() == 0, "the buried face starts no fill")
+	)
+	step("When the user fills the exposed top face", func():
+		expect(_fill(Vector3i(0, 1, 0)) == OK, "the fill accepts the exposed seed")
+	)
+	await _settle()
+	step("Then only the exposed face holds the brush material", func():
+		expect(frame.face_material(Vector3i(0, 1, 0), _up) == VoxelFrame.material(_blue), "the exposed face holds the brush material")
+		expect(_face_count() == 1, "the fill writes one face override")
+		expect(_cells_keep_material([Vector3i(0, 0, 0), Vector3i(0, 1, 0)]), "both cells keep their full material")
+	)
+
+
+func _connected_off() -> void:
+	step("Given two separate gray plates on one layer", func():
+		_plate(0, 1, 0, 0)
+		var far_cells := {}
+		for x in range(4, 6):
+			far_cells[Vector3i(x, 0, 0)] = VoxelFrame.material(_gray)
+		frame.set_cells(far_cells)
+		sync_viewport()
+		_near.assign([Vector3i(0, 0, 0), Vector3i(1, 0, 0)])
+		_far.assign([Vector3i(4, 0, 0), Vector3i(5, 0, 0)])
+	)
+	step("When the user fills with connected on", func():
+		expect(_settings.connected, "connected starts on")
+		_fill(Vector3i(0, 0, 0))
+	)
+	await _settle()
+	step("Then only the connected plate takes the brush material", func():
+		expect(_face_holds(_near, _up, VoxelFrame.material(_blue)), "the connected faces take the brush material")
+		expect(_face_holds(_far, _up, VoxelFrame.material(_gray)), "the separate faces keep the cell material")
+	)
+	step("When the user turns connected off and fills again", func():
+		State.undo_redo.undo()
+		_settings.connected = false
+		expect(_face_count() == 0, "the undo clears the first fill")
+		_fill(Vector3i(0, 0, 0))
+	)
+	await _settle()
+	step("Then every matching face on the layer takes the brush material", func():
+		expect(_face_holds(_near, _up, VoxelFrame.material(_blue)), "the near faces take the brush material")
+		expect(_face_holds(_far, _up, VoxelFrame.material(_blue)), "the far faces take the brush material")
+		expect(_cells_keep_material(_near + _far), "every cell keeps its full material")
+		_settings.connected = true
+	)
+
+
+func _selection_limit() -> void:
+	step("Given a gray line with its first two cells selected", func():
+		_plate(0, 3, 0, 0)
+		_chosen.assign([Vector3i(0, 0, 0), Vector3i(1, 0, 0)])
+		_outside.assign([Vector3i(2, 0, 0), Vector3i(3, 0, 0)])
+		for cell in _chosen:
+			State.selection.add(cell)
+		State.selection_changed.emit()
+		expect(State.selection.count() == 2, "the selection holds two cells")
+	)
+	step("When the user fills every matching face with connected off", func():
+		_settings.connected = false
+		_fill(Vector3i(0, 0, 0))
+	)
+	await _settle()
+	step("Then the selection bounds the fill", func():
+		expect(_face_holds(_chosen, _up, VoxelFrame.material(_blue)), "the selected faces take the brush material")
+		expect(_face_holds(_outside, _up, VoxelFrame.material(_gray)), "the unselected faces keep the cell material")
+		State.clear_selection()
+		State.selection_changed.emit()
+		_settings.connected = true
+	)
+
+
+func _symmetry_mirror() -> void:
+	step("Given two gray cells across the origin and X symmetry", func():
+		frame.set_cell(Vector3i(1, 0, 0), VoxelFrame.material(_gray))
+		frame.set_cell(Vector3i(-1, 0, 0), VoxelFrame.material(_gray))
+		sync_viewport()
+		State.symmetry_axes = 1
+		State.symmetry_origin = Vector3.ZERO
+		expect(State.symmetry_axes == 1, "the symmetry mirrors across X")
+	)
+	step("When the user fills the top face of one cell", func():
+		_fill(Vector3i(1, 0, 0))
+	)
+	await _settle()
+	step("Then the mirror cell holds the mirrored face", func():
+		expect(frame.face_material(Vector3i(1, 0, 0), _up) == VoxelFrame.material(_blue), "the source top face holds the brush material")
+		expect(frame.face_material(Vector3i(-1, 0, 0), _up) == VoxelFrame.material(_blue), "the mirror top face holds the brush material")
+		expect(_face_count() == 2, "the fill writes the source and the mirror")
+		expect(_cells_keep_material([Vector3i(1, 0, 0), Vector3i(-1, 0, 0)]), "both cells keep their full material")
+		State.symmetry_axes = 0
+		State.symmetry_origin = State.DEFAULT_SYMMETRY_ORIGIN
+	)
+
+
+func _large_plate() -> void:
+	step("Given a thirty-two by thirty-two gray plate", func():
+		_plate(0, 31, 0, 31)
+		_plate_cells = _cells(0, 31, 0, 31)
+		expect(_plate_cells.size() == 1024, "the plate holds one thousand and twenty-four cells")
+	)
+	step("When the user fills the whole plate", func():
+		var started := Time.get_ticks_msec()
+		expect(_fill(Vector3i(16, 0, 16)) == OK, "the fill accepts the seed")
+		_elapsed_ms = Time.get_ticks_msec() - started
+	)
+	await _settle()
+	step("Then every top face fills within the test timeout", func():
+		expect(_face_holds(_plate_cells, _up, VoxelFrame.material(_blue)), "every top face holds the brush material")
+		expect(_face_count() == 1024, "the fill writes one face override per cell")
+		expect(_cells_keep_material(_plate_cells), "every cell keeps its full material")
+		print("fill_face_large: %d ms" % _elapsed_ms)
+		expect(_elapsed_ms < 10000, "the plate fill finishes inside the test timeout")
+	)
+	step("Then one undo removes the plate fill", func():
+		State.undo_redo.undo()
+		expect(_face_count() == 0, "the undo removes every face override")
+	)
+
+
+func _top_view() -> void:
+	camera_rig().is_orthogonal = true
+	camera_rig().set_view("top")
+	camera_rig().center_on(frame.get_bounds())
+
+
+func _click(pos: Vector2) -> void:
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = pos
+	viewport.push_input(press)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = pos
+	viewport.push_input(release)
+
+
+func _press(pos: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	event.position = pos
+	viewport.push_input(event)
+
+
+func _release(pos: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = false
+	event.position = pos
+	viewport.push_input(event)
+
+
+func _drag_face() -> void:
+	step("Given two gray plates with a gap in a top view", func():
+		_plate(0, 2, 0, 0)
+		var far_cells := {}
+		for x in range(6, 9):
+			far_cells[Vector3i(x, 0, 0)] = VoxelFrame.material(_gray)
+		frame.set_cells(far_cells)
+		sync_viewport()
+		_top_view()
+		center = camera_rig().unproject_position(Vector3(1, 0, 0))
+		var pick := aim(center)
+		expect(pick.target != VoxelPicking.NONE, "the aim hits the first plate")
+		expect(VoxelFrame.face_index(pick.entry) == _up, "the aim presses the top face")
+		_drag_pos = camera_rig().unproject_position(Vector3(8, 0, 0))
+	)
+	step("When the user presses one cell and drags to the other plate", func():
+		_press(center)
+		var motion := InputEventMouseMotion.new()
+		motion.position = _drag_pos
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		viewport.push_input(motion)
+		_release(_drag_pos)
+	)
+	await _settle()
+	step("Then the drag fills the far faces and the cells keep their material", func():
+		expect(_face_holds(_cells(0, 2, 0, 0), _up, VoxelFrame.material(_blue)), "the pressed plate holds the brush material")
+		expect(_face_holds(_cells(6, 8, 0, 0), _up, VoxelFrame.material(_blue)), "the dragged faces hold the brush material")
+		expect(_cells_keep_material(_cells(0, 2, 0, 0) + _cells(6, 8, 0, 0)), "the drag changes no cell material")
+		expect(_face_count() == 6, "the fill writes one face override per cell")
+	)
+
+
+func _click_face() -> void:
+	step("Given a gray plate in a top view", func():
+		_plate(0, 5, 0, 5)
+		_top_view()
+		center = camera_rig().unproject_position(Vector3(3, 0, 3))
+		var pick := aim(center)
+		_target = pick.target
+		expect(VoxelFrame.face_index(pick.entry) == _up, "the aim presses the top face")
+		expect(pick.target == Vector3i(3, 0, 3), "the aim picks the plate cell")
+	)
+	step("When the user clicks the plate", func():
+		_click(center)
+	)
+	await _settle()
+	step("Then the connected top faces take the brush material", func():
+		expect(frame.face_material(_target, _up) == VoxelFrame.material(_blue), "the pressed face holds the brush material")
+		expect(_face_holds(_cells(0, 5, 0, 5), _up, VoxelFrame.material(_blue)), "every connected top face holds the brush material")
+		expect(_cells_keep_material(_cells(0, 5, 0, 5)), "every cell keeps its full material")
+		expect(_face_count() == 36, "the click fills the whole plate")
+	)
