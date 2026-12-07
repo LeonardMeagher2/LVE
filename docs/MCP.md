@@ -99,10 +99,10 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `set_tag_range` | Set one tag's inclusive frame range |
 | `set_active_tag` | Select one tag or clear the selection |
 | `set_tag_loop` | Set one tag's loop mode and repeat count |
-| `set_tool` | Select brush, eraser, paint, or fill and set its options |
+| `set_tool` | Select brush, eraser, paint, fill, or eyedropper and set its options |
 | `set_material` | Set the current material, emission, or palette entry |
 | `set_palette` | Replace the document palette in order. One undo action |
-| `stroke` | Draw a brush, paint, or eraser stroke through cell points |
+| `stroke` | Draw a brush, paint, or eraser stroke through cell points. The eyedropper writes no cells, so the call refuses it |
 | `fill` | Fill a connected or matching region from a seed |
 | `build_shape` | Build a box, ellipsoid, or cone from SDF primitives. Add, subtract, or intersect. One call is one undo action |
 | `write_cells` | Write or erase cells, boxes, or runs, one form per call, with optional per-cell materials and frames. A later call overwrites what it covers. One call is one undo action |

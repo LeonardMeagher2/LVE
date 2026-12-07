@@ -535,11 +535,11 @@ const TOOLS := [
 	},
 	{
 		"name": "set_tool",
-		"description": "Select the real editor tool and set its options. This changes the user's toolbar and option bar. Use brush, eraser, paint, or fill. For fill, set connected false to replace every matching cell in the frame, not only the connected region. Guide: `lve://guide/write`.",
+		"description": "Select the real editor tool and set its options. This changes the user's toolbar and option bar. Use brush, eraser, paint, fill, or eyedropper. For fill, set connected false to replace every matching cell in the frame, not only the connected region. Guide: `lve://guide/write`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"tool": {"type": "string", "enum": ["brush", "eraser", "paint", "fill"]},
+				"tool": {"type": "string", "enum": ["brush", "eraser", "paint", "fill", "eyedropper"]},
 				"diameter": {"type": "integer", "minimum": 1, "maximum": 64},
 				"shape": {"type": "string", "enum": ["cube", "sphere"]},
 				"pixel_perfect": {"type": "boolean"},
@@ -629,7 +629,7 @@ const TOOLS := [
 	},
 	{
 		"name": "stroke",
-		"description": "Draw with the active brush, paint, or eraser tool through cell centers. Select the tool first. Each call is one undo action. Guide: `lve://guide/write`.",
+		"description": "Draw with the active brush, paint, or eraser tool through cell centers. Select the tool first. The eyedropper samples a material and writes no cells, so this call refuses it. Each call is one undo action. Guide: `lve://guide/write`.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {

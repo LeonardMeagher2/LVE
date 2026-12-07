@@ -2652,8 +2652,8 @@ func _set_tool(args: Dictionary) -> Dictionary:
 	if not (tool_value is String):
 		return _tool_error("tool must be a string.")
 	var tool_id: String = tool_value
-	if not ["brush", "eraser", "paint", "fill"].has(tool_id):
-		return _tool_error("tool must be brush, eraser, paint, or fill.")
+	if not ["brush", "eraser", "paint", "fill", "eyedropper"].has(tool_id):
+		return _tool_error("tool must be brush, eraser, paint, fill, or eyedropper.")
 	var diameter := -1
 	var diameter_value: Variant = args.get("diameter", null)
 	if diameter_value is int or diameter_value is float:
@@ -2692,7 +2692,13 @@ func _set_tool(args: Dictionary) -> Dictionary:
 		var settings: PaintToolSettings = plugin.get("_settings")
 		if settings == null:
 			return _tool_error("The paint settings are not ready.")
-		settings.tool = PaintToolSettings.Tools.FILL if tool_id == "fill" else PaintToolSettings.Tools.PAINTBRUSH
+		match tool_id:
+			"fill":
+				settings.tool = PaintToolSettings.Tools.FILL
+			"eyedropper":
+				settings.tool = PaintToolSettings.Tools.EYEDROPPER
+			_:
+				settings.tool = PaintToolSettings.Tools.PAINTBRUSH
 		if diameter > 0:
 			settings.diameter = diameter
 		if shape >= 0:
@@ -2897,6 +2903,8 @@ func _stroke(args: Dictionary) -> Dictionary:
 		return _tool_error("points must hold at least one cell.")
 	var info := _active_tool_info()
 	var tool_id := str(info.get("id", ""))
+	if tool_id == "eyedropper":
+		return _tool_error("The eyedropper samples a material and writes no cells. Use set_material or select another tool.")
 	var node_value: Variant = info.get("node")
 	if not (node_value is VoxelTool):
 		return _tool_error("Select a tool first.")
@@ -3538,6 +3546,8 @@ func _active_tool_info() -> Dictionary:
 		var settings: PaintToolSettings = paint.get("_settings")
 		var tool_node: Node3D = paint.get("_tool")
 		if settings != null and tool_node != null:
+			if settings.tool == PaintToolSettings.Tools.EYEDROPPER:
+				return {"id": "eyedropper", "node": tool_node, "params": {}}
 			var tool_id := "paint"
 			if settings.tool == PaintToolSettings.Tools.FILL:
 				tool_id = "fill"
@@ -3595,9 +3605,6 @@ func _active_tool_info() -> Dictionary:
 	var transform: Node = _plugin("TransformPlugin")
 	if transform != null and _toolbar_pressed(transform):
 		return {"id": "transform", "node": transform.get("_current_tool"), "params": {}}
-	var eyedropper: Node = _plugin("EyedropperPlugin")
-	if eyedropper != null and _toolbar_pressed(eyedropper):
-		return {"id": "eyedropper", "node": eyedropper.get("_tool"), "params": {}}
 	return {"id": "", "node": null, "params": {}}
 
 
