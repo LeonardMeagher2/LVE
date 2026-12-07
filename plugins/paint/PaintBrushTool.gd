@@ -94,7 +94,8 @@ func _paints_existing() -> bool:
 
 
 func _paints_faces() -> bool:
-	return _settings.faces and _settings.tool == _settings.Tools.PAINTBRUSH
+	var paint_settings := _settings as PaintToolSettings
+	return paint_settings != null and paint_settings.faces and paint_settings.tool == PaintToolSettings.Tools.PAINTBRUSH
 
 
 func pick_drag(request: PickRequest) -> PickResult:
