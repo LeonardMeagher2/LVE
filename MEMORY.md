@@ -290,7 +290,7 @@
 - 2026-12-07T00:00Z [imp:9] [notes/tools-and-undo] `SurfaceMask.NEIGHBORS` must use the `VoxelFrame.face_index` order: LEFT, RIGHT, DOWN, UP, FORWARD, BACK. The UP and DOWN entries were swapped, so an up-face check tested the cell below.
 - 2026-12-07T00:00Z [imp:6] [notes/tools-and-undo] A fill drag has no pick `entry`, so `face_index` returns -1. Carry the stroke face to the drag seeds, or a face stroke becomes a cell fill that changes the base materials.
 - 2026-12-07T00:00Z [imp:6] [notes/tools-and-undo] A face fill writes only through `set_face_material`. The cell material and the occupancy stay. One stroke is one undo step, because the transaction snapshot holds the face rows of each chunk.
-- 2026-12-07T00:00Z [imp:6] [notes/tools-and-undo] A 32 by 32 plate shell takes 2176 faces. It measures 23 ms for the field, 6.6 ms for the BFS, and 27 ms for the apply. A 96 by 96 plate shell takes 18816 faces and measures 202 ms, 57 ms, and 236 ms. The streamed tool path took 1072 ms over 147 frames.
+- 2026-12-07T00:00Z [imp:6] [notes/tools-and-undo] A 32 by 32 plate shell takes 2176 faces. It measures 23 ms for the field, 7 ms for the BFS, and 28 ms for the apply. A 96 by 96 plate shell takes 18816 faces and measures 209 ms, 62 ms, and 241 ms. The streamed tool path took 1076 ms over 148 frames.
 - 2026-08-19T00:00Z [imp:5] [notes/tools-and-undo] Brush strokes connect consecutive picks and include the final cell.
 - 2026-08-19T00:00Z [imp:5] [notes/tools-and-undo] Pixel-perfect strokes hold a pending cell to prevent gaps. Flush that cell on release.
 - 2026-08-23T00:00Z [imp:5] [notes/tools-and-undo] Under angled views, projected cell centers can pick neighboring cells. Use the actual picking functions in tests.
