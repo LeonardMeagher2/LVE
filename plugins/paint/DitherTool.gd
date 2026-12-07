@@ -17,8 +17,7 @@ func _init() -> void:
 
 
 func _paints_faces() -> bool:
-	var paint_settings := _settings as PaintToolSettings
-	return paint_settings != null and paint_settings.faces and paint_settings.tool == PaintToolSettings.Tools.DITHER
+	return true
 
 
 func open_stroke() -> VoxelEditTransaction:
@@ -41,7 +40,7 @@ func _apply_pick(target: Vector3i, hit: Vector3i) -> void:
 func update_visual(pick: PickResult) -> void:
 	var frame := _current_preview_frame()
 	var density := _active_density()
-	var face := VoxelFrame.face_index(pick.entry) if _paints_faces() and pick.hit != VoxelPicking.NONE else -1
+	var face := VoxelFrame.face_index(pick.entry) if pick.hit != VoxelPicking.NONE else -1
 	if not is_equal_approx(density, _preview_density) \
 			or pick.target != _preview_center or frame != _preview_frame or face != _cursor_face:
 		_preview_density = density
@@ -57,7 +56,7 @@ func _cursor_pattern(pattern: Dictionary) -> Dictionary:
 	var origin := _current_origin()
 	if pattern.is_empty() or frame == null or origin == VoxelPicking.NONE or _last_pick == null:
 		return {}
-	var face := _cursor_face if _paints_faces() else -1
+	var face := _cursor_face
 	var filtered := DitherMask.filter_pattern(pattern, _last_pick.target, _active_density(), frame, origin, face)
 	filtered.make_read_only()
 	return filtered
@@ -75,10 +74,6 @@ func _build_job() -> BrushJob:
 	job.dither_density = _stroke_density if _stroke_origin_ready else -1.0
 	job.dither_origin = _stroke_origin if _stroke_origin_ready else Vector3i.ZERO
 	return job
-
-
-func _cursor_uses_world_cells() -> bool:
-	return _paints_faces()
 
 
 func _exit_tree() -> void:

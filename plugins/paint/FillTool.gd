@@ -325,7 +325,7 @@ func _enqueue_seed(seed_cell: Vector3i, face := -1) -> void:
 
 
 func _paints_faces() -> bool:
-	return _settings.faces
+	return true
 
 
 func _pick_face(pick: PickResult) -> int:

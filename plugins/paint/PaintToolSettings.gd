@@ -82,14 +82,6 @@ var spray_radius: int :
 		emit_changed()
 
 
-@export var faces := false:
-	set(value):
-		if value == faces:
-			return
-		faces = value
-		emit_changed()
-
-
 @export var clear_faces := false:
 	set(value):
 		if value == clear_faces:

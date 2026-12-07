@@ -38,8 +38,6 @@ class SurfacePreviewJob extends VoxelFrame.EditJob:
 
 	var pattern := {}
 
-	var display_color := Color.WHITE
-
 	var face := -1
 
 	var material := PackedFloat32Array()
@@ -52,37 +50,24 @@ class SurfacePreviewJob extends VoxelFrame.EditJob:
 
 
 	func run() -> void:
+		if face < 0:
+			return
 		var cells := {}
 		for offset: Vector3i in pattern:
 			cells[center + offset] = true
-		if face >= 0:
-			var targets := context.expand_faces(cells, face, frame, self)
-			if not checkpoint(0) or targets.is_empty():
-				return
-			var cell_materials := {}
-			var faces := {}
-			for target: Array in targets:
-				var target_cell: Vector3i = target[0]
-				if not frame.has(target_cell):
-					continue
-				cell_materials[target_cell] = frame.get_material(target_cell)
-				if not clear_faces:
-					faces[target_cell] = {target[1]: material}
-			payload = VoxelPreviewScript.build_face_payload(cell_materials, faces)
+		var targets := context.expand_faces(cells, face, frame, self)
+		if not checkpoint(0) or targets.is_empty():
 			return
-		var changes := {}
-		var completed := 0
-		for cell_position: Vector3i in cells:
-			changes[cell_position] = display_color
-			completed += 1
-			if completed % 4096 == 0 and not checkpoint(completed):
-				return
-		var world := context.expand(changes, frame, true, null, self, true)
-		if not checkpoint(0) or world.is_empty():
-			return
-		var shown: Array[Vector3i] = []
-		shown.assign(world.keys())
-		payload = VoxelPreviewScript.build_solid_payload(shown, display_color)
+		var cell_materials := {}
+		var faces := {}
+		for target: Array in targets:
+			var target_cell: Vector3i = target[0]
+			if not frame.has(target_cell):
+				continue
+			cell_materials[target_cell] = frame.get_material(target_cell)
+			if not clear_faces:
+				faces[target_cell] = {target[1]: material}
+		payload = VoxelPreviewScript.build_face_payload(cell_materials, faces)
 
 
 func _init() -> void:
@@ -121,8 +106,7 @@ func _paints_existing() -> bool:
 
 
 func _paints_faces() -> bool:
-	var paint_settings := _settings as PaintToolSettings
-	return paint_settings != null and paint_settings.faces and paint_settings.tool == PaintToolSettings.Tools.PAINTBRUSH
+	return true
 
 
 func _clears_faces() -> bool:
@@ -131,8 +115,6 @@ func _clears_faces() -> bool:
 
 
 func _preview_face() -> int:
-	if not _paints_faces():
-		return -1
 	if _stroke_faces and _stroke_face >= 0:
 		return _stroke_face
 	if _last_pick == null or _last_pick.hit == VoxelPicking.NONE:
@@ -154,40 +136,7 @@ func _cursor_uses_world_cells() -> bool:
 	return true
 
 
-func _cursor_world_cells(center: Vector3i, pattern: Dictionary) -> Dictionary:
-	if center == VoxelPicking.NONE or pattern.is_empty() or _paints_faces():
-		return {}
-	var frame := _current_preview_frame()
-	var context := _current_preview_context()
-	if frame == null or context == null:
-		return {}
-	var key := _preview_key_for(center)
-	if key != _preview_key:
-		_preview_key = key
-	var estimate := pattern.size() * _symmetry_mask_count(context.axes)
-	last_preview_inline = estimate <= INLINE_SURFACE_PREVIEW_LIMIT
-	if last_preview_inline:
-		var changes := {}
-		for offset: Vector3i in pattern:
-			changes[center + offset] = Color.TRANSPARENT
-		var world := context.expand(changes, frame, true, null, null, true)
-		world.make_read_only()
-		_last_world = world
-		_last_world_frame = frame
-		return world
-	_request_surface_preview(center, pattern, frame, context)
-
-
-	if _last_world_frame == frame:
-		return _last_world
-	_last_world = {}
-	_last_world_frame = frame
-	return {}
-
-
 func _submit_world_cursor(center: Vector3i, pattern: Dictionary) -> bool:
-	if not _paints_faces():
-		return false
 	_show_face_cursor(center, pattern)
 	return true
 
@@ -256,7 +205,7 @@ func _install_face_targets(targets: Array, frame: VoxelFrame) -> void:
 func _clear_face_cursor() -> void:
 	_last_world = {}
 	_last_world_frame = null
-	$Cursor.show_voxels({})
+	$Cursor.show_selection(null)
 
 
 func update_visual(pick: PickResult) -> void:
@@ -267,12 +216,6 @@ func update_visual(pick: PickResult) -> void:
 			_preview_key = key
 			_cursor_axis = -1
 	super.update_visual(pick)
-
-
-func _build_job() -> BrushJob:
-	var job := super._build_job()
-	job.surface_only = true
-	return job
 
 
 func _on_color_changed(color: Color) -> void:
@@ -316,7 +259,7 @@ func _preview_key_for(target: Vector3i) -> Array:
 		context.axes, context.origin_twice,
 		context.slice_axis, context.slice_index, context.slice_count,
 		context.bounded_axes, context.bounds_min, context.bounds_max,
-		selection_revision, size, _settings.faces,
+		selection_revision, size,
 		_preview_face(), State.current_material, _preview_clears_face(),
 	]
 
@@ -327,7 +270,6 @@ func _request_surface_preview(center: Vector3i, pattern: Dictionary, frame: Voxe
 		"context": context,
 		"snapshot": frame.copy_chunks(_preview_chunks(center, pattern, context)),
 		"pattern": pattern,
-		"color": State.current_color,
 		"face": _preview_face(),
 		"material": State.current_material.duplicate(),
 		"clear_faces": _preview_clears_face(),
@@ -346,7 +288,6 @@ func _start_surface_preview() -> void:
 	job.context = request["context"]
 	job.center = request["center"]
 	job.pattern = request["pattern"]
-	job.display_color = request["color"]
 	job.face = request["face"]
 	job.material = request["material"]
 	job.clear_faces = request["clear_faces"]
@@ -370,7 +311,7 @@ func _pump_surface_preview() -> void:
 			_last_world_frame = _current_preview_frame()
 			last_face_preview_fallback = false
 		else:
-			$Cursor.show_voxels({})
+			$Cursor.show_selection(null)
 			_last_world = {}
 			_last_world_frame = _current_preview_frame()
 			last_face_preview_fallback = job.face >= 0
