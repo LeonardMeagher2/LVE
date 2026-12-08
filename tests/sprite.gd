@@ -101,7 +101,7 @@ func _projection_run() -> void:
 					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.RED))
 		State.frames_changed.emit()
 		settings.get_node("SizeRow/Pixels").set_value_no_signal(4)
-		settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		settings.get_node("ViewRow/View").select(0)
 		settings.get_node("ViewRow/View").item_selected.emit(0)
 		exporter._model_camera.set_view("default")
@@ -158,7 +158,7 @@ func _sampling_run() -> void:
 
 func _sheet_run() -> void:
 	step("Given a red frame, a blue frame, and an empty frame", func():
-		settings.get_node("TurntableRow/Turntable").button_pressed = false
+		settings.get_node("ViewRow/Turntable").button_pressed = false
 		State.document.set_cell(0, Vector3i(-1, 0, 0), VoxelFrame.material(Color.RED))
 		State.document.add_frame()
 		State.document.set_cell(1, Vector3i(1, 0, 0), VoxelFrame.material(Color.BLUE))

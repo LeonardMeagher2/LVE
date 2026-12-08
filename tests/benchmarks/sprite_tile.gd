@@ -41,8 +41,8 @@ func _run() -> void:
 	exporter._restore_export_settings()
 	exporter._sheet_settings.get_node("ViewRow/View").select(2)
 	exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
-	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
-	exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(VIEWS)
+	exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
+	exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(VIEWS)
 	var base := {
 		"first_frame": 0,
 		"last_frame": FRAMES - 1,

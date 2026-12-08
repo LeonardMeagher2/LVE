@@ -28,7 +28,7 @@ func before_test() -> void:
 	exporter._model_camera.is_orthogonal = true
 	exporter._model_camera.size = 16.0
 	exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(false)
-	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+	exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 	original_lighting = exporter._model_scene.get_lighting_settings()
 	var lighting := original_lighting.duplicate()
 	lighting.shaded = false

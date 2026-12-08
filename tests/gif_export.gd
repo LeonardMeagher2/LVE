@@ -160,8 +160,8 @@ func _export_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
-		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(2)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(2)
 		State.current_frame = 1
 		renderer_count = VoxelRenderer._active_renderer_count
 		var gif_button: Button = exporter._gif_button
@@ -223,7 +223,7 @@ func _composite_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		exporter._gif_button.button_pressed = true
 	)
 	var error: Error = await exporter.export_gif(gif_path)
@@ -261,8 +261,8 @@ func _preview_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(true)
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
-		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(2)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(2)
 		exporter._gif_button.set_pressed_no_signal(false)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 	)

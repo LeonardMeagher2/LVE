@@ -32,7 +32,7 @@ func _run() -> void:
 		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = false
 		exporter._controls.get_node("ExportRow/Metadata").button_pressed = true
 		exporter._model_camera._yaw = deg_to_rad(30.0)
 		exporter._model_camera._pitch = deg_to_rad(20.0)
@@ -86,7 +86,7 @@ func _run() -> void:
 		expect(not viewport_scene().get_lighting_settings().shadows, "the editor restores the saved Shadows view option")
 		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 4, "the pixels per voxel is restored")
 		expect(exporter._sheet_settings.get_node("ViewRow/View").selected == 2, "the selected sprite view is restored")
-		expect(not exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed, "the saved turntable choice is restored")
+		expect(not exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed, "the saved turntable choice is restored")
 		expect(exporter._controls.get_node("ExportRow/Metadata").button_pressed, "the saved metadata choice is restored")
 		expect(exporter._sheet_lighting().color == Color(0, 0, 1), "the export color is restored")
 		expect(exporter._model_scene.get_lighting_settings().view_locked, "the export view lock is restored")

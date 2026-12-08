@@ -45,7 +45,7 @@ func _cost() -> void:
 		expect(document.frames[0].count() > 1000, "each frame holds a sphere")
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(false)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 	)
 	if DisplayServer.get_name() == "headless":
 		step("Then the export benchmark needs a window", func():

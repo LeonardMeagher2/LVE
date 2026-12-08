@@ -277,7 +277,7 @@ func _run() -> void:
 
 func _preview_behavior() -> void:
 	step("When the user changes the sheet layout several times", func():
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = false
 		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 8
 		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
@@ -401,13 +401,13 @@ func _preview_behavior() -> void:
 		expect(main.get_node("%Viewport").get_node("ControlBar/PanToggle").button_pressed, "preview camera modes preserve the editor camera mode")
 	)
 	step("When the user changes turntable settings during a preview render", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").value = 4
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = true
+		exporter._sheet_settings.get_node("ViewRow/Views").value = 4
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = true
 	)
 	while not exporter._preview_running:
 		await get_tree().process_frame
 	step("When the user changes the turntable to eight views", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").value = 8
+		exporter._sheet_settings.get_node("ViewRow/Views").value = 8
 	)
 	await _wait_preview()
 	for _frame in 120:
@@ -542,7 +542,7 @@ func _preview_scale() -> void:
 		exporter._sheet_settings.get_node("ViewRow/View").select(1)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(16)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 	)
 	await _wait_preview()
@@ -567,11 +567,11 @@ func _dither_button() -> void:
 		exporter._restore_export_settings()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 	)
-	var button: Node = exporter._sheet_settings.get_node("DitherRow/Dither")
-	var shading: OptionButton = exporter._sheet_settings.get_node("ShadingRow/Shading")
-	step("Then stepped shading is the default", func():
-		expect(shading.selected == 1, "stepped shading is the default")
-		expect(button.editable, "the dither button starts editable")
+	var button: Node = exporter._sheet_settings.get_node("SizeRow/Dither")
+	var toggle: Button = exporter._sheet_settings.get_node("SizeRow/DitherToggle")
+	step("Then the dither toggle is on and stepped shading is the default", func():
+		expect(toggle.button_pressed, "the dither toggle starts on")
+		expect(button.editable, "the strength starts editable")
 	)
 	step("When the dither value changes", func():
 		button.value = 0.35
@@ -582,27 +582,31 @@ func _dither_button() -> void:
 		expect(bool(sprite.pixel_art), "the sheet keeps stepped shading")
 		expect(is_equal_approx(float(State.document.export_settings.dither_strength), 0.35), "the document holds the strength")
 	)
-	step("When the user picks smooth shading", func():
-		shading.select(0)
-		shading.item_selected.emit(0)
+	step("When the user turns the dither toggle off", func():
+		toggle.set_pressed_no_signal(false)
+		toggle.toggled.emit(false)
 	)
-	step("Then smooth shading disables the dither without losing the value", func():
+	step("Then smooth shading disables the strength without losing the value", func():
 		var sprite: Dictionary = exporter.current_export_settings().sprite
 		expect(not bool(sprite.pixel_art), "the export settings are smooth")
-		expect(not button.editable, "the dither button is disabled")
-		expect(is_equal_approx(float(button.value), 0.35), "the dither value stays")
+		expect(not button.editable, "the strength is disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the strength stays")
 	)
 	step("When the saved settings restore", func():
 		exporter._restore_export_settings()
 	)
-	step("Then the shading and dither follow the saved choices", func():
-		expect(shading.selected == 0, "the shading returns to smooth")
-		expect(not button.editable, "the dither stays disabled")
-		expect(is_equal_approx(float(button.value), 0.35), "the dither value returns")
+	step("Then the toggle and strength follow the saved choices", func():
+		expect(not toggle.button_pressed, "the toggle returns to off")
+		expect(not button.editable, "the strength stays disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the strength returns")
 	)
-	step("When the user returns to stepped shading", func():
-		shading.select(1)
-		shading.item_selected.emit(1)
+	step("When the user turns the dither toggle on", func():
+		toggle.set_pressed_no_signal(true)
+		toggle.toggled.emit(true)
+	)
+	step("Then stepped shading returns", func():
+		expect(toggle.button_pressed, "the toggle is on")
+		expect(button.editable, "the strength is editable")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
@@ -656,25 +660,25 @@ func _views_floor() -> void:
 	step("Given the export tab with the turntable on", func():
 		exporter = plugin("ExportPlugin")
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
 		exporter._sync()
 	)
 	step("When the user sets one view", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(1)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(1)
 		exporter._sync()
 	)
 	step("Then the view count stops at two and stays editable", func():
-		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		var views: SpinBox = exporter._sheet_settings.get_node("ViewRow/Views")
 		expect(int(views.value) == 2, "one view becomes two")
 		expect(views.editable, "the view count stays editable while the turntable is on")
 		expect(exporter._view_count() == 2, "the sheet renders two views")
 	)
 	step("When the user turns the turntable off", func():
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		exporter._sync()
 	)
 	step("Then a plain sheet uses one view", func():
-		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		var views: SpinBox = exporter._sheet_settings.get_node("ViewRow/Views")
 		expect(not views.editable, "the view count disables without the turntable")
 		expect(exporter._view_count() == 1, "a plain sheet uses one view")
 	)

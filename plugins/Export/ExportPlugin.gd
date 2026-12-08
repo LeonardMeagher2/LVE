@@ -35,9 +35,10 @@ const SPRITE_OPTION_DEFAULTS := {
 @onready var _light_button: Button = _controls.get_node("ControlBar/LightToggle")
 @onready var _maps_button: Button = _controls.get_node("ControlBar/MapsToggle")
 @onready var _specular_intensity = _controls.get_node("ControlBar/SpecularIntensity")
-@onready var _dither = _sheet_settings.get_node("DitherRow/Dither")
-@onready var _dither_row = _sheet_settings.get_node("DitherRow")
-@onready var _shading: OptionButton = _sheet_settings.get_node("ShadingRow/Shading")
+@onready var _dither = _sheet_settings.get_node("SizeRow/Dither")
+@onready var _dither_toggle: Button = _sheet_settings.get_node("SizeRow/DitherToggle")
+@onready var _turntable: Button = _sheet_settings.get_node("ViewRow/Turntable")
+@onready var _views: SpinBox = _sheet_settings.get_node("ViewRow/Views")
 @onready var _dialog: FileDialog = _menu_item.get_node("ExportDialog")
 @onready var _sheet_dialog: FileDialog = _menu_item.get_node("SpriteSheetDialog")
 @onready var _gif_dialog: FileDialog = _menu_item.get_node("GifDialog")
@@ -112,9 +113,6 @@ func _ready() -> void:
 	for view in VIEWS:
 		_sheet_settings.get_node("ViewRow/View").add_item(view)
 	_sheet_settings.get_node("ViewRow/View").select(1)
-	for shading in ["Smooth", "Stepped"]:
-		_shading.add_item(shading)
-	_shading.select(1)
 	add_menu_bar_item(_menu_item)
 	add_tab(_workspace)
 	var panels: BoxContainer = _workspace.get_node("%Panels")
@@ -148,12 +146,12 @@ func _ready() -> void:
 	_sheet_settings.get_node("ViewRow/View").item_selected.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("ViewRow/Center").toggled.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("ViewRow/Center").visible = false
-	_sheet_settings.get_node("TurntableRow/Views").value_changed.connect(_sheet_settings_changed.unbind(1))
+	_views.value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Pixels").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Reset").pressed.connect(_reset_sprite_size)
-	_sheet_settings.get_node("TurntableRow/Turntable").toggled.connect(_sheet_settings_changed.unbind(1))
+	_turntable.toggled.connect(_sheet_settings_changed.unbind(1))
 	_dither.value_changed.connect(_sheet_settings_changed.unbind(1))
-	_shading.item_selected.connect(_on_shading_selected)
+	_dither_toggle.toggled.connect(_on_dither_toggled)
 	_controls.get_node("ExportRow/Metadata").toggled.connect(_save_export_settings.unbind(1))
 	_model.get_node("AnimationRow/Center").toggled.connect(_model_settings_changed.unbind(1))
 	_model.get_node("AnimationRow/Tags").item_selected.connect(_on_model_tag_selected)
@@ -183,14 +181,14 @@ func _save_export_settings() -> void:
 		"view": _sheet_settings.get_node("ViewRow/View").selected,
 		"sprite_center": _sheet_settings.get_node("ViewRow/Center").button_pressed,
 		"pixels_per_voxel": int(_sheet_settings.get_node("SizeRow/Pixels").value),
-		"pixel_art": _shading.selected == 1,
+		"pixel_art": _dither_toggle.button_pressed,
 		"ramp_steps": int(_sprite_options.ramp_steps),
-		"dither": float(_dither.value) > 0.0,
+		"dither": _dither_toggle.button_pressed and float(_dither.value) > 0.0,
 		"dither_strength": float(_dither.value),
 		"palette": bool(_sprite_options.palette),
 		"palette_size": int(_sprite_options.palette_size),
-		"turntable": _sheet_settings.get_node("TurntableRow/Turntable").button_pressed,
-		"views": _sheet_settings.get_node("TurntableRow/Views").value,
+		"turntable": _turntable.button_pressed,
+		"views": _views.value,
 		"metadata": _controls.get_node("ExportRow/Metadata").button_pressed,
 		"normal": _light_button.button_pressed,
 		"specular": _light_button.button_pressed,
@@ -223,10 +221,10 @@ func _restore_export_settings() -> void:
 	var saved_dither := 1.0 if bool(saved.get("dither", false)) else 0.0
 	_sprite_options.dither_strength = clampf(float(saved.get("dither_strength", saved_dither)), 0.0, 1.0)
 	_dither.set_value_no_signal(_sprite_options.dither_strength)
-	_shading.select(1 if bool(_sprite_options.pixel_art) else 0)
+	_dither_toggle.set_pressed_no_signal(bool(_sprite_options.pixel_art))
 	_update_dither_state()
-	_sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(saved.get("turntable", true))
-	_sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(saved.get("views", 8))
+	_turntable.set_pressed_no_signal(saved.get("turntable", true))
+	_views.set_value_no_signal(saved.get("views", 8))
 	_controls.get_node("ExportRow/Metadata").set_pressed_no_signal(saved.get("metadata", false))
 	_light_button.set_pressed_no_signal(bool(saved.get("normal", false)) or bool(saved.get("specular", false)))
 	_maps_button.set_pressed_no_signal(false)
@@ -426,9 +424,9 @@ func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> D
 func _view_count() -> int:
 	if not is_instance_valid(_sheet_settings):
 		return 1
-	if not _sheet_settings.get_node("TurntableRow/Turntable").button_pressed:
+	if not _turntable.button_pressed:
 		return 1
-	return clampi(int(_sheet_settings.get_node("TurntableRow/Views").value), MIN_VIEWS, MAX_VIEWS)
+	return clampi(int(_views.value), MIN_VIEWS, MAX_VIEWS)
 
 
 func _sprite_settings() -> Dictionary:
@@ -436,7 +434,7 @@ func _sprite_settings() -> Dictionary:
 	if is_instance_valid(_sheet_settings):
 		options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
 		options.center = _sheet_settings.get_node("ViewRow/Center").button_pressed
-		options.pixel_art = _shading.selected == 1
+		options.pixel_art = _dither_toggle.button_pressed
 		options.dither_strength = clampf(float(_dither.value), 0.0, 1.0)
 	return options
 
@@ -480,17 +478,17 @@ func _on_sheet_tag_selected(index: int) -> void:
 	_sheet_settings_changed()
 
 
-func _on_shading_selected(index: int) -> void:
-	_sprite_options.pixel_art = index == 1
+func _on_dither_toggled(pressed: bool) -> void:
+	_sprite_options.pixel_art = pressed
 	_update_dither_state()
 	_sheet_settings_changed()
 
 
 func _update_dither_state() -> void:
-	var stepped: bool = _shading.selected == 1
-	_dither.editable = stepped
-	_dither_row.modulate.a = 1.0 if stepped else 0.4
-	_dither.tooltip_text = "Bayer dithering strength. Zero rounds to the nearest ramp step. One uses the full four-by-four pattern. Drag to change." if stepped else "Dither needs stepped shading."
+	var enabled: bool = _dither_toggle.button_pressed
+	_dither.editable = enabled
+	_dither.modulate.a = 1.0 if enabled else 0.5
+	_dither.tooltip_text = "Dither strength. Zero keeps the ramp steps. Drag above zero for the Bayer pattern." if enabled else "Turn the dither toggle on to change the strength."
 
 
 func _on_model_tag_selected(index: int) -> void:
@@ -702,8 +700,11 @@ func _sync() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").editable = not busy
 	_controls.get_node("ExportRow/Metadata").disabled = busy
 	_sheet_settings.get_node("SizeRow/Reset").disabled = busy
-	_sheet_settings.get_node("TurntableRow/Turntable").disabled = busy
-	_sheet_settings.get_node("TurntableRow/Views").editable = not busy and _sheet_settings.get_node("TurntableRow/Turntable").button_pressed
+	_dither_toggle.disabled = busy
+	_dither.editable = not busy and _dither_toggle.button_pressed
+	_dither.modulate.a = 1.0 if _dither.editable else 0.5
+	_turntable.disabled = busy
+	_views.editable = not busy and _turntable.button_pressed
 	_model.get_node("AnimationRow/Center").disabled = busy
 	_model.get_node("AnimationRow/Tags").disabled = busy
 	_model.get_node("AnimationRow/Play").disabled = busy or _model_range().x == _model_range().y

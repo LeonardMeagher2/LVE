@@ -60,7 +60,7 @@ func _run() -> void:
 	var exporter: Node = plugin("ExportPlugin")
 	exporter._restore_export_settings()
 	exporter._menu_item.get_node("ExportBtn").button_pressed = true
-	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+	exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 	var base := {
 		"first_frame": 0,
 		"last_frame": 0,
@@ -105,7 +105,7 @@ func _save_preview(exporter: Node, name: String, base: Dictionary, overrides: Di
 	exporter._sheet_settings.get_node("ViewRow/View").select(1)
 	exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
 	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(int(settings.pixels_per_voxel))
-	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+	exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 	exporter._sheet_settings_changed()
 	if DisplayServer.get_name() == "headless":
 		print("SAMPLE preview skipped: no window")

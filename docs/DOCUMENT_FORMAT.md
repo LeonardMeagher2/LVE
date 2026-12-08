@@ -199,7 +199,7 @@ The `center` and `sprite_center` choices centre every turntable view on one shee
 `dither_strength` sets the Bayer dithering strength from zero to one.
 Zero rounds to the nearest ramp step.
 One uses the full four-by-four pattern.
-The old `dither` flag is true when `dither_strength` is above zero.
+The old `dither` flag is true when stepped shading is on and `dither_strength` is above zero.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 
 Export lighting requires `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`.

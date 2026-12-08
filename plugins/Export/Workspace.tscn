@@ -19,7 +19,6 @@
 [ext_resource type="Texture2D" uid="uid://xdayct6rqacj" path="res://icons/view.svg" id="34_eye"]
 [ext_resource type="Texture2D" uid="uid://cu3f44nmx6uym" path="res://icons/texture.svg" id="35_texture"]
 [ext_resource type="Texture2D" path="res://icons/dither.svg" id="36_dither"]
-[ext_resource type="Texture2D" path="res://icons/smooth.svg" id="37_smooth"]
 
 [sub_resource type="Gradient" id="Gradient_light"]
 offsets = PackedFloat32Array(0, 1)
@@ -221,7 +220,7 @@ icon_alignment = 1
 [node name="Settings" type="GridContainer" parent="Panels/SheetPanel/Margin/Sheet" unique_id=468079803]
 layout_mode = 2
 theme_override_constants/h_separation = 12
-columns = 2
+columns = 1
 
 [node name="FrameRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=165152745]
 layout_mode = 2
@@ -260,6 +259,21 @@ visible = true
 icon = ExtResource("5_center")
 icon_alignment = 1
 
+[node name="Turntable" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/ViewRow" unique_id=46986535]
+layout_mode = 2
+tooltip_text = "Export each frame from evenly spaced views around the Y axis."
+toggle_mode = true
+button_pressed = true
+icon = ExtResource("23_turntable")
+icon_alignment = 1
+
+[node name="Views" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/ViewRow" unique_id=1152451950]
+layout_mode = 2
+min_value = 2.0
+max_value = 64.0
+value = 8.0
+suffix = "views"
+
 [node name="SizeRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=148998857]
 layout_mode = 2
 size_flags_horizontal = 3
@@ -285,55 +299,17 @@ tooltip_text = "Restore two pixels per voxel"
 icon = ExtResource("6_reset")
 icon_alignment = 1
 
-[node name="TurntableRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=1783773433]
+[node name="DitherToggle" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow"]
 layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Turntable" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/TurntableRow" unique_id=46986535]
-layout_mode = 2
-tooltip_text = "Export each frame from evenly spaced views around the Y axis."
+tooltip_text = "Stepped shading. Off keeps the smooth gradient. On quantises the light into ramp steps."
 toggle_mode = true
 button_pressed = true
-icon = ExtResource("23_turntable")
+icon = ExtResource("36_dither")
 icon_alignment = 1
 
-[node name="Views" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/TurntableRow" unique_id=1152451950]
+[node name="Dither" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" instance=ExtResource("33_value")]
 layout_mode = 2
-size_flags_horizontal = 3
-min_value = 2.0
-max_value = 64.0
-value = 8.0
-suffix = "views"
-
-[node name="ShadingRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Label" type="TextureRect" parent="Panels/SheetPanel/Margin/Sheet/Settings/ShadingRow"]
-layout_mode = 2
-size_flags_vertical = 4
-tooltip_text = "Shading style"
-texture = ExtResource("37_smooth")
-
-[node name="Shading" type="OptionButton" parent="Panels/SheetPanel/Margin/Sheet/Settings/ShadingRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Smooth keeps the continuous light gradient. Stepped quantises the light into ramp steps for pixel-art tones."
-
-[node name="DitherRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings"]
-layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Label" type="TextureRect" parent="Panels/SheetPanel/Margin/Sheet/Settings/DitherRow"]
-layout_mode = 2
-size_flags_vertical = 4
-tooltip_text = "Bayer dithering strength"
-texture = ExtResource("36_dither")
-
-[node name="Dither" parent="Panels/SheetPanel/Margin/Sheet/Settings/DitherRow" instance=ExtResource("33_value")]
-layout_mode = 2
-size_flags_horizontal = 3
-tooltip_text = "Bayer dithering strength. Zero rounds to the nearest ramp step. One uses the full four-by-four pattern. Drag to change."
+tooltip_text = "Dither strength. Zero keeps the ramp steps. Drag above zero for the Bayer pattern."
 min_value = 0.0
 max_value = 1.0
 step = 0.05
