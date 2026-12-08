@@ -104,7 +104,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 12. The binding reports `LVE_NATIVE_VERSION`, which is 12 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
+`Globals/Native/Kernels.gd` line 6 requires native version 13. The binding reports `LVE_NATIVE_VERSION`, which is 13 at `native/src/lve_native.cpp` line 31. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 

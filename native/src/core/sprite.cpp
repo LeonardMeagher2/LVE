@@ -601,6 +601,8 @@ void sprite_sample(
 								}
 							}
 							float level = 0.0f;
+							float metallic = 0.0f;
+							float specular[3] = { 0.0f, 0.0f, 0.0f };
 							if (p_shade) {
 								float ndl = normal[0] * p_light_direction[0] + normal[1] * p_light_direction[1] + normal[2] * p_light_direction[2];
 								if (ndl < 0.0f) {
@@ -645,12 +647,41 @@ void sprite_sample(
 									}
 									level = (float)step_index / (float)(steps - 1);
 								}
+								metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
+								const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
+								float half[3] = {
+									light_direction[0] - p_direction[0],
+									light_direction[1] - p_direction[1],
+									light_direction[2] - p_direction[2],
+								};
+								const float half_length = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+								float highlight = 0.0f;
+								if (half_length > 0.00001f) {
+									for (int axis = 0; axis < 3; axis++) {
+										half[axis] /= half_length;
+									}
+									float ndh = normal[0] * half[0] + normal[1] * half[1] + normal[2] * half[2];
+									if (ndh < 0.0f) {
+										ndh = 0.0f;
+									} else if (ndh > 1.0f) {
+										ndh = 1.0f;
+									}
+									const float shininess = 2.0f + 126.0f * (1.0f - roughness) * (1.0f - roughness);
+									highlight = std::pow(ndh, shininess) * (1.0f - roughness);
+								}
+								const float specular_scale = shadowed ? 0.0f : highlight * ndl;
+								for (int channel = 0; channel < 3; channel++) {
+									const float f0 = 0.04f + (material[channel] - 0.04f) * metallic;
+									specular[channel] = f0 * p_light_color[channel] * specular_scale;
+								}
 							}
 							uint8_t *target = r_out.rgba.data() + pixel * 4;
 							for (int channel = 0; channel < 3; channel++) {
 								float value = material[channel];
 								if (p_shade) {
-									value = value * (p_ambient_color[channel] + p_light_color[channel] * level);
+									value = value * (1.0f - metallic) * (p_ambient_color[channel] + p_light_color[channel] * level)
+											+ value * metallic * p_ambient_color[channel]
+											+ specular[channel];
 								}
 								value += material[4 + channel];
 								if (value < 0.0f) {

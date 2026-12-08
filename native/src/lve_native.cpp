@@ -28,7 +28,7 @@
 
 using namespace godot;
 
-constexpr int LVE_NATIVE_VERSION = 12;
+constexpr int LVE_NATIVE_VERSION = 13;
 
 namespace {
 
