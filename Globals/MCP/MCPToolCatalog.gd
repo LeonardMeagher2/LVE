@@ -248,6 +248,18 @@ const TOOLS := [
 		},
 	},
 	{
+		"name": "sprite_check",
+		"description": "Measure a PNG sprite sheet on disk and return its numbers. Pass path as an absolute path or a res:// path. The result holds the file name, the size as WxH, the opaque and unique pixel counts, and the isolated, largest, flat, and dark shares as percentages. It does not change the document. Guide: `lve://guide/export`.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"path": {"type": "string", "description": "An absolute path or a res:// path to a PNG file."},
+			},
+			"required": ["path"],
+			"additionalProperties": false,
+		},
+	},
+	{
 		"name": "new_document",
 		"description": "Open a new empty document in a new tab and make it current. The current document stays open. Guide: `lve://guide/tools`.",
 		"inputSchema": {"type": "object", "additionalProperties": false},
@@ -1138,6 +1150,19 @@ const OUTPUT_SCHEMAS := {
 			"shaded": {"type": "boolean"},
 			"wireframe": {"type": "boolean"},
 			"clip": {"type": "array", "items": {"type": "integer"}},
+		},
+	},
+	"sprite_check": {
+		"type": "object",
+		"properties": {
+			"file": {"type": "string"},
+			"size": {"type": "string", "description": "The image width and height as WxH."},
+			"opaque": {"type": "integer", "description": "The count of pixels with alpha 128 or above."},
+			"unique": {"type": "integer", "description": "The count of distinct opaque colors."},
+			"isolated": {"type": "string", "description": "The share of opaque pixels with no neighbor of the same color, as a percentage."},
+			"largest": {"type": "string", "description": "The share of opaque pixels in the largest connected region of one color, as a percentage."},
+			"flat": {"type": "string", "description": "The share of opaque pixels with little shading variation around them, as a percentage."},
+			"dark": {"type": "string", "description": "The share of opaque pixels below the dark luma limit, as a percentage."},
 		},
 	},
 	"new_document": {

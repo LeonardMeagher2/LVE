@@ -77,6 +77,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `get_faces` | Read face materials in a box as `[x, y, z, face, material_index]` records with a materials table. Omit min and max to use the frame bounds |
 | `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options |
 | `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot` |
+| `sprite_check` | Measure a PNG sprite sheet on disk and return its readability numbers. It accepts an absolute or `res://` path |
 | `new_document` | Open an empty document in a new tab |
 | `save_document` | Save the current document as `.lve` or `.lve.png` at an absolute path. Omit `path` to save the open document. A path writes a copy unless `copy` is false. A missing folder is created |
 | `open_document` | Open a saved `.lve` or `.lve.png` document at an absolute path in a new tab |
@@ -111,7 +112,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 
 The tools use integer cell coordinates. Cell `c` covers `[c - 0.5, c + 0.5]`. Y is up.
 
-An omitted `frame` means the current frame. An omitted `tag` means the active tag. Every path is an absolute file system path. The server refuses a relative path and a Godot `user://` or `res://` path, because the client names a location the server cannot resolve on its own. The server creates a missing folder before a save or an export.
+An omitted `frame` means the current frame. An omitted `tag` means the active tag. Every path is an absolute file system path. The server refuses a relative path and a Godot `user://` or `res://` path, because the client names a location the server cannot resolve on its own. `sprite_check` also accepts a `res://` path. The server creates a missing folder before a save or an export.
 
 Each tool description ends with the guide topic for its workflow. The topic holds the rules that do not fit in a call.
 
@@ -260,6 +261,8 @@ Set `normal` true to write a normal sheet beside the color sheet. The file is `<
 Set `specular` true to write a specular sheet. The file is `<name>_specular.png`. The RGB channels hold the metallic mask. The alpha channel holds shininess, which is `1 - roughness`. Set the `CanvasTexture.specular_shininess` value below 1 to enable the map. The sidecar names the file under `meta.lve.specular`. The color sheet keeps the baked lighting. In the editor, the Light toggle enables both the normal and specular sheets. The Specular value button changes only the preview light strength. `get_export_settings` reports that preview value as `specular_intensity`. The exported sheet keeps the full mask. A GIF holds color frames only.
 
 Pass a key only when the call needs a value that differs from the export tab. The call does not change the document or the saved export settings. Every export tool returns the resolved path and the resolved values.
+
+`sprite_check` measures a rendered sheet so an agent can judge it. It accepts `path` as an absolute path or a `res://` path. The reply holds `file`, `size` as `WxH`, and the measured numbers. `opaque` is the count of pixels with alpha 128 or above. `unique` is the count of distinct opaque colors. `isolated`, `largest`, `flat`, and `dark` are shares of the opaque pixels. Each share is a percentage with one decimal place, for example `0.4%`. `isolated` counts a pixel with no neighbor of the same color. `largest` is the biggest connected region of one color. `flat` counts a pixel with little shading variation around it. `dark` counts a pixel below the dark luma limit. A missing or unreadable file returns an error result.
 
 ## Editing rules
 

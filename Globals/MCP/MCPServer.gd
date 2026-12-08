@@ -4,6 +4,7 @@ extends Node
 const DEFAULT_PORT := 17373
 const SCREENSHOT_VIEWPORT := preload("res://Globals/VoxelImageRenderer/RendererViewport.tscn")
 const EXPORT_PLUGIN_SCRIPT := preload("res://plugins/Export/ExportPlugin.gd")
+const SPRITE_CHECK := preload("res://plugins/Export/SpriteCheck.gd")
 const LOG_PATH := "user://mcp_server.log"
 const MAX_BOX_CELLS := 262144
 const MAX_GET_CELLS := 512
@@ -375,6 +376,8 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, await _screenshot(args))
 		"model_sheet":
 			return _result_response(id, await _model_sheet(args))
+		"sprite_check":
+			return _result_response(id, _sprite_check(args))
 		"new_document":
 			return _result_response(id, _new_document())
 		"save_document":
@@ -1692,6 +1695,41 @@ func _model_sheet(args: Dictionary) -> Dictionary:
 	return await _screenshot(forwarded)
 
 
+func _sprite_check(args: Dictionary) -> Dictionary:
+	var path := _image_path(args.get("path", null))
+	if path.is_empty():
+		return _tool_error("path must be an absolute path or a res:// path.")
+	if not FileAccess.file_exists(path):
+		return _tool_error("The file does not exist.")
+	var image: Image = null
+	if path.begins_with("res://"):
+		image = Image.new()
+		if image.load(path) != OK:
+			return _tool_error("The image could not be read.")
+	else:
+		image = Image.load_from_file(path)
+		if image == null:
+			return _tool_error("The image could not be read.")
+	if image.is_compressed():
+		if image.decompress() != OK:
+			return _tool_error("The image could not be read.")
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	var measured := SPRITE_CHECK.measure(image)
+	if measured.is_empty():
+		return _tool_error("The image has no opaque pixels.")
+	return _tool_ok({
+		"file": path.get_file(),
+		"size": "%dx%d" % [image.get_width(), image.get_height()],
+		"opaque": int(measured.get("opaque", 0)),
+		"unique": int(measured.get("unique", 0)),
+		"isolated": _percent(measured.get("isolated", 0.0)),
+		"largest": _percent(measured.get("largest", 0.0)),
+		"flat": _percent(measured.get("flat", 0.0)),
+		"dark": _percent(measured.get("dark", 0.0)),
+	})
+
+
 func _screenshot_frame(source: VoxelFrame, clip_box: Variant) -> VoxelFrame:
 	if source == null or clip_box == null:
 		return source
@@ -2066,6 +2104,21 @@ func _document_path(value: Variant) -> String:
 	if path.begins_with("user://") or path.begins_with("res://"):
 		return ""
 	return path if path.is_absolute_path() else ""
+
+
+func _image_path(value: Variant) -> String:
+	if not (value is String):
+		return ""
+	var path: String = String(value).strip_edges()
+	if path.is_empty():
+		return ""
+	if path.begins_with("res://"):
+		return path
+	return path if path.is_absolute_path() else ""
+
+
+func _percent(value: Variant) -> String:
+	return "%.1f%%" % (float(value) * 100.0)
 
 
 func _save_path(args: Dictionary) -> String:
