@@ -12,7 +12,6 @@ const SPRITE_GAP := 1
 const MIN_VIEWS := 2
 const MAX_VIEWS := 64
 const DEFAULT_PIXELS_PER_VOXEL := 2
-const PREVIEW_MAX_TILE := 384
 const MIN_PIXELS_PER_VOXEL := 1
 const MAX_PIXELS_PER_VOXEL := 16
 const SPRITE_OPTION_DEFAULTS := {
@@ -900,32 +899,12 @@ func _sprite_scale(view_key: String, poses: Array[Dictionary], bounds: AABB, set
 	return k
 
 
-func _cap_preview_scale(k: int, poses: Array[Dictionary], bounds: AABB, view_key: String, max_tile: int) -> int:
-	if max_tile <= 0:
-		return k
-	var padding := PIXEL_SPRITES.PIXEL_PADDING * 2
-	var minimum := 2 if view_key == "isometric" else 1
-	while k > minimum:
-		var widest := 0
-		for pose in poses:
-			var box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, k)
-			widest = maxi(widest, maxi(int(box.size.x), int(box.size.y)))
-		if widest + padding <= max_tile:
-			return k
-		k -= 1
-		if view_key == "isometric" and k % 2 != 0 and k > minimum:
-			k -= 1
-	return maxi(minimum, k)
-
-
 func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], settings: Dictionary) -> Dictionary:
 	var bounds := State.document.bounds()
 	var pivot := bounds.get_center()
 	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot, bounds)
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
-	if fixed <= 0:
-		k = _cap_preview_scale(k, poses, bounds, view_key, int(settings.get("max_tile", 0)))
 	var contents: Array = []
 	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
 	for pose in poses:
@@ -1149,7 +1128,6 @@ func _update_sheet_preview() -> void:
 	for index in range(frame_range.x, frame_range.y + 1):
 		frames.append(State.get_voxel_frame(index).copy_frame())
 	var options := _sprite_settings()
-	options.max_tile = PREVIEW_MAX_TILE
 	var plan := _sprite_plan(view_key, views, frames, options)
 	var layout: Dictionary = plan.layout
 	if layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:

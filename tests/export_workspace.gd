@@ -22,7 +22,7 @@ func _ready() -> void:
 	test("Export preview playback survives a frame rebuild", _preview_rebuild, "preview_rebuild")
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
-	test("the preview caps a large tile", _preview_cap, "preview_cap")
+	test("the preview keeps the authored pixels per voxel", _preview_scale, "preview_scale")
 	test("the export preview has the environment controls", _environment_controls_present, "environment_controls_present")
 	test("the export preview uses the export light", _preview_export_light, "preview_export_light")
 
@@ -530,7 +530,7 @@ func _transparent_fit() -> void:
 	)
 
 
-func _preview_cap() -> void:
+func _preview_scale() -> void:
 	step("Given a large sparse model and a sixteen-pixel scale", func():
 		exporter = plugin("ExportPlugin")
 		State.document = VoxelDocument.new()
@@ -549,13 +549,12 @@ func _preview_cap() -> void:
 		if exporter._preview_image != null:
 			break
 		await get_tree().process_frame
-	step("Then the preview tile stops at 384 pixels and the export keeps the scale", func():
+	step("Then the preview tile follows the export tile", func():
 		var preview_tile: Vector2i = exporter._preview_layout.get("tile_size", Vector2i.ZERO)
-		expect(maxi(preview_tile.x, preview_tile.y) <= 384, "the preview tile is capped")
-		expect(maxi(preview_tile.x, preview_tile.y) >= 4, "the preview keeps a drawable tile")
 		var export_plan: Dictionary = exporter._sprite_plan("isometric", 1, exporter._sprite_frames(), exporter._sprite_settings())
 		var export_tile: Vector2i = export_plan.tile
 		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
+		expect(preview_tile == export_tile, "the preview keeps the export tile")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
