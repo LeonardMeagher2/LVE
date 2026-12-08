@@ -623,6 +623,8 @@ void sprite_sample(
 							for (int channel = 0; channel < 3; channel++) {
 								albedo[channel] = srgb_to_linear(material[channel]);
 							}
+							metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
+							const bool fold = steps >= 2 && metallic < 0.5f;
 							if (p_shade) {
 								float ndl = normal[0] * p_light_direction[0] + normal[1] * p_light_direction[1] + normal[2] * p_light_direction[2];
 								if (ndl < 0.0f) {
@@ -640,6 +642,38 @@ void sprite_sample(
 									}
 									shadowed = shadow_hit(shadow_origin, light_direction, cell);
 								}
+								const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
+								const float alpha = std::fmax(roughness * roughness, 0.01f);
+								const float view[3] = { -p_direction[0], -p_direction[1], -p_direction[2] };
+								const float ndv = std::fmax(normal[0] * view[0] + normal[1] * view[1] + normal[2] * view[2], 0.001f);
+								float half[3] = {
+									light_direction[0] + view[0],
+									light_direction[1] + view[1],
+									light_direction[2] + view[2],
+								};
+								const float half_length = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+								if (half_length > 0.00001f) {
+									for (int axis = 0; axis < 3; axis++) {
+										half[axis] /= half_length;
+									}
+									float ndh = normal[0] * half[0] + normal[1] * half[1] + normal[2] * half[2];
+									ndh = ndh < 0.0f ? 0.0f : (ndh > 1.0f ? 1.0f : ndh);
+									const float ldh = std::fmax(light_direction[0] * half[0] + light_direction[1] * half[1] + light_direction[2] * half[2], 0.0f);
+									const float a = ndh * alpha;
+									const float kd = alpha / std::fmax(1.0f - ndh * ndh + a * a, 0.000000000001f);
+									const float distribution = kd * kd / SPRITE_PI;
+									const float geometry = 0.5f / ((2.0f * ndl * ndv) * (1.0f - alpha) + (ndl + ndv) * alpha);
+									const float specular_scale = shadowed ? 0.0f : ndl * distribution * geometry;
+									const float fresnel_power = std::pow(1.0f - ldh, 5.0f);
+									for (int channel = 0; channel < 3; channel++) {
+										const float f0 = 0.04f + (albedo[channel] - 0.04f) * metallic;
+										const float f90 = std::fmin(std::fmax(f0 * 16.5f, metallic), 1.0f);
+										const float fresnel = f0 + (f90 - f0) * fresnel_power;
+										const float light = p_light_color[channel] * SPRITE_PI;
+										specular[channel] = fresnel * light * specular_scale;
+									}
+								}
+								const float specular_luma = 0.2126f * specular[0] + 0.7152f * specular[1] + 0.0722f * specular[2];
 								if (shadowed) {
 									level = 0.0f;
 								} else if (steps <= 0) {
@@ -647,7 +681,13 @@ void sprite_sample(
 								} else if (steps <= 1) {
 									level = 1.0f;
 								} else {
-									const float position = ndl * (float)(steps - 1);
+									float lifted = ndl + specular_luma;
+									if (lifted > 1.0f) {
+										lifted = 1.0f;
+									} else if (lifted < 0.0f) {
+										lifted = 0.0f;
+									}
+									const float position = (fold ? lifted : ndl) * (float)(steps - 1);
 									int32_t step_index = (int32_t)std::floor((double)position);
 									const float fraction = position - (float)step_index;
 									float threshold = 0.5f;
@@ -669,45 +709,15 @@ void sprite_sample(
 									}
 									level = (float)step_index / (float)(steps - 1);
 								}
-									metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
-									const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
-									const float alpha = std::fmax(roughness * roughness, 0.01f);
-									const float view[3] = { -p_direction[0], -p_direction[1], -p_direction[2] };
-									const float ndv = std::fmax(normal[0] * view[0] + normal[1] * view[1] + normal[2] * view[2], 0.001f);
-									float half[3] = {
-										light_direction[0] + view[0],
-										light_direction[1] + view[1],
-										light_direction[2] + view[2],
-									};
-									const float half_length = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
-									if (half_length > 0.00001f) {
-										for (int axis = 0; axis < 3; axis++) {
-											half[axis] /= half_length;
-										}
-										float ndh = normal[0] * half[0] + normal[1] * half[1] + normal[2] * half[2];
-										ndh = ndh < 0.0f ? 0.0f : (ndh > 1.0f ? 1.0f : ndh);
-										const float ldh = std::fmax(light_direction[0] * half[0] + light_direction[1] * half[1] + light_direction[2] * half[2], 0.0f);
-										const float a = ndh * alpha;
-										const float kd = alpha / std::fmax(1.0f - ndh * ndh + a * a, 0.000000000001f);
-										const float distribution = kd * kd / SPRITE_PI;
-										const float geometry = 0.5f / ((2.0f * ndl * ndv) * (1.0f - alpha) + (ndl + ndv) * alpha);
-										const float specular_scale = shadowed ? 0.0f : ndl * distribution * geometry;
-										const float fresnel_power = std::pow(1.0f - ldh, 5.0f);
-										for (int channel = 0; channel < 3; channel++) {
-											const float f0 = 0.04f + (albedo[channel] - 0.04f) * metallic;
-											const float f90 = std::fmin(std::fmax(f0 * 16.5f, metallic), 1.0f);
-											const float fresnel = f0 + (f90 - f0) * fresnel_power;
-											const float light = p_light_color[channel] * SPRITE_PI;
-											specular[channel] = fresnel * light * specular_scale;
-										}
-									}
 							}
 							uint8_t *target = r_out.rgba.data() + pixel * 4;
 							for (int channel = 0; channel < 3; channel++) {
 								float value = albedo[channel];
 								if (p_shade) {
-									value = albedo[channel] * (1.0f - metallic) * (p_ambient_color[channel] + p_light_color[channel] * level)
-											+ specular[channel];
+									value = albedo[channel] * (1.0f - metallic) * (p_ambient_color[channel] + p_light_color[channel] * level);
+									if (!fold) {
+										value += specular[channel];
+									}
 								}
 								value += srgb_to_linear(material[4 + channel]);
 								if (value < 0.0f) {

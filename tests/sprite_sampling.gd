@@ -1,6 +1,7 @@
 extends "res://tests/test.gd"
 
 
+const EXPORT_PALETTE := preload("res://plugins/Export/ExportPalette.gd")
 const EXPORT_PLUGIN := preload("res://plugins/Export/ExportPlugin.gd")
 const PIXEL_SPRITES := preload("res://plugins/Export/PixelSprites.gd")
 const SPRITE_GAP := 1
@@ -21,6 +22,7 @@ func _ready() -> void:
 	test("a translucent cell passes the ray through", _transparency_run, "transparency")
 	test("two frames with different bounds keep one pixel scale", _constant_scale_run, "constant_scale")
 	test("palette mode limits the color count", _palette_run, "palette_limit")
+	test("the palette snap dithers between two close entries", _snap_dither_run, "snap_dithers")
 	test("the sheet layout and JSON use the uniform tile", _layout_run, "sheet_layout")
 	test("two identical exports produce identical bytes", _determinism_run, "sprite_determinism")
 	test("an old outline key loads and does not outline the sprite", _legacy_outline_run, "legacy_outline")
@@ -38,6 +40,7 @@ func _ready() -> void:
 	test("a rough metal loses its highlight", _specular_rough_metal_run, "specular_rough_metal")
 	test("a dielectric keeps its diffuse and adds a white highlight", _specular_dielectric_run, "specular_dielectric")
 	test("a shadowed face adds no highlight", _specular_shadow_run, "specular_shadow")
+	test("the stepped ramp folds the highlight and keeps a metal", _specular_ramp_run, "specular_ramp")
 	test("the centre option keeps a turntable in place", _sprite_center_run, "sprite_center")
 	test("the dither strength blends the Bayer threshold", _dither_run, "dither_strength")
 
@@ -145,7 +148,7 @@ func _voxel_run() -> void:
 		expect(inside_opaque, "the voxel covers the four by four content rect")
 		expect(outside_clear, "the padding stays transparent")
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 255 and pixel.g8 == 25 and pixel.b8 == 25 and pixel.a8 == 255, "the lit front face keeps the exact red material")
+		expect(pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the lit front face keeps the exact red material")
 	)
 
 
@@ -166,8 +169,8 @@ func _face_override_run() -> void:
 			return
 		var top_pixel := top_image.get_pixel(2, 2)
 		var front_pixel := front_image.get_pixel(2, 2)
-		expect(top_pixel.r8 == 25 and top_pixel.g8 == 25 and top_pixel.b8 == 255, "the top view holds the blue override")
-		expect(front_pixel.r8 == 255 and front_pixel.g8 == 25 and front_pixel.b8 == 25, "the front view holds the red cell material")
+		expect(top_pixel.r8 == 0 and top_pixel.g8 == 0 and top_pixel.b8 == 255, "the top view holds the blue override")
+		expect(front_pixel.r8 == 255 and front_pixel.g8 == 0 and front_pixel.b8 == 0, "the front view holds the red cell material")
 	)
 
 
@@ -361,7 +364,7 @@ func _transparency_run() -> void:
 				if pixel.a8 == 0:
 					continue
 				seen += 1
-				if pixel.r8 == 255 and pixel.g8 == 25 and pixel.b8 == 25:
+				if pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0:
 					continue
 				if pixel.g8 > 0 and pixel.r8 == 0:
 					hidden += 1
@@ -414,6 +417,53 @@ func _palette_run() -> void:
 		expect(plain_colors.size() > 2, "the ramp shades each face before quantisation")
 		expect(limited_colors.size() <= 2, "the palette limits the sheet to two colors")
 		expect(limited_colors.size() > 0, "the palette keeps the drawn colors")
+	)
+
+
+func _snap_dither_run() -> void:
+	step("Given a shaded three-cube and four grey palette entries", func():
+		var entries: Array[PackedFloat32Array] = []
+		for level in 4:
+			entries.append(VoxelFrame.material(Color8(48 + level * 56, 48 + level * 56, 48 + level * 56)))
+		State.document.palette = entries
+		for x in range(0, 3):
+			for y in range(0, 3):
+				for z in range(0, 3):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color8(128, 128, 128)))
+		State.frames_changed.emit()
+	)
+	var settings := {"view": "isometric", "palette": true, "palette_size": 4, "lighting": _lighting(Vector3(1.0, 0.6, 0.3))}
+	var first: Dictionary = await _export("snap_a", settings)
+	var second: Dictionary = await _export("snap_b", settings)
+	step("Then the snap reports its distance and keeps the color count", func():
+		expect(int(first.error) == OK and int(second.error) == OK, "both palette sheets export")
+		expect(first.image != null and second.image != null, "both palette sheets load")
+		if first.image == null:
+			return
+		var stats: Dictionary = exporter._snap_stats
+		expect(not stats.is_empty(), "quantise returns its snap statistics")
+		expect(float(stats.get("mean", 0.0)) > 0.0, "the mean snap distance is above zero")
+		expect(float(stats.get("p95", 0.0)) >= float(stats.get("mean", 0.0)), "the ninety-fifth percentile is not below the mean")
+		expect(float(stats.get("over", 1.0)) >= 0.0 and float(stats.get("over", 1.0)) <= 1.0, "the over share is a ratio")
+		expect(_colors(first.image).size() <= 5, "the palette keeps at most its own color count")
+		expect(first.image.get_data() == second.image.get_data(), "the dithered sheet is reproducible")
+	)
+	step("Then a mid grey spreads over the two nearest entries", func():
+		var palette = EXPORT_PALETTE.new(PackedColorArray([Color8(96, 96, 96), Color8(128, 128, 128)]))
+		var rgba := PackedByteArray()
+		rgba.resize(16 * 4)
+		for index in 16:
+			rgba[index * 4] = 112
+			rgba[index * 4 + 1] = 112
+			rgba[index * 4 + 2] = 112
+			rgba[index * 4 + 3] = 255
+		var stats: Dictionary = PIXEL_SPRITES.quantise(rgba, palette, 4)
+		var seen := {}
+		for index in 16:
+			seen[rgba[index * 4]] = true
+		expect(not stats.is_empty(), "quantise returns statistics for an opaque tile")
+		expect(float(stats.get("mean", 0.0)) > 0.0, "the mid grey never matches an entry exactly")
+		expect(seen.size() == 2, "the dither uses both close entries")
 	)
 
 
@@ -810,6 +860,32 @@ func _specular_dielectric_run() -> void:
 		expect(pixel.r8 == 255, "the red diffuse and the white highlight set the red channel")
 		expect(pixel.g8 == pixel.b8, "the white highlight adds the same green and blue")
 		expect(pixel.g8 == 255, "the white highlight saturates green and blue")
+	)
+
+
+func _specular_ramp_run() -> void:
+	step("Given a glossy red dielectric under four ramp steps", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 0.0, 0.0))
+		State.frames_changed.emit()
+	)
+	var dielectric: Dictionary = await _export("ramp_dielectric", {"ramp_steps": 4, "lighting": _lighting(Vector3(0.0, 0.0, 1.0), Color(0.25, 0.25, 0.25))})
+	step("When the same voxel is a rough metal", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 1.0))
+		State.frames_changed.emit()
+	)
+	var metal: Dictionary = await _export("ramp_metal", {"ramp_steps": 4, "lighting": _lighting(Vector3(0.0, 0.0, 1.0), Color(0.25, 0.25, 0.25))})
+	step("Then the dielectric folds the highlight and the metal keeps its light", func():
+		expect(int(dielectric.error) == OK and dielectric.image != null, "the dielectric sheet exports")
+		expect(int(metal.error) == OK and metal.image != null, "the metal sheet exports")
+		var dielectric_image: Image = dielectric.image
+		var metal_image: Image = metal.image
+		if dielectric_image == null or metal_image == null:
+			return
+		var face := dielectric_image.get_pixel(2, 2)
+		expect(face.r8 > 0, "the dielectric keeps its lit step")
+		expect(face.g8 == 0 and face.b8 == 0, "the dielectric holds no additive white highlight")
+		var metal_face := metal_image.get_pixel(2, 2)
+		expect(metal_face.r8 == 30, "the metal keeps its specular light")
 	)
 
 
