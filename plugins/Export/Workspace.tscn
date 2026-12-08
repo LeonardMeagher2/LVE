@@ -19,6 +19,7 @@
 [ext_resource type="Texture2D" uid="uid://xdayct6rqacj" path="res://icons/view.svg" id="34_eye"]
 [ext_resource type="Texture2D" uid="uid://cu3f44nmx6uym" path="res://icons/texture.svg" id="35_texture"]
 [ext_resource type="Texture2D" path="res://icons/dither.svg" id="36_dither"]
+[ext_resource type="Texture2D" path="res://icons/smooth.svg" id="37_smooth"]
 
 [sub_resource type="Gradient" id="Gradient_light"]
 offsets = PackedFloat32Array(0, 1)
@@ -303,6 +304,21 @@ min_value = 2.0
 max_value = 64.0
 value = 8.0
 suffix = "views"
+
+[node name="ShadingRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Label" type="TextureRect" parent="Panels/SheetPanel/Margin/Sheet/Settings/ShadingRow"]
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "Shading style"
+texture = ExtResource("37_smooth")
+
+[node name="Shading" type="OptionButton" parent="Panels/SheetPanel/Margin/Sheet/Settings/ShadingRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Smooth keeps the continuous light gradient. Stepped quantises the light into ramp steps for pixel-art tones."
 
 [node name="DitherRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings"]
 layout_mode = 2

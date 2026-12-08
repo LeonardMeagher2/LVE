@@ -568,20 +568,41 @@ func _dither_button() -> void:
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 	)
 	var button: Node = exporter._sheet_settings.get_node("DitherRow/Dither")
+	var shading: OptionButton = exporter._sheet_settings.get_node("ShadingRow/Shading")
+	step("Then stepped shading is the default", func():
+		expect(shading.selected == 1, "stepped shading is the default")
+		expect(button.editable, "the dither button starts editable")
+	)
 	step("When the dither value changes", func():
 		button.value = 0.35
 	)
 	step("Then the export settings read the strength", func():
 		var sprite: Dictionary = exporter.current_export_settings().sprite
 		expect(is_equal_approx(float(sprite.dither_strength), 0.35), "the export settings hold the strength")
-		expect(bool(sprite.dither), "a non-zero strength turns dither on")
+		expect(bool(sprite.pixel_art), "the sheet keeps stepped shading")
 		expect(is_equal_approx(float(State.document.export_settings.dither_strength), 0.35), "the document holds the strength")
+	)
+	step("When the user picks smooth shading", func():
+		shading.select(0)
+		shading.item_selected.emit(0)
+	)
+	step("Then smooth shading disables the dither without losing the value", func():
+		var sprite: Dictionary = exporter.current_export_settings().sprite
+		expect(not bool(sprite.pixel_art), "the export settings are smooth")
+		expect(not button.editable, "the dither button is disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the dither value stays")
 	)
 	step("When the saved settings restore", func():
 		exporter._restore_export_settings()
 	)
-	step("Then the button follows the saved strength", func():
-		expect(is_equal_approx(float(button.value), 0.35), "the button returns to the saved strength")
+	step("Then the shading and dither follow the saved choices", func():
+		expect(shading.selected == 0, "the shading returns to smooth")
+		expect(not button.editable, "the dither stays disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the dither value returns")
+	)
+	step("When the user returns to stepped shading", func():
+		shading.select(1)
+		shading.item_selected.emit(1)
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
