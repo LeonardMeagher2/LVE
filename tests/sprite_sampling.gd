@@ -32,8 +32,8 @@ func _ready() -> void:
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
 	test("a locked light stays on screen while the turntable turns", _lock_turntable_run, "sprite_lock_turntable")
 	test("a shadow falls away from the light", _shadow_direction_run, "shadow_direction")
-	test("a metal tint fills the head-on highlight", _specular_metal_tint_run, "specular_metal_tint")
-	test("a rough metal has no highlight", _specular_rough_metal_run, "specular_rough_metal")
+	test("a metal tints its head-on highlight", _specular_metal_tint_run, "specular_metal_tint")
+	test("a rough metal loses its highlight", _specular_rough_metal_run, "specular_rough_metal")
 	test("a dielectric keeps its diffuse and adds a white highlight", _specular_dielectric_run, "specular_dielectric")
 	test("a shadowed face adds no highlight", _specular_shadow_run, "specular_shadow")
 
@@ -680,14 +680,14 @@ func _specular_metal_tint_run() -> void:
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 0.0))
 		State.frames_changed.emit()
 	)
-	var result: Dictionary = await _export("specular_metal", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	var result: Dictionary = await _export("specular_metal", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0), Color(0.25, 0.25, 0.25))})
 	step("Then the visible face is the metal-tinted highlight", func():
 		expect(int(result.error) == OK and result.image != null, "the metal sheet exports")
 		var image: Image = result.image
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the full red highlight")
+		expect(pixel.r8 == 63 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the metal-tinted highlight")
 	)
 
 
@@ -696,14 +696,14 @@ func _specular_rough_metal_run() -> void:
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 1.0))
 		State.frames_changed.emit()
 	)
-	var result: Dictionary = await _export("specular_rough", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	var result: Dictionary = await _export("specular_rough", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0), Color(0.25, 0.25, 0.25))})
 	step("Then the face holds no diffuse and no highlight", func():
 		expect(int(result.error) == OK and result.image != null, "the rough metal sheet exports")
 		var image: Image = result.image
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal face is black")
+		expect(pixel.r8 == 5 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal loses its highlight")
 	)
 
 
@@ -712,16 +712,16 @@ func _specular_dielectric_run() -> void:
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 0.0, 0.0))
 		State.frames_changed.emit()
 	)
-	var result: Dictionary = await _export("specular_dielectric", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	var result: Dictionary = await _export("specular_dielectric", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0), Color(0.25, 0.25, 0.25))})
 	step("Then the red diffuse saturates and the highlight adds equal green and blue", func():
 		expect(int(result.error) == OK and result.image != null, "the dielectric sheet exports")
 		var image: Image = result.image
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 255, "the red diffuse saturates the red channel")
+		expect(pixel.r8 == 66, "the red diffuse and the white highlight set the red channel")
 		expect(pixel.g8 == pixel.b8, "the white highlight adds the same green and blue")
-		expect(pixel.g8 > 0, "the highlight is visible over black ambient")
+		expect(pixel.g8 == 2, "the white highlight adds two to green and blue")
 	)
 
 

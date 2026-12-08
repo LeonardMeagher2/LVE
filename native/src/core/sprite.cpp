@@ -15,6 +15,8 @@ namespace {
 
 constexpr int CHUNK = 16;
 
+constexpr float SPRITE_PI = 3.14159265358979323846f;
+
 struct LocationKey {
 	int32_t x = 0;
 	int32_t y = 0;
@@ -647,33 +649,38 @@ void sprite_sample(
 									}
 									level = (float)step_index / (float)(steps - 1);
 								}
-								metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
-								const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
-								float half[3] = {
-									light_direction[0] - p_direction[0],
-									light_direction[1] - p_direction[1],
-									light_direction[2] - p_direction[2],
-								};
-								const float half_length = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
-								float highlight = 0.0f;
-								if (half_length > 0.00001f) {
-									for (int axis = 0; axis < 3; axis++) {
-										half[axis] /= half_length;
+									metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
+									const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
+									const float alpha = std::fmax(roughness * roughness, 0.01f);
+									const float a2 = alpha * alpha;
+									const float view[3] = { -p_direction[0], -p_direction[1], -p_direction[2] };
+									const float ndv = std::fmax(normal[0] * view[0] + normal[1] * view[1] + normal[2] * view[2], 0.001f);
+									float half[3] = {
+										light_direction[0] + view[0],
+										light_direction[1] + view[1],
+										light_direction[2] + view[2],
+									};
+									const float half_length = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+									if (half_length > 0.00001f) {
+										for (int axis = 0; axis < 3; axis++) {
+											half[axis] /= half_length;
+										}
+										float ndh = normal[0] * half[0] + normal[1] * half[1] + normal[2] * half[2];
+										ndh = ndh < 0.0f ? 0.0f : (ndh > 1.0f ? 1.0f : ndh);
+										const float vdh = std::fmax(view[0] * half[0] + view[1] * half[1] + view[2] * half[2], 0.0f);
+										const float dden = ndh * ndh * (a2 - 1.0f) + 1.0f;
+										const float distribution = a2 / (SPRITE_PI * std::fmax(dden * dden, 0.000000000001f));
+										const float k = (roughness + 1.0f) * (roughness + 1.0f) * 0.125f;
+										const float geometry = (ndl / (ndl * (1.0f - k) + k)) * (ndv / (ndv * (1.0f - k) + k));
+										const float specular_scale = shadowed ? 0.0f : distribution * geometry / (4.0f * ndv);
+										const float fresnel_power = std::pow(1.0f - vdh, 5.0f);
+										for (int channel = 0; channel < 3; channel++) {
+											const float f0 = 0.04f + (material[channel] - 0.04f) * metallic;
+											const float fresnel = f0 + (1.0f - f0) * fresnel_power;
+											const float mirror = fresnel * p_light_color[channel];
+											specular[channel] = std::fmin(fresnel * p_light_color[channel] * specular_scale, mirror);
+										}
 									}
-									float ndh = normal[0] * half[0] + normal[1] * half[1] + normal[2] * half[2];
-									if (ndh < 0.0f) {
-										ndh = 0.0f;
-									} else if (ndh > 1.0f) {
-										ndh = 1.0f;
-									}
-									const float shininess = 2.0f + 126.0f * (1.0f - roughness) * (1.0f - roughness);
-									highlight = std::pow(ndh, shininess) * (1.0f - roughness);
-								}
-								const float specular_scale = shadowed ? 0.0f : highlight * ndl;
-								for (int channel = 0; channel < 3; channel++) {
-									const float f0 = 0.04f + (material[channel] - 0.04f) * metallic;
-									specular[channel] = f0 * p_light_color[channel] * specular_scale;
-								}
 							}
 							uint8_t *target = r_out.rgba.data() + pixel * 4;
 							for (int channel = 0; channel < 3; channel++) {
