@@ -1022,6 +1022,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		"light_color": light_rgb,
 		"ambient_color": ambient_rgb,
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
+		"pixels_per_voxel": float(settings.get("pixels_per_voxel", 1)),
 		"dither_strength": float(settings.get("dither_strength", 0.0)) if bool(settings.get("pixel_art", true)) else 0.0,
 		"shade": bool(lighting.get("shaded", true)),
 		"shadows": bool(lighting.get("shadows", false)),

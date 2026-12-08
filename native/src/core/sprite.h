@@ -46,6 +46,7 @@ void sprite_sample(
 		const float p_ambient_color[3],
 		int p_ramp_steps,
 		float p_dither,
+		float p_art_scale,
 		bool p_shade,
 		bool p_smooth_normals,
 		bool p_shadows,

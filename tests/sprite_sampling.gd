@@ -43,6 +43,7 @@ func _ready() -> void:
 	test("the stepped ramp folds the highlight and keeps a metal", _specular_ramp_run, "specular_ramp")
 	test("the centre option keeps a turntable in place", _sprite_center_run, "sprite_center")
 	test("the dither strength blends the Bayer threshold", _dither_run, "dither_strength")
+	test("the dither follows the surface, not the tile", _dither_anchor_run, "dither_anchor")
 
 
 func before_test() -> void:
@@ -941,6 +942,48 @@ func _dither_run() -> void:
 		expect(_colors(half.image).size() == 2, "half dither uses two shades")
 		expect(full.image.get_data() != half.image.get_data(), "half strength changes the pattern")
 		expect(full.image.get_data() == legacy.image.get_data(), "the old dither flag uses full strength")
+	)
+
+
+func _dither_anchor_run() -> void:
+	step("Given a symmetric block and a view-locked light", func():
+		for x in range(-3, 3):
+			for y in range(-3, 3):
+				for z in range(-3, 3):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var light := _lighting(Vector3(0.4, 0.5, 0.75))
+	light.view_locked = true
+	var first_pose: Dictionary = PIXEL_SPRITES.poses("front", 4, {}, Vector3.ZERO)[0]
+	light.view_basis = Basis(first_pose.right, first_pose.up, -first_pose.forward).inverse() * light.basis
+	var result: Dictionary = await _export("dither_anchor", {"view": "front", "views": 4, "pixels_per_voxel": 6, "ramp_steps": 4, "dither_strength": 1.0, "center": true, "lighting": light})
+	step("Then the opposite views hold different dither cells", func():
+		expect(int(result.error) == OK and result.image != null, "the turntable exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var tile := Vector2i((image.get_width() - SPRITE_GAP) / 2, (image.get_height() - SPRITE_GAP) / 2)
+		var rects: Array = exporter.sheet_layout_tiles(4, tile).rects
+		var first: Image = image.get_region(rects[0])
+		var second: Image = image.get_region(rects[1])
+		var before: PackedByteArray = first.get_data()
+		var after: PackedByteArray = second.get_data()
+		expect(before.size() == after.size(), "the two views keep one tile size")
+		var opaque := 0
+		var silhouette := 0
+		var differing := 0
+		for index in before.size() / 4:
+			if before[index * 4 + 3] > 0:
+				opaque += 1
+			if before[index * 4 + 3] != after[index * 4 + 3]:
+				silhouette += 1
+			if before[index * 4] != after[index * 4] or before[index * 4 + 1] != after[index * 4 + 1] or before[index * 4 + 2] != after[index * 4 + 2]:
+				differing += 1
+		expect(opaque > 0, "the block draws opaque pixels")
+		expect(silhouette == 0, "the opposite views share one silhouette")
+		expect(differing > 0, "the dither follows the surface, so the two views differ")
+		expect(float(differing) < float(opaque) * 0.9, "the two views keep the same shading")
 	)
 
 

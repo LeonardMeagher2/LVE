@@ -175,6 +175,7 @@ void sprite_sample(
 		const float p_ambient_color[3],
 		int p_ramp_steps,
 		float p_dither,
+		float p_art_scale,
 		bool p_shade,
 		bool p_smooth_normals,
 		bool p_shadows,
@@ -692,10 +693,26 @@ void sprite_sample(
 									const float fraction = position - (float)step_index;
 									float threshold = 0.5f;
 									if (p_dither > 0.0f) {
-										const int32_t pixel_x = (int32_t)(pixel % p_width);
-										const int32_t pixel_y = (int32_t)(pixel / p_width);
+										float hit[3];
+										for (int axis = 0; axis < 3; axis++) {
+											hit[axis] = shifted_origin[axis] + p_direction[axis] * (float)t;
+										}
+										int dominant = 0;
+										if (face >= 0) {
+											dominant = face / 2;
+										} else {
+											for (int axis = 1; axis < 3; axis++) {
+												if (std::fabs(normal[axis]) > std::fabs(normal[dominant])) {
+													dominant = axis;
+												}
+											}
+										}
+										const int u = dominant == 0 ? 1 : 0;
+										const int v = dominant == 2 ? 1 : 2;
+										const int32_t u_cell = ((int32_t)std::floor((double)hit[u] * (double)p_art_scale)) & 3;
+										const int32_t v_cell = ((int32_t)std::floor((double)hit[v] * (double)p_art_scale)) & 3;
 										const float amount = p_dither > 1.0f ? 1.0f : p_dither;
-										const float pattern = ((float)BAYER_4[pixel_y & 3][pixel_x & 3] + 0.5f) / 16.0f;
+										const float pattern = ((float)BAYER_4[v_cell][u_cell] + 0.5f) / 16.0f;
 										threshold = 0.5f + (pattern - 0.5f) * amount;
 									}
 									if (fraction > threshold) {
