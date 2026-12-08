@@ -21,6 +21,7 @@ const SPRITE_OPTION_DEFAULTS := {
 	"dither": false,
 	"palette": false,
 	"palette_size": 32,
+	"center": true,
 }
 
 @onready var _menu_item := preload("./MenuBarItem.tscn").instantiate()
@@ -203,7 +204,7 @@ func _restore_export_settings() -> void:
 	_sheet_tag = State.document.get_tag(int(saved.get("sheet_tag", -1)))
 	_sync_tags()
 	_sheet_settings.get_node("ViewRow/View").select(clampi(int(saved.get("view", 1)), 0, VIEWS.size() - 1))
-	_sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(saved.get("sprite_center", false))
+	_sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(saved.get("sprite_center", true))
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(clampi(int(saved.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)), MIN_PIXELS_PER_VOXEL, MAX_PIXELS_PER_VOXEL))
 	_sprite_options = SPRITE_OPTION_DEFAULTS.duplicate()
 	_sprite_options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
@@ -261,7 +262,7 @@ func current_export_settings() -> Dictionary:
 		"sprite": {
 			"view": view_key,
 			"orthographic": _model_camera.is_orthogonal,
-			"center": false,
+			"center": bool(options.get("center", false)),
 			"tile_size": tile,
 			"pixels_per_voxel": int(options.pixels_per_voxel),
 			"pixel_art": bool(options.pixel_art),
@@ -419,6 +420,7 @@ func _sprite_settings() -> Dictionary:
 	var options := _sprite_options.duplicate()
 	if is_instance_valid(_sheet_settings):
 		options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
+		options.center = _sheet_settings.get_node("ViewRow/Center").button_pressed
 	return options
 
 
@@ -880,7 +882,8 @@ func _sprite_tile(view_key: String, views: int) -> int:
 	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), bounds.get_center(), bounds)
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
-	var tile := PIXEL_SPRITES.content_tile(poses, bounds, k, fixed)
+	var boxes: Array = PIXEL_SPRITES.content_boxes(poses, bounds, k, bool(settings.get("center", false)))
+	var tile := PIXEL_SPRITES.content_tile(boxes, fixed)
 	return maxi(tile.x, tile.y)
 
 
@@ -888,8 +891,8 @@ func _sprite_scale(view_key: String, poses: Array[Dictionary], bounds: AABB, set
 	if fixed <= 0:
 		return PIXEL_SPRITES.view_k(view_key, int(settings.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)))
 	var units := Vector2.ZERO
-	for pose in poses:
-		var unit_box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, 1)
+	for value in PIXEL_SPRITES.content_boxes(poses, bounds, 1, bool(settings.get("center", false))):
+		var unit_box: Dictionary = value
 		var span: Vector2 = unit_box.maximum - unit_box.minimum
 		units.x = maxf(units.x, span.x)
 		units.y = maxf(units.y, span.y)
@@ -906,12 +909,9 @@ func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], setti
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
 	var contents: Array = []
-	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
-	for pose in poses:
-		var box: Dictionary = PIXEL_SPRITES.content_box(pose, bounds, k)
-		if fixed <= 0:
-			tile.x = maxi(tile.x, int(box.size.x) + PIXEL_SPRITES.PIXEL_PADDING * 2)
-			tile.y = maxi(tile.y, int(box.size.y) + PIXEL_SPRITES.PIXEL_PADDING * 2)
+	var boxes: Array = PIXEL_SPRITES.content_boxes(poses, bounds, k, bool(settings.get("center", false)))
+	var tile := PIXEL_SPRITES.content_tile(boxes, fixed)
+	for box in boxes:
 		var per_frame: Array = []
 		while per_frame.size() < frames.size():
 			per_frame.append(box)

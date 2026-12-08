@@ -194,7 +194,7 @@ Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit
 The editor accepts these keys and ignores them.
 A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
-The `center` and `sprite_center` choices do not change a sampled sprite.
+The `center` and `sprite_center` choices centre every turntable view on one sheet anchor. Off, each view centres its own content box.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 

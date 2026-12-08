@@ -20,7 +20,7 @@ var original_document: VoxelDocument
 
 func _ready() -> void:
 	timeout = 30.0
-	test("sample centering preserves the sheet and the document", _center_run, "sprite_center")
+	test("a single view samples the same with the centring toggle", _center_run, "sprite_center")
 	timeout = 30.0
 	test("the three-dimensional preview view samples both projections", _projection_run, "sprite_projection")
 	timeout = 20.0
@@ -83,7 +83,7 @@ func _center_run() -> void:
 		var origin := Image.new()
 		var centered := Image.new()
 		expect(origin.load(prefix + "_origin.png") == OK and centered.load(prefix + "_center.png") == OK, "both sheets load")
-		expect(origin.get_data() == centered.get_data(), "centering does not change a sampled sprite")
+		expect(origin.get_data() == centered.get_data(), "one view has one anchor either way")
 		expect(origin.get_size() == centered.get_size(), "both sheets use the same tile")
 		expect(State.document == original_document, "the export keeps the document")
 		expect(State.get_voxel_frame(0).has(Vector3i(30, 20, -10)) and State.get_voxel_frame(1).has(Vector3i(32, 20, -10)), "the export keeps both voxels")

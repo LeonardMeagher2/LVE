@@ -38,6 +38,7 @@ func _ready() -> void:
 	test("a rough metal loses its highlight", _specular_rough_metal_run, "specular_rough_metal")
 	test("a dielectric keeps its diffuse and adds a white highlight", _specular_dielectric_run, "specular_dielectric")
 	test("a shadowed face adds no highlight", _specular_shadow_run, "specular_shadow")
+	test("the centre option keeps a turntable in place", _sprite_center_run, "sprite_center")
 
 
 func before_test() -> void:
@@ -868,3 +869,42 @@ func _colors(image: Image) -> Dictionary:
 			if pixel.a8 > 0:
 				colors[pixel.to_rgba32()] = true
 	return colors
+
+func _sprite_center_run() -> void:
+	step("Given an off-centre bar and a wide perspective camera", func():
+		for x in range(0, 9):
+			State.document.set_cell(0, Vector3i(x, 0, 0), VoxelFrame.material(Color.WHITE))
+		for y in range(1, 9):
+			State.document.set_cell(0, Vector3i(8, y, 0), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		exporter._model_camera.set_view("isometric")
+		exporter._model_camera.is_orthogonal = false
+		exporter._model_camera.set_field_of_view(110.0)
+		exporter._model_camera.center_active()
+	)
+	var loose: Dictionary = await _export("center_off", {"view": "current", "views": 6, "pixels_per_voxel": 4, "center": false})
+	var tight: Dictionary = await _export("center_on", {"view": "current", "views": 6, "pixels_per_voxel": 4, "center": true})
+	var bounds: AABB = State.document.bounds()
+	var poses: Array[Dictionary] = PIXEL_SPRITES.poses("current", 6, exporter._export_camera(), bounds.get_center(), bounds)
+	var centred: Array = PIXEL_SPRITES.content_boxes(poses, bounds, 4, true)
+	var loose_boxes: Array = PIXEL_SPRITES.content_boxes(poses, bounds, 4, false)
+	step("Then the centred sheet shares one anchor for every view", func():
+		expect(centred[0].anchor == centred[4].anchor and centred[0].size == centred[4].size, "the centred boxes share one anchor")
+		expect(loose_boxes[0].anchor != loose_boxes[4].anchor, "the loose boxes follow each view")
+	)
+	step("Then every centred view draws on one grid", func():
+		var centred_shifts := {}
+		for box in centred:
+			centred_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(centred, -1))] = true
+		expect(centred_shifts.size() == 1, "every centred view uses one shift")
+		var loose_shifts := {}
+		for box in loose_boxes:
+			loose_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(loose_boxes, -1))] = true
+		expect(loose_shifts.size() > 1, "the loose views shift on their own")
+	)
+	step("Then both sheets still render the model", func():
+		expect(loose.image != null and tight.image != null, "both sheets load")
+		if loose.image == null or tight.image == null:
+			return
+		expect(int(loose.error) == OK and int(tight.error) == OK, "both sheets export")
+	)

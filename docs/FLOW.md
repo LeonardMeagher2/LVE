@@ -373,7 +373,7 @@ flowchart TD
   FIN --> FILE["ExportPlugin.export_gif_settings writes the file"]
 ```
 
-`_sprite_plan` owns one `k` and one anchor for the whole sheet. It builds a pose for each turntable angle. The content box comes from the document bounds, so every frame shares the same anchor. The tile is the largest content box plus one pixel of padding on each side. An explicit `tile_size` overrides the derived tile and derives `k = max(1, floor(tile_size / span))`.
+`_sprite_plan` owns one `k` and one anchor for the whole sheet. It builds a pose for each turntable angle. The content box comes from the document bounds, so every frame shares the same anchor. The tile is the largest content box plus one pixel of padding on each side. An explicit `tile_size` overrides the derived tile and derives `k = max(1, floor(tile_size / span))`. With `center` on, every view uses the union of the view boxes, so the sheet keeps one ray grid and the model holds its place as the turntable turns. Off, each view centres its own box and the model moves between views.
 
 Each axis pose is a parallel projection. The isometric pose is the two-to-one pixel projection, not a camera, and it faces the same corner as the editor isometric view. Only a 90 degree turntable turn keeps a voxel corner on a pixel boundary. The current view reads the rotation of the model camera. A perspective pose places the camera at `EditorCameraRig.fit_bounds`, the same fit distance that the viewport centre and the thumbnail camera use. The fit follows the field of view and stops one voxel beyond the bounding sphere, so a wide lens cannot put the camera inside the model. The preview zoom does not change the sprite. Each pixel then takes its own ray direction.
 

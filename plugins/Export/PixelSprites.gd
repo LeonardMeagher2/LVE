@@ -102,6 +102,28 @@ static func content_box(pose: Dictionary, bounds: AABB, k: int) -> Dictionary:
 	return {"anchor": anchor, "size": size, "minimum": minimum, "maximum": maximum}
 
 
+static func content_boxes(poses: Array, bounds: AABB, k: int, centered := false) -> Array:
+	var boxes: Array = []
+	var merged := {}
+	for pose in poses:
+		var box: Dictionary = content_box(pose, bounds, k)
+		boxes.append(box)
+		if merged.is_empty():
+			merged = box
+			continue
+		var anchor: Vector2i = merged.anchor
+		var size: Vector2i = merged.size
+		var start := Vector2i(mini(anchor.x, int(box.anchor.x)), mini(anchor.y, int(box.anchor.y)))
+		var end := Vector2i(maxi(anchor.x + size.x, int(box.anchor.x) + int(box.size.x)), maxi(anchor.y + size.y, int(box.anchor.y) + int(box.size.y)))
+		merged = {"anchor": start, "size": end - start, "minimum": Vector2(start) / float(k), "maximum": Vector2(end) / float(k)}
+	if not centered or merged.is_empty():
+		return boxes
+	var shared: Array = []
+	for index in boxes.size():
+		shared.append(merged)
+	return shared
+
+
 static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 	var pivot: Vector3 = pose.pivot
 	var delta := point - pivot
@@ -122,10 +144,10 @@ static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 			return Vector2(delta.dot(pose.right) * k, -delta.dot(pose.up) * k)
 
 
-static func content_tile(poses: Array, bounds: AABB, k: int, fixed: int) -> Vector2i:
+static func content_tile(boxes: Array, fixed: int) -> Vector2i:
 	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
-	for pose in poses:
-		var box: Dictionary = content_box(pose, bounds, k)
+	for value in boxes:
+		var box: Dictionary = value
 		if fixed <= 0:
 			tile.x = maxi(tile.x, int(box.size.x) + PIXEL_PADDING * 2)
 			tile.y = maxi(tile.y, int(box.size.y) + PIXEL_PADDING * 2)
