@@ -175,8 +175,8 @@ func _isometric_run() -> void:
 		var step_x: Vector2 = PIXEL_SPRITES._project(pose, Vector3(1.0, 0.0, 0.0), 1.0)
 		var step_y: Vector2 = PIXEL_SPRITES._project(pose, Vector3(0.0, 1.0, 0.0), 1.0)
 		var step_z: Vector2 = PIXEL_SPRITES._project(pose, Vector3(0.0, 0.0, 1.0), 1.0)
-		expect(step_x.is_equal_approx(Vector2(1.0, 0.5)), "one voxel along X steps one across and a half down")
-		expect(step_z.is_equal_approx(Vector2(-1.0, 0.5)), "one voxel along Z steps one across and a half down")
+		expect(step_x.is_equal_approx(Vector2(1.0, -0.5)), "one voxel along X steps one across and a half up")
+		expect(step_z.is_equal_approx(Vector2(1.0, 0.5)), "one voxel along Z steps one across and a half down")
 		expect(step_y.is_equal_approx(Vector2(0.0, -1.0)), "one voxel up moves one pixel up")
 	)
 	step("When one and then two voxels are sampled", func():
@@ -199,7 +199,7 @@ func _isometric_run() -> void:
 		var single_rect := single_image.get_used_rect()
 		var pair_rect := pair_image.get_used_rect()
 		expect(pair_rect.size.x - single_rect.size.x == 4, "the second voxel adds exactly four pixels across")
-		expect(pair_rect.size.y - single_rect.size.y == 2, "the second voxel adds exactly two pixels down")
+		expect(pair_rect.size.y - single_rect.size.y == 2, "the second voxel adds exactly two pixels")
 	)
 
 

@@ -31,8 +31,8 @@ static func poses(view_key: String, views: int, camera: Dictionary, pivot: Vecto
 
 static func _pose(view_key: String, camera: Dictionary, pivot: Vector3, turn: Basis, bounds := AABB()) -> Dictionary:
 	if view_key == "isometric":
-		var forward := -Vector3(1.0, 1.0, 1.0).normalized()
-		var right := Vector3(1.0, 0.0, -1.0).normalized()
+		var forward := Vector3(1.0, -1.0, -1.0).normalized()
+		var right := Vector3(1.0, 0.0, 1.0).normalized()
 		var up := (-forward).cross(right).normalized()
 		return {
 			"kind": "isometric",
@@ -109,7 +109,7 @@ static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 	var delta := point - pivot
 	match pose.kind:
 		"isometric":
-			return Vector2((delta.x - delta.z) * k, ((delta.x + delta.z) * 0.5 - delta.y) * k)
+			return Vector2((delta.x + delta.z) * k, (delta.z - delta.x - 2.0 * delta.y) * 0.5 * k)
 		"perspective":
 			var origin: Vector3 = pose.origin
 			var camera_delta := point - origin
@@ -149,12 +149,14 @@ static func content_shift(content: Dictionary, tile: Vector2i) -> Vector2:
 	return Vector2(anchor) - Vector2(offset_pixels)
 
 
+static func _iso_offset(k: int, shift: Vector2) -> Vector3:
+	return Vector3((shift.x * 0.5 - shift.y) / float(k), 0.0, (shift.x * 0.5 + shift.y) / float(k))
+
+
 static func content_offset(pose: Dictionary, shift: Vector2, k: int) -> Vector3:
 	if pose.kind == "isometric":
-		var a := Vector3(1.0 / (2.0 * k), 0.0, -1.0 / (2.0 * k))
-		var b := Vector3(1.0 / k, 0.0, 1.0 / k)
 		var turn: Basis = pose.turn
-		return turn * (a * shift.x + b * shift.y)
+		return turn * _iso_offset(k, shift)
 	if pose.kind == "perspective":
 		return Vector3.ZERO
 	var step := 1.0 / float(k)
@@ -172,9 +174,9 @@ static func build_rays(pose: Dictionary, tile: Vector2i, k: int, start_distance:
 	var origin_offset := Vector3.ZERO
 	var cursor := 0
 	if pose.kind == "isometric":
-		var a := Vector3(1.0 / (2.0 * k), 0.0, -1.0 / (2.0 * k))
-		var b := Vector3(1.0 / k, 0.0, 1.0 / k)
-		origin_offset = turn * (a * shift.x + b * shift.y) + pivot - forward * start_distance
+		var a := _iso_offset(k, Vector2.RIGHT)
+		var b := _iso_offset(k, Vector2.DOWN)
+		origin_offset = turn * _iso_offset(k, shift) + pivot - forward * start_distance
 		for y in tile.y:
 			var sy := float(y) + 0.5
 			for x in tile.x:
