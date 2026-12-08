@@ -32,6 +32,10 @@ func _ready() -> void:
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
 	test("a locked light stays on screen while the turntable turns", _lock_turntable_run, "sprite_lock_turntable")
 	test("a shadow falls away from the light", _shadow_direction_run, "shadow_direction")
+	test("a metal tint fills the head-on highlight", _specular_metal_tint_run, "specular_metal_tint")
+	test("a rough metal has no highlight", _specular_rough_metal_run, "specular_rough_metal")
+	test("a dielectric keeps its diffuse and adds a white highlight", _specular_dielectric_run, "specular_dielectric")
+	test("a shadowed face adds no highlight", _specular_shadow_run, "specular_shadow")
 
 
 func before_test() -> void:
@@ -668,6 +672,91 @@ func _lock_turntable_run() -> void:
 		expect(set_first.get_data() == free_first.get_data(), "the lock leaves the starting frame unchanged")
 		expect(set_second.get_data() != free_second.get_data(), "the locked light turns with the turntable")
 		expect(not _black_pixels(free.image).is_empty(), "the export light still casts a shadow")
+	)
+
+
+func _specular_metal_tint_run() -> void:
+	step("Given one red metal voxel, a light at the camera, and black ambient", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 0.0))
+		State.frames_changed.emit()
+	)
+	var result: Dictionary = await _export("specular_metal", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	step("Then the visible face is the metal-tinted highlight", func():
+		expect(int(result.error) == OK and result.image != null, "the metal sheet exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var pixel := image.get_pixel(2, 2)
+		expect(pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the full red highlight")
+	)
+
+
+func _specular_rough_metal_run() -> void:
+	step("Given the same red metal voxel with roughness one", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 1.0))
+		State.frames_changed.emit()
+	)
+	var result: Dictionary = await _export("specular_rough", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	step("Then the face holds no diffuse and no highlight", func():
+		expect(int(result.error) == OK and result.image != null, "the rough metal sheet exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var pixel := image.get_pixel(2, 2)
+		expect(pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal face is black")
+	)
+
+
+func _specular_dielectric_run() -> void:
+	step("Given one red dielectric voxel with a light at the camera", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 0.0, 0.0))
+		State.frames_changed.emit()
+	)
+	var result: Dictionary = await _export("specular_dielectric", {"ramp_steps": 1, "lighting": _lighting(Vector3(0.0, 0.0, 1.0))})
+	step("Then the red diffuse saturates and the highlight adds equal green and blue", func():
+		expect(int(result.error) == OK and result.image != null, "the dielectric sheet exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var pixel := image.get_pixel(2, 2)
+		expect(pixel.r8 == 255, "the red diffuse saturates the red channel")
+		expect(pixel.g8 == pixel.b8, "the white highlight adds the same green and blue")
+		expect(pixel.g8 > 0, "the highlight is visible over black ambient")
+	)
+
+
+func _specular_shadow_run() -> void:
+	step("Given a red metal plate with a block between the plate and the light", func():
+		var material := VoxelFrame.material(Color.RED, VoxelFrame.DEFAULT_EMISSION, 1.0, 0.0)
+		for x in 4:
+			for z in 4:
+				State.document.set_cell(0, Vector3i(x, 0, z), material)
+		for z in 4:
+			for y in range(1, 4):
+				State.document.set_cell(0, Vector3i(2, y, z), material)
+		State.frames_changed.emit()
+	)
+	var light := _lighting(Vector3(0.35, 1.0, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
+	var result: Dictionary = await _export("specular_shadow", {"view": "top", "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
+	step("Then the shadowed plate pixel is the ambient term only", func():
+		expect(int(result.error) == OK and result.image != null, "the shadowed metal sheet exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var shadow := _black_pixels(image)
+		expect(not shadow.is_empty(), "the block casts a shadow on the plate")
+		if shadow.is_empty():
+			return
+		var point: Vector2i = shadow[0]
+		var pixel: Color = image.get_pixel(point.x, point.y)
+		expect(pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the shadowed plate pixel adds no highlight")
+		var lit := 0
+		for y in image.get_height():
+			for x in image.get_width():
+				var other := image.get_pixel(x, y)
+				if other.a8 == 255 and other.r8 > 0 and other.g8 == 0:
+					lit += 1
+		expect(lit > 0, "an unshadowed plate pixel keeps its highlight")
 	)
 
 
