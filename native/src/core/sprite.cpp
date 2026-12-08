@@ -16,7 +16,6 @@ namespace {
 constexpr int CHUNK = 16;
 
 constexpr float SPRITE_PI = 3.14159265358979323846f;
-constexpr float SPRITE_SPECULAR_LIGHT = 0.5f;
 
 struct LocationKey {
 	int32_t x = 0;
@@ -668,8 +667,8 @@ void sprite_sample(
 									}
 									level = (float)step_index / (float)(steps - 1);
 								}
-									metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
-									const float roughness = material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]);
+									metallic = srgb_to_linear(material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]));
+									const float roughness = srgb_to_linear(material[8] < 0.0f ? 0.0f : (material[8] > 1.0f ? 1.0f : material[8]));
 									const float alpha = std::fmax(roughness * roughness, 0.01f);
 									const float a2 = alpha * alpha;
 									const float view[3] = { -p_direction[0], -p_direction[1], -p_direction[2] };
@@ -697,7 +696,7 @@ void sprite_sample(
 											const float f0 = 0.04f + (albedo[channel] - 0.04f) * metallic;
 											const float fresnel = f0 + (1.0f - f0) * fresnel_power;
 											const float mirror = fresnel * p_light_color[channel];
-											specular[channel] = std::fmin(fresnel * p_light_color[channel] * specular_scale, mirror) * SPRITE_SPECULAR_LIGHT;
+											specular[channel] = std::fmin(fresnel * p_light_color[channel] * specular_scale, mirror);
 										}
 									}
 							}
