@@ -181,6 +181,7 @@ func _export_lock() -> void:
 		expect(light.light_color.is_equal_approx(Color(0.4, 0.5, 1.0)), "the editor light uses the export edit")
 		var saved: Color = State.document.lighting_settings.color
 		expect(Color(saved.r, saved.g, saved.b, 1.0).is_equal_approx(Color(0.4, 0.5, 1.0)), "the document stores the export edit")
+		expect(State.document.lighting_settings.basis.is_equal_approx(export_light.basis), "the document stores the preview light direction")
 	)
 	step("When the export panel unlocks", func():
 		export_scene.get_node("%LockView").button_pressed = false
