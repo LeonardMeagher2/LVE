@@ -19,6 +19,7 @@ var view_mode:ViewMode = ViewMode.NONE
 var _drag_mode:ViewMode = ViewMode.NONE
 var _light_dragging := false
 var _light_start_basis := Basis.IDENTITY
+var _light_start_view_basis := Basis.IDENTITY
 var _light_center := Vector3.ZERO
 var _light_orbit_radius := 4.0
 var _light_trackball_center := Vector2.ZERO
@@ -29,7 +30,7 @@ var _light_trackball_rotation := Quaternion.IDENTITY
 var _default_lighting := {}
 var _loading_document_lighting := false
 var _loading_document_view := false
-var _camera_lock_basis := Basis.IDENTITY
+var _view_light_basis := Basis.IDENTITY
 var _lighting_document: VoxelDocument
 var _view_document: VoxelDocument
 const LIGHT_HANDLE_RADIUS := 12.0
@@ -41,7 +42,6 @@ func _ready() -> void:
 	%CameraRig.zoom_limits_changed.connect(_sync_zoom_slider)
 	_sync_zoom_slider()
 	%CameraRig.view_changed.connect(_on_camera_view_changed)
-	_camera_lock_basis = %CameraRig.basis
 	_sync_field_of_view()
 	$WorldEnvironment.environment = $WorldEnvironment.environment.duplicate()
 	var material: StandardMaterial3D = %LightHandle.material_override.duplicate()
@@ -58,7 +58,6 @@ func _ready() -> void:
 	if document_lighting:
 		lighting_changed.connect(_save_document_lighting)
 		State.document_changed.connect(_restore_document_lighting)
-		State.lighting_changed.connect(_restore_document_lighting)
 		State.workspace_capture_requested.connect(_save_document_lighting)
 		_restore_document_lighting()
 	State.slice_changed.connect(_on_slice_changed)
@@ -109,13 +108,11 @@ func _save_document_lighting() -> void:
 		"shadows": settings.shadows,
 		"shaded": settings.shaded,
 		"view_locked": settings.view_locked,
+		"view_basis": settings.view_basis,
 	}
-	State.lighting_changed.emit()
 
 
 func _restore_document_lighting() -> void:
-	if _light_dragging:
-		return
 	_light_dragging = false
 	var saved := State.document.lighting_settings
 	var settings := get_lighting_settings()
@@ -128,24 +125,22 @@ func _restore_document_lighting() -> void:
 	ambient_color.a = 1.0
 	settings.color = light_color
 	settings.ambient_color = ambient_color
-	settings.shadows = saved.get("shadows", _default_lighting.shadows)
-	settings.shaded = saved.get("shaded", _default_lighting.shaded)
+	settings.shadows = saved.get("shadows", settings.shadows)
+	settings.shaded = saved.get("shaded", settings.shaded)
 	settings.view_locked = saved.get("view_locked", false)
+	settings.view_basis = saved.get("view_basis", Basis.IDENTITY)
 	_loading_document_lighting = true
 	set_lighting_settings(settings)
 	_loading_document_lighting = false
 	_lighting_document = State.document
-	_camera_lock_basis = %CameraRig.basis
 	_apply_shadow_range()
 
 func _on_camera_view_changed() -> void:
 	_sync_field_of_view()
-	var camera_basis: Basis = %CameraRig.basis
-	if document_view and %LockView.button_pressed:
-		$Light.basis = camera_basis * _camera_lock_basis.inverse() * $Light.basis
+	if %LockView.button_pressed:
+		$Light.basis = %CameraRig.basis * _view_light_basis
 		_update_light_handle()
 		_save_document_lighting()
-	_camera_lock_basis = camera_basis
 	_apply_shadow_range()
 
 
@@ -171,7 +166,7 @@ func _on_camera_index_pressed(index:int) -> void:
 
 func get_lighting_settings() -> Dictionary:
 	var environment: Environment = $WorldEnvironment.environment
-	return {"basis": $Light.basis, "color": $Light.light_color, "energy": $Light.light_energy, "ambient_color": environment.ambient_light_color, "ambient_energy": environment.ambient_light_energy, "shadows": $Light.shadow_enabled, "shaded": not $VoxelRenderer.unshaded, "view_locked": %LockView.button_pressed}
+	return {"basis": $Light.basis, "color": $Light.light_color, "energy": $Light.light_energy, "ambient_color": environment.ambient_light_color, "ambient_energy": environment.ambient_light_energy, "shadows": $Light.shadow_enabled, "shaded": not $VoxelRenderer.unshaded, "view_locked": %LockView.button_pressed, "view_basis": _view_light_basis}
 
 
 func set_lighting_settings(settings: Dictionary) -> void:
@@ -327,6 +322,9 @@ func _sync_lighting_controls(settings: Dictionary) -> void:
 	%AmbientColor.color = ambient_color
 	var locked: bool = settings.get("view_locked", false)
 	%LockView.set_pressed_no_signal(locked)
+	_view_light_basis = settings.get("view_basis", Basis.IDENTITY)
+	if locked and not settings.has("view_basis"):
+		_view_light_basis = %CameraRig.basis.inverse() * settings.basis
 
 
 func _sync_shading_controls() -> void:
@@ -360,8 +358,9 @@ func _on_ambient_color_changed(color: Color) -> void:
 	set_lighting_settings(settings)
 
 
-func _on_lock_view_toggled(_pressed: bool) -> void:
-	_camera_lock_basis = %CameraRig.basis
+func _on_lock_view_toggled(pressed: bool) -> void:
+	if pressed:
+		_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 	lighting_changed.emit()
 
 
@@ -430,6 +429,7 @@ func _update_light_handle() -> void:
 func _begin_light_drag(screen_position: Vector2, camera: Camera3D) -> void:
 	_light_dragging = true
 	_light_start_basis = $Light.basis
+	_light_start_view_basis = _view_light_basis
 	_light_trackball_basis = camera.basis.orthonormalized()
 	_light_trackball_center = camera.unproject_position(to_global(_light_center))
 	var edge := camera.unproject_position(to_global(_light_center + _light_trackball_basis.x * _light_orbit_radius))
@@ -449,6 +449,7 @@ func _light_trackball_vector(screen_position: Vector2) -> Vector3:
 func _handle_light_input(event: InputEvent) -> bool:
 	if _light_dragging and event.is_action_pressed("ui_cancel"):
 		$Light.basis = _light_start_basis
+		_view_light_basis = _light_start_view_basis
 		_light_dragging = false
 		_update_light_handle()
 		lighting_changed.emit()
@@ -471,6 +472,8 @@ func _handle_light_input(event: InputEvent) -> bool:
 		var current := _light_trackball_vector(event.position)
 		var drag_rotation := Quaternion(_light_trackball_start, current).normalized()
 		$Light.quaternion = (drag_rotation * _light_trackball_rotation).normalized()
+		if %LockView.button_pressed:
+			_view_light_basis = %CameraRig.basis.inverse() * $Light.basis
 		_update_light_handle()
 		lighting_changed.emit()
 		return true
