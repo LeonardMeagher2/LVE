@@ -510,7 +510,7 @@ Array LVENative::build_outline(const PackedInt32Array &p_locations, const Array 
 	LVE_GUARD_END("build_outline", Array())
 }
 
-Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light_direction, const Vector3 &p_light_color, const Vector3 &p_ambient_color, int p_ramp_steps, bool p_dither, bool p_shade, bool p_smooth_normals, bool p_shadows) const {
+Array LVENative::sprite_sample(const PackedInt32Array &p_locations, const Array &p_grids, const Array &p_sparse_slots, const Array &p_sparse_values, const Array &p_materials, const Array &p_face_keys, const Array &p_face_rows, const Vector3 &p_bounds_position, const Vector3 &p_bounds_size, const PackedFloat32Array &p_rays, const Vector3 &p_origin_offset, int p_width, int p_height, const Vector3 &p_light_direction, const Vector3 &p_light_color, const Vector3 &p_ambient_color, int p_ramp_steps, float p_dither, bool p_shade, bool p_smooth_normals, bool p_shadows) const {
 	LVE_GUARD_BEGIN("sprite_sample")
 	Array result;
 	if (p_locations.size() % 3 != 0 || p_width <= 0 || p_height <= 0) {

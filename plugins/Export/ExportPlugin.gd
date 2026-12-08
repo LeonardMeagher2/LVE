@@ -18,7 +18,7 @@ const SPRITE_OPTION_DEFAULTS := {
 	"pixels_per_voxel": DEFAULT_PIXELS_PER_VOXEL,
 	"pixel_art": true,
 	"ramp_steps": 4,
-	"dither": false,
+	"dither_strength": 0.0,
 	"palette": false,
 	"palette_size": 32,
 	"center": true,
@@ -35,6 +35,7 @@ const SPRITE_OPTION_DEFAULTS := {
 @onready var _light_button: Button = _controls.get_node("ControlBar/LightToggle")
 @onready var _maps_button: Button = _controls.get_node("ControlBar/MapsToggle")
 @onready var _specular_intensity = _controls.get_node("ControlBar/SpecularIntensity")
+@onready var _dither = _sheet_settings.get_node("DitherRow/Dither")
 @onready var _dialog: FileDialog = _menu_item.get_node("ExportDialog")
 @onready var _sheet_dialog: FileDialog = _menu_item.get_node("SpriteSheetDialog")
 @onready var _gif_dialog: FileDialog = _menu_item.get_node("GifDialog")
@@ -146,6 +147,7 @@ func _ready() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").value_changed.connect(_sheet_settings_changed.unbind(1))
 	_sheet_settings.get_node("SizeRow/Reset").pressed.connect(_reset_sprite_size)
 	_sheet_settings.get_node("TurntableRow/Turntable").toggled.connect(_sheet_settings_changed.unbind(1))
+	_dither.value_changed.connect(_sheet_settings_changed.unbind(1))
 	_controls.get_node("ExportRow/Metadata").toggled.connect(_save_export_settings.unbind(1))
 	_model.get_node("AnimationRow/Center").toggled.connect(_model_settings_changed.unbind(1))
 	_model.get_node("AnimationRow/Tags").item_selected.connect(_on_model_tag_selected)
@@ -177,7 +179,8 @@ func _save_export_settings() -> void:
 		"pixels_per_voxel": int(_sheet_settings.get_node("SizeRow/Pixels").value),
 		"pixel_art": bool(_sprite_options.pixel_art),
 		"ramp_steps": int(_sprite_options.ramp_steps),
-		"dither": bool(_sprite_options.dither),
+		"dither": float(_dither.value) > 0.0,
+		"dither_strength": float(_dither.value),
 		"palette": bool(_sprite_options.palette),
 		"palette_size": int(_sprite_options.palette_size),
 		"turntable": _sheet_settings.get_node("TurntableRow/Turntable").button_pressed,
@@ -208,9 +211,12 @@ func _restore_export_settings() -> void:
 	_sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(clampi(int(saved.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)), MIN_PIXELS_PER_VOXEL, MAX_PIXELS_PER_VOXEL))
 	_sprite_options = SPRITE_OPTION_DEFAULTS.duplicate()
 	_sprite_options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
-	for key in ["pixel_art", "ramp_steps", "dither", "palette", "palette_size"]:
+	for key in ["pixel_art", "ramp_steps", "palette", "palette_size"]:
 		if saved.has(key):
 			_sprite_options[key] = saved[key]
+	var saved_dither := 1.0 if bool(saved.get("dither", false)) else 0.0
+	_sprite_options.dither_strength = clampf(float(saved.get("dither_strength", saved_dither)), 0.0, 1.0)
+	_dither.set_value_no_signal(_sprite_options.dither_strength)
 	_sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(saved.get("turntable", true))
 	_sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(saved.get("views", 8))
 	_controls.get_node("ExportRow/Metadata").set_pressed_no_signal(saved.get("metadata", false))
@@ -267,7 +273,8 @@ func current_export_settings() -> Dictionary:
 			"pixels_per_voxel": int(options.pixels_per_voxel),
 			"pixel_art": bool(options.pixel_art),
 			"ramp_steps": int(options.ramp_steps),
-			"dither": bool(options.dither),
+			"dither": float(options.dither_strength) > 0.0,
+			"dither_strength": float(options.dither_strength),
 			"palette": bool(options.palette),
 			"palette_size": int(options.palette_size),
 			"views": views,
@@ -421,6 +428,7 @@ func _sprite_settings() -> Dictionary:
 	if is_instance_valid(_sheet_settings):
 		options.pixels_per_voxel = int(_sheet_settings.get_node("SizeRow/Pixels").value)
 		options.center = _sheet_settings.get_node("ViewRow/Center").button_pressed
+		options.dither_strength = clampf(float(_dither.value), 0.0, 1.0)
 	return options
 
 
@@ -989,7 +997,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		"light_color": light_rgb,
 		"ambient_color": ambient_rgb,
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
-		"dither": bool(settings.get("dither", false)) and bool(settings.get("pixel_art", true)),
+		"dither_strength": float(settings.get("dither_strength", 0.0)) if bool(settings.get("pixel_art", true)) else 0.0,
 		"shade": bool(lighting.get("shaded", true)),
 		"shadows": bool(lighting.get("shadows", false)),
 		"smooth_normals": bool(settings.get("smooth_normals", document.smooth_normals if document != null else false)),
@@ -1331,6 +1339,11 @@ func _merged_sprite_options(settings: Dictionary, tab: Dictionary) -> Dictionary
 			options[key] = settings[key]
 		elif tab.has(key):
 			options[key] = tab[key]
+	if settings.has("dither_strength"):
+		options.dither_strength = settings.dither_strength
+	elif settings.has("dither"):
+		options.dither_strength = 1.0 if bool(settings.dither) else 0.0
+	options.dither_strength = clampf(float(options.dither_strength), 0.0, 1.0)
 	var requested := int(settings.get("tile_size", -1))
 	if requested >= 1:
 		options["tile_size"] = requested

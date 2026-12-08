@@ -130,7 +130,7 @@ static func ray_voxel(origin: Vector3, direction: Vector3, bounds: AABB, locatio
 	return []
 
 
-static func sprite_sample(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, chunk_materials: Array, face_keys: Array, face_rows: Array, bounds_position: Vector3, bounds_size: Vector3, rays: PackedFloat32Array, origin_offset: Vector3, width: int, height: int, light_direction: Vector3, light_color: Vector3, ambient_color: Vector3, ramp_steps: int, dither: bool, shade: bool, smooth_normals: bool, shadows: bool) -> Array:
+static func sprite_sample(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, chunk_materials: Array, face_keys: Array, face_rows: Array, bounds_position: Vector3, bounds_size: Vector3, rays: PackedFloat32Array, origin_offset: Vector3, width: int, height: int, light_direction: Vector3, light_color: Vector3, ambient_color: Vector3, ramp_steps: int, dither: float, shade: bool, smooth_normals: bool, shadows: bool) -> Array:
 	var native: Object = _native()
 	if native == null:
 		return []

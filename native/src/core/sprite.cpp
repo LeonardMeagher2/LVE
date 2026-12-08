@@ -174,7 +174,7 @@ void sprite_sample(
 		const float p_light_color[3],
 		const float p_ambient_color[3],
 		int p_ramp_steps,
-		bool p_dither,
+		float p_dither,
 		bool p_shade,
 		bool p_smooth_normals,
 		bool p_shadows,
@@ -651,10 +651,12 @@ void sprite_sample(
 									int32_t step_index = (int32_t)std::floor((double)position);
 									const float fraction = position - (float)step_index;
 									float threshold = 0.5f;
-									if (p_dither) {
+									if (p_dither > 0.0f) {
 										const int32_t pixel_x = (int32_t)(pixel % p_width);
 										const int32_t pixel_y = (int32_t)(pixel / p_width);
-										threshold = ((float)BAYER_4[pixel_y & 3][pixel_x & 3] + 0.5f) / 16.0f;
+										const float amount = p_dither > 1.0f ? 1.0f : p_dither;
+										const float pattern = ((float)BAYER_4[pixel_y & 3][pixel_x & 3] + 0.5f) / 16.0f;
+										threshold = 0.5f + (pattern - 0.5f) * amount;
 									}
 									if (fraction > threshold) {
 										step_index += 1;

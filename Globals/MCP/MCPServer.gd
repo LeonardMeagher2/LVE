@@ -1424,12 +1424,21 @@ func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
 			if not flag is bool:
 				return false
 			settings[key] = flag
+			if key == "dither":
+				settings["dither_strength"] = 1.0 if flag else 0.0
 	for key in ["pixels_per_voxel", "ramp_steps", "palette_size"]:
 		if args.has(key):
 			var number: Variant = args[key]
 			if not (number is int or number is float):
 				return false
 			settings[key] = int(number)
+	if args.has("dither_strength"):
+		var strength: Variant = args["dither_strength"]
+		if not (strength is int or strength is float):
+			return false
+		var amount := clampf(float(strength), 0.0, 1.0)
+		settings["dither_strength"] = amount
+		settings["dither"] = amount > 0.0
 	return true
 
 
@@ -2309,7 +2318,7 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
-		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans.")
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 1024:
@@ -2344,6 +2353,7 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
 	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
 	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
+	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
 		"metadata_path": ProjectSettings.globalize_path(path.get_basename() + ".json") if metadata else "",
@@ -2357,7 +2367,8 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
-		"dither": bool(settings.get("dither", false)),
+		"dither": dither_strength > 0.0,
+		"dither_strength": dither_strength,
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": frames,
@@ -2399,7 +2410,7 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
-		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans.")
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
 	if args.has("tile_size"):
 		var tile_arg := _int_arg(args, "tile_size", 0)
 		if tile_arg < 1 or tile_arg > 2048:
@@ -2430,6 +2441,7 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
 	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
 	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
+	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
 		"width": tile.x,
@@ -2438,7 +2450,8 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
-		"dither": bool(settings.get("dither", false)),
+		"dither": dither_strength > 0.0,
+		"dither_strength": dither_strength,
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": last - first + 1,

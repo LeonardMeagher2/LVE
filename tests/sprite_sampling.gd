@@ -39,6 +39,7 @@ func _ready() -> void:
 	test("a dielectric keeps its diffuse and adds a white highlight", _specular_dielectric_run, "specular_dielectric")
 	test("a shadowed face adds no highlight", _specular_shadow_run, "specular_shadow")
 	test("the centre option keeps a turntable in place", _sprite_center_run, "sprite_center")
+	test("the dither strength blends the Bayer threshold", _dither_run, "dither_strength")
 
 
 func before_test() -> void:
@@ -844,6 +845,26 @@ func _specular_shadow_run() -> void:
 				if other.a8 == 255 and other.r8 > 0 and other.g8 == 0:
 					lit += 1
 		expect(lit > 0, "an unshadowed plate pixel keeps its highlight")
+	)
+
+
+func _dither_run() -> void:
+	step("Given one white voxel under a light one step between ramp steps", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var lighting := _lighting(Vector3(0.52, 0.8541667, 0.0))
+	var off: Dictionary = await _export("dither_off", {"view": "top", "pixels_per_voxel": 8, "ramp_steps": 4, "lighting": lighting})
+	var full: Dictionary = await _export("dither_full", {"view": "top", "pixels_per_voxel": 8, "ramp_steps": 4, "dither_strength": 1.0, "lighting": lighting})
+	var half: Dictionary = await _export("dither_half", {"view": "top", "pixels_per_voxel": 8, "ramp_steps": 4, "dither_strength": 0.5, "lighting": lighting})
+	var legacy: Dictionary = await _export("dither_legacy", {"view": "top", "pixels_per_voxel": 8, "ramp_steps": 4, "dither": true, "lighting": lighting})
+	step("Then zero rounds to one step and full strength dithers", func():
+		expect(int(off.error) == OK and int(full.error) == OK and int(half.error) == OK and int(legacy.error) == OK, "every sheet exports")
+		expect(_colors(off.image).size() == 1, "zero dither uses one shade")
+		expect(_colors(full.image).size() == 2, "full dither uses two shades")
+		expect(_colors(half.image).size() == 2, "half dither uses two shades")
+		expect(full.image.get_data() != half.image.get_data(), "half strength changes the pattern")
+		expect(full.image.get_data() == legacy.image.get_data(), "the old dither flag uses full strength")
 	)
 
 

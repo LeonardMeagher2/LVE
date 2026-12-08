@@ -23,6 +23,7 @@ func _ready() -> void:
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
 	test("the preview keeps the authored pixels per voxel", _preview_scale, "preview_scale")
+	test("the dither value button saves and restores the strength", _dither_button, "dither_button")
 	test("the export preview has the environment controls", _environment_controls_present, "environment_controls_present")
 	test("the export preview uses the export light", _preview_export_light, "preview_export_light")
 
@@ -555,6 +556,32 @@ func _preview_scale() -> void:
 		var export_tile: Vector2i = export_plan.tile
 		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
 		expect(preview_tile == export_tile, "the preview keeps the export tile")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _dither_button() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a new document in the Export tab", func():
+		State.document = VoxelDocument.new()
+		exporter._restore_export_settings()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+	)
+	var button: Node = exporter._sheet_settings.get_node("DitherRow/Dither")
+	step("When the dither value changes", func():
+		button.value = 0.35
+	)
+	step("Then the export settings read the strength", func():
+		var sprite: Dictionary = exporter.current_export_settings().sprite
+		expect(is_equal_approx(float(sprite.dither_strength), 0.35), "the export settings hold the strength")
+		expect(bool(sprite.dither), "a non-zero strength turns dither on")
+		expect(is_equal_approx(float(State.document.export_settings.dither_strength), 0.35), "the document holds the strength")
+	)
+	step("When the saved settings restore", func():
+		exporter._restore_export_settings()
+	)
+	step("Then the button follows the saved strength", func():
+		expect(is_equal_approx(float(button.value), 0.35), "the button returns to the saved strength")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 

@@ -296,7 +296,7 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		light_color,
 		ambient_color,
 		int(settings.get("ramp_steps", 4)),
-		bool(settings.get("dither", false)),
+		float(settings.get("dither_strength", 0.0)),
 		bool(settings.get("shade", true)),
 		bool(settings.get("smooth_normals", false)),
 		bool(settings.get("shadows", false))
