@@ -141,7 +141,7 @@ func _voxel_run() -> void:
 		expect(inside_opaque, "the voxel covers the four by four content rect")
 		expect(outside_clear, "the padding stays transparent")
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the lit front face keeps the exact red material")
+		expect(pixel.r8 == 255 and pixel.g8 == 5 and pixel.b8 == 5 and pixel.a8 == 255, "the lit front face keeps the exact red material")
 	)
 
 
@@ -162,8 +162,8 @@ func _face_override_run() -> void:
 			return
 		var top_pixel := top_image.get_pixel(2, 2)
 		var front_pixel := front_image.get_pixel(2, 2)
-		expect(top_pixel.r8 == 0 and top_pixel.g8 == 0 and top_pixel.b8 == 255, "the top view holds the blue override")
-		expect(front_pixel.r8 == 255 and front_pixel.g8 == 0 and front_pixel.b8 == 0, "the front view holds the red cell material")
+		expect(top_pixel.r8 == 5 and top_pixel.g8 == 5 and top_pixel.b8 == 255, "the top view holds the blue override")
+		expect(front_pixel.r8 == 255 and front_pixel.g8 == 5 and front_pixel.b8 == 5, "the front view holds the red cell material")
 	)
 
 
@@ -275,7 +275,7 @@ func _transparency_run() -> void:
 				if pixel.a8 == 0:
 					continue
 				seen += 1
-				if pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0:
+				if pixel.r8 == 255 and pixel.g8 == 5 and pixel.b8 == 5:
 					continue
 				if pixel.g8 > 0 and pixel.r8 == 0:
 					hidden += 1
@@ -490,7 +490,7 @@ func _energy_run() -> void:
 		if full.image == null or half.image == null:
 			return
 		expect(full.image.get_pixel(2, 2).r8 == 255, "full energy gives the brightest face")
-		expect(half.image.get_pixel(2, 2).r8 == 127, "half energy gives the half lit face")
+		expect(half.image.get_pixel(2, 2).r8 == 188, "half energy halves the linear light")
 	)
 
 
@@ -656,6 +656,8 @@ func _lock_turntable_run() -> void:
 	var light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
 	var locked := light.duplicate()
 	locked.view_locked = true
+	var first_pose: Dictionary = PIXEL_SPRITES.poses("top", 2, {}, Vector3.ZERO)[0]
+	locked.view_basis = Basis(first_pose.right, first_pose.up, -first_pose.forward).inverse() * locked.basis
 	var free: Dictionary = await _export("lock_free", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
 	var set: Dictionary = await _export("lock_set", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": locked})
 	step("Then the lock keeps the light on the starting frame and turns it with the view", func():
@@ -687,7 +689,7 @@ func _specular_metal_tint_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 63 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the metal-tinted highlight")
+		expect(pixel.r8 == 44 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the metal-tinted highlight")
 	)
 
 
@@ -703,7 +705,7 @@ func _specular_rough_metal_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 5 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal loses its highlight")
+		expect(pixel.r8 == 7 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal loses its highlight")
 	)
 
 
@@ -719,9 +721,9 @@ func _specular_dielectric_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 66, "the red diffuse and the white highlight set the red channel")
+		expect(pixel.r8 == 64, "the red diffuse and the white highlight set the red channel")
 		expect(pixel.g8 == pixel.b8, "the white highlight adds the same green and blue")
-		expect(pixel.g8 == 2, "the white highlight adds two to green and blue")
+		expect(pixel.g8 == 3, "the white highlight adds three to green and blue")
 	)
 
 

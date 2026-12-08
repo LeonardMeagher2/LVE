@@ -379,6 +379,7 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 	var energy := float(source.get("energy", color.a))
 	var ambient_energy := float(source.get("ambient_energy", ambient.a))
 	var basis: Basis = source.get("basis", Basis.IDENTITY)
+	var view_basis: Basis = source.get("view_basis", Basis.IDENTITY)
 	return {
 		"basis": basis,
 		"color": Color(color.r, color.g, color.b, 1.0),
@@ -388,6 +389,7 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 		"shadows": bool(source.get("shadows", false)),
 		"shaded": bool(source.get("shaded", true)),
 		"view_locked": bool(source.get("view_locked", false)),
+		"view_basis": view_basis,
 	}
 
 
@@ -996,11 +998,14 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var timing := settings.has("timings")
 	var lighting := _sprite_render_lighting(settings, document)
 	var light_color: Color = lighting.get("color", Color.WHITE)
-	var light_rgb := Vector3(light_color.r, light_color.g, light_color.b) * float(lighting.get("energy", 1.0))
+	var light_linear: Color = light_color.srgb_to_linear()
+	var light_rgb := Vector3(light_linear.r, light_linear.g, light_linear.b) * float(lighting.get("energy", 1.0))
 	var ambient: Color = lighting.get("ambient_color", Color.BLACK)
-	var ambient_rgb := Vector3(ambient.r, ambient.g, ambient.b) * float(lighting.get("ambient_energy", 0.0))
+	var ambient_linear: Color = ambient.srgb_to_linear()
+	var ambient_rgb := Vector3(ambient_linear.r, ambient_linear.g, ambient_linear.b) * float(lighting.get("ambient_energy", 0.0))
 	var base_basis: Basis = lighting.get("basis", Basis.IDENTITY)
 	var view_locked := bool(lighting.get("view_locked", false))
+	var view_basis: Basis = lighting.get("view_basis", Basis.IDENTITY)
 	var sample_settings := {
 		"light_color": light_rgb,
 		"ambient_color": ambient_rgb,
@@ -1034,8 +1039,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		var pose_settings := sample_settings.duplicate()
 		var direction: Vector3 = base_basis.z
 		if view_locked:
-			var turn: Basis = pose.get("turn", Basis.IDENTITY)
-			direction = turn * direction
+			direction = (Basis(pose.right, pose.up, -pose.forward) * view_basis).z
 		pose_settings.light_direction = direction.normalized() if direction.length() > 0.00001 else Vector3.UP
 		for frame_index in frames.size():
 			if not _render_current(document, revision):

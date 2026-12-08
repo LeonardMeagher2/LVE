@@ -16,6 +16,7 @@ namespace {
 constexpr int CHUNK = 16;
 
 constexpr float SPRITE_PI = 3.14159265358979323846f;
+constexpr float SPRITE_SPECULAR_LIGHT = 0.5f;
 
 struct LocationKey {
 	int32_t x = 0;
@@ -133,8 +134,22 @@ const float *material_row(const SpriteChunk &p_chunk, int32_t p_row) {
 	return p_chunk.materials + base;
 }
 
+float srgb_to_linear(float p_value) {
+	if (p_value <= 0.04045f) {
+		return p_value / 12.92f;
+	}
+	return std::pow((p_value + 0.055f) / 1.055f, 2.4f);
+}
+
+float linear_to_srgb(float p_value) {
+	if (p_value <= 0.0031308f) {
+		return p_value * 12.92f;
+	}
+	return 1.055f * std::pow(p_value, 1.0f / 2.4f) - 0.055f;
+}
+
 uint8_t to_byte(float p_value) {
-	const float scaled = p_value * 255.0f;
+	const float scaled = linear_to_srgb(p_value) * 255.0f + 0.5f;
 	if (!(scaled > 0.0f)) {
 		return 0;
 	}
@@ -605,6 +620,10 @@ void sprite_sample(
 							float level = 0.0f;
 							float metallic = 0.0f;
 							float specular[3] = { 0.0f, 0.0f, 0.0f };
+							float albedo[3];
+							for (int channel = 0; channel < 3; channel++) {
+								albedo[channel] = srgb_to_linear(material[channel]);
+							}
 							if (p_shade) {
 								float ndl = normal[0] * p_light_direction[0] + normal[1] * p_light_direction[1] + normal[2] * p_light_direction[2];
 								if (ndl < 0.0f) {
@@ -675,22 +694,21 @@ void sprite_sample(
 										const float specular_scale = shadowed ? 0.0f : distribution * geometry / (4.0f * ndv);
 										const float fresnel_power = std::pow(1.0f - vdh, 5.0f);
 										for (int channel = 0; channel < 3; channel++) {
-											const float f0 = 0.04f + (material[channel] - 0.04f) * metallic;
+											const float f0 = 0.04f + (albedo[channel] - 0.04f) * metallic;
 											const float fresnel = f0 + (1.0f - f0) * fresnel_power;
 											const float mirror = fresnel * p_light_color[channel];
-											specular[channel] = std::fmin(fresnel * p_light_color[channel] * specular_scale, mirror);
+											specular[channel] = std::fmin(fresnel * p_light_color[channel] * specular_scale, mirror) * SPRITE_SPECULAR_LIGHT;
 										}
 									}
 							}
 							uint8_t *target = r_out.rgba.data() + pixel * 4;
 							for (int channel = 0; channel < 3; channel++) {
-								float value = material[channel];
+								float value = albedo[channel];
 								if (p_shade) {
-									value = value * (1.0f - metallic) * (p_ambient_color[channel] + p_light_color[channel] * level)
-											+ value * metallic * p_ambient_color[channel]
+									value = albedo[channel] * (1.0f - metallic) * (p_ambient_color[channel] + p_light_color[channel] * level)
 											+ specular[channel];
 								}
-								value += material[4 + channel];
+								value += srgb_to_linear(material[4 + channel]);
 								if (value < 0.0f) {
 									value = 0.0f;
 								} else if (value > 1.0f) {
