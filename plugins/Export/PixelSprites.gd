@@ -316,20 +316,41 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 	}
 
 
-static func quantise(rgba: PackedByteArray, palette: RefCounted) -> void:
-	if palette == null or palette.is_empty():
-		return
+static func quantise(rgba: PackedByteArray, palette: RefCounted, width: int) -> Dictionary:
+	if palette == null or palette.is_empty() or width <= 0:
+		return {}
+	var distances := PackedFloat32Array()
+	var total := 0.0
+	var over := 0
 	var offset := 0
-	while offset < rgba.size():
-		if rgba[offset + 3] == 0:
+	while offset + 3 < rgba.size():
+		if rgba[offset + 3] < 128:
 			offset += 4
 			continue
-		var packed := rgba[offset] | (rgba[offset + 1] << 8) | (rgba[offset + 2] << 16)
-		var entry: int = palette.packed_at(palette.nearest(packed))
+		var pixel := offset / 4
+		var pair: Array = palette.nearest_pair(rgba[offset] | (rgba[offset + 1] << 8) | (rgba[offset + 2] << 16))
+		var chosen := int(pair[0])
+		if int(pair[1]) != chosen and EXPORT_PALETTE.bayer(pixel % width, pixel / width) < float(pair[2]):
+			chosen = int(pair[1])
+		var entry: int = palette.packed_at(chosen)
+		var distance: float = EXPORT_PALETTE.oklab_distance(
+			EXPORT_PALETTE.oklab_of_bytes(rgba[offset], rgba[offset + 1], rgba[offset + 2]),
+			EXPORT_PALETTE.oklab_of_bytes(entry & 255, (entry >> 8) & 255, (entry >> 16) & 255)
+		)
 		rgba[offset] = entry & 255
 		rgba[offset + 1] = (entry >> 8) & 255
 		rgba[offset + 2] = (entry >> 16) & 255
+		distances.append(distance)
+		total += distance
+		if distance > 0.05:
+			over += 1
 		offset += 4
+	var count := distances.size()
+	if count <= 0:
+		return {}
+	distances.sort()
+	var rank := clampi(ceili(float(count) * 0.95) - 1, 0, count - 1)
+	return {"mean": total / float(count), "p95": distances[rank], "over": float(over) / float(count)}
 
 
 static func to_image(rgba: PackedByteArray, tile: Vector2i) -> Image:

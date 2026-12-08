@@ -61,6 +61,7 @@ var _preview_normal_texture: ImageTexture
 var _preview_specular_image: Image
 var _preview_specular_texture: ImageTexture
 var _preview_maps_texture: ImageTexture
+var _snap_stats := {}
 var _preview_operation_id := 0
 var _model_dirty := true
 var _model_camera_needs_center := true
@@ -522,6 +523,7 @@ func _sheet_settings_changed() -> void:
 	_preview_specular_image = null
 	_preview_specular_texture = null
 	_preview_maps_texture = null
+	_snap_stats = {}
 	var preview: Control = _controls.get_node("Preview")
 	preview.clear_animation()
 	preview.set_light_enabled(false)
@@ -1084,7 +1086,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 				else:
 					var rgba: PackedByteArray = sampled.rgba
 					if palette != null:
-						PIXEL_SPRITES.quantise(rgba, palette)
+						_snap_stats = PIXEL_SPRITES.quantise(rgba, palette, tile.x)
 					image = PIXEL_SPRITES.to_image(rgba, tile)
 				var sheet: Image = sheets[output]
 				sheet.blit_rect(image, Rect2i(Vector2i.ZERO, tile), rect.position)
