@@ -70,7 +70,6 @@ func _lighting(direction: Vector3, color := Color.WHITE, energy := 1.0, ambient 
 		"shadows": shadows,
 		"shaded": true,
 		"view_locked": false,
-		"view_basis": Basis.IDENTITY,
 	}
 
 
@@ -645,7 +644,6 @@ func _lock_ignored_run() -> void:
 	var light := _lighting(Vector3(1.0, 0.35, 0.0), Color.WHITE, 1.0, Color.BLACK, 0.0, true)
 	var locked := light.duplicate()
 	locked.view_locked = true
-	locked.view_basis = Basis(Vector3.UP, 0.7)
 	var free: Dictionary = await _export("lock_free", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
 	var set: Dictionary = await _export("lock_set", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": locked})
 	step("Then the lock changes no pixel", func():
@@ -682,7 +680,6 @@ func _document_lighting(lighting: Dictionary) -> Dictionary:
 		"shadows": lighting.shadows,
 		"shaded": lighting.shaded,
 		"view_locked": lighting.view_locked,
-		"view_basis": lighting.view_basis,
 	}
 
 

@@ -49,8 +49,7 @@ func _run() -> void:
 			"shadows": true,
 			"shaded": true,
 			"view_locked": false,
-			"view_basis": Basis.IDENTITY,
-		}
+			}
 		State.frames_changed.emit()
 		expect(State.document.bounds().size == Vector3(5, 3, 5), "the sample model spans five by three by five cells")
 	)

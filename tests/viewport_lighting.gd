@@ -9,6 +9,7 @@ var _lighting_events := 0
 var _main_restores := 0
 var _drag_start := Vector2.ZERO
 var _drag_basis := Basis.IDENTITY
+var _lock_relative := Basis.IDENTITY
 
 
 func _ready() -> void:
@@ -16,7 +17,7 @@ func _ready() -> void:
 	test("the saved document lighting applies to a light and environment", _saved_lighting, "saved_lighting")
 	test("the light lock follows the camera and resets with the document", _lock_run)
 	test("a document load restores the locked light", _lock_load, "lock_load")
-	test("the export preview locks the light to its view", _export_lock, "export_lock")
+	test("the export preview shows the one light", _export_lock, "export_lock")
 	test("the light handle drags the light across many motions", _light_drag, "light_drag")
 	test("the shadow range covers the document bounds", _shadow_range, "shadow_range")
 	test("the export preview gets the shadow range", _export_shadow_range, "export_shadow_range")
@@ -105,29 +106,30 @@ func _lock_run() -> void:
 
 
 func _lock_load() -> void:
-	var view_basis := Basis(Vector3.UP, 0.6)
+	var light_basis := Basis(Vector3.UP, 0.3)
 	step("Given a document that stores a locked light", func():
 		_prepare()
 		State.document.lighting_settings = {
-			"basis": Basis(Vector3.UP, 0.3),
+			"basis": light_basis,
 			"color": Color(1, 1, 1, 1),
 			"ambient_color": Color(0, 0, 0, 1),
 			"shadows": false,
 			"shaded": true,
 			"view_locked": true,
-			"view_basis": view_basis,
 		}
 		State.lighting_changed.emit()
 	)
-	step("Then the box is checked and the basis is stored", func():
+	step("Then the box is checked and the light keeps its direction", func():
 		expect(scene.get_node("%LockView").button_pressed, "the lock box is checked")
-		expect(scene._view_light_basis.is_equal_approx(view_basis), "the view basis matches the document")
+		expect(light.basis.is_equal_approx(light_basis), "the light keeps the stored direction")
+		_lock_relative = camera_rig().basis.inverse() * light.basis
 	)
 	step("When the editor camera rotates", func():
 		camera_rig().orbit(Vector2(30, 12))
 	)
-	step("Then the light follows the camera and the basis", func():
-		expect(light.basis.is_equal_approx(camera_rig().basis * view_basis), "the locked light follows the camera")
+	step("Then the light keeps its angle to the camera", func():
+		expect(light.basis.is_equal_approx(camera_rig().basis * _lock_relative), "the locked light follows the camera")
+		expect(State.document.lighting_settings.basis.is_equal_approx(light.basis), "the document stores the moved light")
 	)
 	step("When the user unlocks", func():
 		scene.get_node("%LockView").button_pressed = false
@@ -141,7 +143,6 @@ func _lock_load() -> void:
 
 
 func _export_lock() -> void:
-	var view_basis := Basis(Vector3.UP, 0.5)
 	var free_basis := Basis(Vector3.UP, 0.2)
 	var exporter: Node = plugin("ExportPlugin")
 	var export_scene: Node = exporter._model_scene
@@ -155,36 +156,38 @@ func _export_lock() -> void:
 			"shadows": false,
 			"shaded": true,
 			"view_locked": true,
-			"view_basis": view_basis,
 		}
 		State.lighting_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._sync()
 	)
-	step("Then the export preview locks the light to its own view", func():
+	step("Then the preview shows the one light", func():
 		expect(export_scene.get_node("%LockView").button_pressed, "the export lock box is checked")
-		expect(export_scene._view_light_basis.is_equal_approx(view_basis), "the export view basis matches the document")
-		expect(export_light.basis.is_equal_approx(exporter._model_camera.basis * view_basis), "the export light follows the preview")
+		expect(export_light.basis.is_equal_approx(free_basis), "the export light uses the stored direction")
 	)
-	step("When the export camera rotates and the export panel changes the light color", func():
+	step("When the export camera rotates", func():
 		exporter._model_camera._yaw += 0.4
 		exporter._model_camera._update()
+	)
+	step("Then the one light stays and the editor keeps its lock", func():
+		expect(export_light.basis.is_equal_approx(free_basis), "the export light stays")
+		expect(scene.get_node("%LockView").button_pressed, "the editor lock stays checked")
+		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its light")
+	)
+	step("When the export panel changes the light color", func():
 		export_scene.get_node("%LightColor").color_changed.emit(Color(0.4, 0.5, 1.0))
 	)
-	step("Then the preview keeps the lock and the document keeps its basis", func():
-		expect(export_light.basis.is_equal_approx(exporter._model_camera.basis * view_basis), "the export light follows the rotated preview")
-		expect(scene.get_node("%LockView").button_pressed, "the editor lock stays checked")
-		expect(scene._view_light_basis.is_equal_approx(view_basis), "the editor view basis stays")
-		expect(State.document.lighting_settings.view_basis.is_equal_approx(view_basis), "the document view basis stays")
-		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its free light basis")
+	step("Then both viewports use the one edit", func():
+		expect(light.light_color.is_equal_approx(Color(0.4, 0.5, 1.0)), "the editor light uses the export edit")
+		var saved: Color = State.document.lighting_settings.color
+		expect(Color(saved.r, saved.g, saved.b, 1.0).is_equal_approx(Color(0.4, 0.5, 1.0)), "the document stores the export edit")
 	)
 	step("When the export panel unlocks", func():
 		export_scene.get_node("%LockView").button_pressed = false
 	)
-	step("Then the document keeps the view basis and the free light", func():
+	step("Then the document stores the unlocked state and the same light", func():
 		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
-		expect(State.document.lighting_settings.view_basis.is_equal_approx(view_basis), "the export lock keeps the stored basis")
-		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the export lock keeps the free light basis")
+		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its light")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 

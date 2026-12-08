@@ -217,7 +217,6 @@ func _view_run() -> void:
 		pose.append({"yaw": rig._yaw, "pitch": rig._pitch, "dist": rig._dist, "init": rig._init_dist, "target": rig._target})
 		var lighting: Dictionary = viewport.get_lighting_settings()
 		lighting.basis = light_basis
-		lighting.view_basis = camera_rig().basis.inverse() * light_basis
 		viewport.set_lighting_settings(lighting)
 		viewport.get_node("%LightColor").color_changed.emit(light_color)
 		viewport.get_node("%AmbientColor").color_changed.emit(ambient_color)

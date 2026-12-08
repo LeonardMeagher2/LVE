@@ -376,8 +376,7 @@ func _specular_light_run() -> void:
 			"shadows": false,
 			"shaded": false,
 			"view_locked": false,
-			"view_basis": Basis.IDENTITY,
-		}
+			}
 		State.lighting_changed.emit()
 		exporter._sheet_settings_changed()
 		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)

@@ -109,9 +109,10 @@ Frame ranges are inclusive.
 Loop modes are forward, reverse, ping-pong, and reverse ping-pong, numbered zero through three.
 A repeat count of zero means continuous playback.
 
-Editor lighting supports `basis`, `color`, `ambient_color`, `shadows`, `shaded`, `view_locked`, and `view_basis`.
+Editor lighting supports `basis`, `color`, `ambient_color`, `shadows`, `shaded`, and `view_locked`.
 Color alpha stores the light strength.
-The view lock stores the light direction relative to the camera.
+The view lock turns the light with the editor camera.
+The lock keeps no second direction.
 
 ## Editor workspace state
 

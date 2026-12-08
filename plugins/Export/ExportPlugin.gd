@@ -384,7 +384,6 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 	var energy := float(source.get("energy", color.a))
 	var ambient_energy := float(source.get("ambient_energy", ambient.a))
 	var basis: Basis = source.get("basis", Basis.IDENTITY)
-	var view_basis: Basis = source.get("view_basis", Basis.IDENTITY)
 	return {
 		"basis": basis,
 		"color": Color(color.r, color.g, color.b, 1.0),
@@ -394,7 +393,6 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 		"shadows": bool(source.get("shadows", false)),
 		"shaded": bool(source.get("shaded", true)),
 		"view_locked": bool(source.get("view_locked", false)),
-		"view_basis": view_basis,
 	}
 
 

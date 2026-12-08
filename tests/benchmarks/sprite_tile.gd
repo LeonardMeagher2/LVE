@@ -82,7 +82,6 @@ func _benchmark_lighting(shadows: bool) -> Dictionary:
 		"shadows": shadows,
 		"shaded": true,
 		"view_locked": false,
-		"view_basis": Basis.IDENTITY,
 	}
 
 
