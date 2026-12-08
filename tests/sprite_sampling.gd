@@ -30,7 +30,7 @@ func _ready() -> void:
 	test("a block casts a hard shadow on the plate", _shadow_overhang_run, "shadow_overhang")
 	test("a wall casts a shadow at its base", _shadow_wall_run, "shadow_wall")
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
-	test("a view lock does not change the sprite", _lock_ignored_run, "sprite_ignores_lock")
+	test("a locked light stays on screen while the turntable turns", _lock_turntable_run, "sprite_lock_turntable")
 	test("a shadow falls away from the light", _shadow_direction_run, "shadow_direction")
 
 
@@ -639,7 +639,7 @@ func _shadow_transparent_run() -> void:
 	)
 
 
-func _lock_ignored_run() -> void:
+func _lock_turntable_run() -> void:
 	step("Given an overhang and a view-locked light", func():
 		for x in 4:
 			for z in 4:
@@ -654,12 +654,19 @@ func _lock_ignored_run() -> void:
 	locked.view_locked = true
 	var free: Dictionary = await _export("lock_free", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": light})
 	var set: Dictionary = await _export("lock_set", {"view": "top", "views": 2, "pixels_per_voxel": 4, "ramp_steps": 1, "lighting": locked})
-	step("Then the lock changes no pixel", func():
+	step("Then the lock keeps the light on the starting frame and turns it with the view", func():
 		expect(int(free.error) == OK and int(set.error) == OK, "both sheets export")
 		expect(free.image != null and set.image != null, "both sheets load")
 		if free.image == null or set.image == null:
 			return
-		expect(free.image.get_data() == set.image.get_data(), "the locked sheet matches the free sheet")
+		var tile := Vector2i((free.image.get_width() - SPRITE_GAP) / 2, free.image.get_height())
+		var rects: Array = exporter.sheet_layout_tiles(2, tile).rects
+		var free_first: Image = free.image.get_region(rects[0])
+		var free_second: Image = free.image.get_region(rects[1])
+		var set_first: Image = set.image.get_region(rects[0])
+		var set_second: Image = set.image.get_region(rects[1])
+		expect(set_first.get_data() == free_first.get_data(), "the lock leaves the starting frame unchanged")
+		expect(set_second.get_data() != free_second.get_data(), "the locked light turns with the turntable")
 		expect(not _black_pixels(free.image).is_empty(), "the export light still casts a shadow")
 	)
 

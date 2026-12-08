@@ -201,6 +201,7 @@ The `center` and `sprite_center` choices do not change a sampled sprite.
 Export lighting requires `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`.
 It also supports `view_locked` and `view_basis`. The lock stores the light direction relative to the preview camera.
 The sprite and the model preview use the export light.
+A locked sprite light turns with each turntable view. An unlocked sprite light keeps one world direction.
 Shadows affect the sampled sprite and the renderer. The sprite casts hard sampled shadows when the export light has shadows on.
 Export camera settings support `yaw`, `pitch`, `distance`, `initial_distance`, `target`, `orthographic`, and `fov`.
 Settings dictionaries can be empty when the document uses defaults.

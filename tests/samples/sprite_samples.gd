@@ -81,6 +81,10 @@ func _run() -> void:
 	)
 	await _save(exporter, "face_material.png", base, {"view": "isometric", "pixels_per_voxel": 3})
 	await _save(exporter, "dither_on.png", base, {"view": "isometric", "pixels_per_voxel": 3, "dither": true, "ramp_steps": 4})
+	await _save(exporter, "turntable_free.png", base, {"view": "isometric", "views": 4, "pixels_per_voxel": 3})
+	State.document.export_settings["lighting"]["view_locked"] = true
+	await _save(exporter, "turntable_locked.png", base, {"view": "isometric", "views": 4, "pixels_per_voxel": 3})
+	State.document.export_settings["lighting"]["view_locked"] = false
 	await _save_preview(exporter, "preview_window.png", base, {"view": "isometric", "pixels_per_voxel": 3})
 	exporter.show_editor_tab()
 

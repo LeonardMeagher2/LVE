@@ -381,7 +381,7 @@ Each axis pose is a parallel projection. The isometric pose is the two-to-one pi
 
 There are two stored lights. The editor light sits in `State.document.lighting_settings`. The export light sits in `State.document.export_settings.lighting`. `Viewport._save_document_lighting` writes the editor light when the viewport owns the document. `ExportPlugin._save_export_settings` writes the export light from the preview scene. The sprite and the model preview use the export light. `ExportPlugin._normalized_lighting` accepts both stored forms: the document form keeps the energy in the colour alpha, and the viewport form keeps it in `energy` and `ambient_energy`.
 
-The sprite uses the light direction that the export light stores. The view lock stores the light direction relative to the camera in `view_basis`, so the light turns with the camera. The lock changes no sprite pixel. A light edit in the export preview writes this direction.
+The sprite uses the light direction that the export light stores. The view lock stores the light direction relative to the camera in `view_basis`, so the light turns with the camera. In a locked turntable, the first tile uses the stored direction and each later tile turns the direction by its view angle. The light then stays at the same screen position and the model appears to rotate. In an unlocked turntable, every tile uses the stored direction, so the light sweeps across the model. A light edit in the export preview writes this direction.
 
 The GDScript passes then quantise the shade to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
 

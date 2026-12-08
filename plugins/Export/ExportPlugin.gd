@@ -1000,6 +1000,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	var ambient: Color = lighting.get("ambient_color", Color.BLACK)
 	var ambient_rgb := Vector3(ambient.r, ambient.g, ambient.b) * float(lighting.get("ambient_energy", 0.0))
 	var base_basis: Basis = lighting.get("basis", Basis.IDENTITY)
+	var view_locked := bool(lighting.get("view_locked", false))
 	var sample_settings := {
 		"light_color": light_rgb,
 		"ambient_color": ambient_rgb,
@@ -1032,6 +1033,9 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		var pose: Dictionary = plan.poses[view_index]
 		var pose_settings := sample_settings.duplicate()
 		var direction: Vector3 = base_basis.z
+		if view_locked:
+			var turn: Basis = pose.get("turn", Basis.IDENTITY)
+			direction = turn * direction
 		pose_settings.light_direction = direction.normalized() if direction.length() > 0.00001 else Vector3.UP
 		for frame_index in frames.size():
 			if not _render_current(document, revision):
