@@ -18,18 +18,18 @@ const AXIS_VIEWS := {
 }
 
 
-static func poses(view_key: String, views: int, camera: Dictionary, pivot: Vector3) -> Array[Dictionary]:
+static func poses(view_key: String, views: int, camera: Dictionary, pivot: Vector3, bounds := AABB()) -> Array[Dictionary]:
 	var count := maxi(1, views)
 	var result: Array[Dictionary] = []
 	var turn_axis := Vector3.UP
 	for index in count:
 		var angle := TAU * float(index) / float(count)
 		var turn := Basis(turn_axis, angle)
-		result.append(_pose(view_key, camera, pivot, turn))
+		result.append(_pose(view_key, camera, pivot, turn, bounds))
 	return result
 
 
-static func _pose(view_key: String, camera: Dictionary, pivot: Vector3, turn: Basis) -> Dictionary:
+static func _pose(view_key: String, camera: Dictionary, pivot: Vector3, turn: Basis, bounds := AABB()) -> Dictionary:
 	if view_key == "isometric":
 		var forward := -Vector3(1.0, 1.0, 1.0).normalized()
 		var right := Vector3(1.0, 0.0, -1.0).normalized()
@@ -56,12 +56,18 @@ static func _pose(view_key: String, camera: Dictionary, pivot: Vector3, turn: Ba
 		}
 	var transform: Transform3D = camera.get("transform", Transform3D.IDENTITY)
 	var basis := transform.basis.orthonormalized()
-	var origin := pivot + turn * (transform.origin - pivot)
 	var rotated: Basis = turn * basis
+	var forward := -rotated.z
 	var kind := "orthographic" if bool(camera.get("orthographic", false)) else "perspective"
+	var origin := pivot + turn * (transform.origin - pivot)
+	if kind == "perspective":
+		var fov := float(camera.get("fov", EditorCameraRig.DEFAULT_FOV))
+		var clearance := bounds.size.length() * 0.5 + 1.0
+		var focus := maxf(EditorCameraRig.fit_distance(EditorCameraRig.frame_span(bounds), fov), clearance)
+		origin = pivot - forward * focus
 	return {
 		"kind": kind,
-		"forward": -rotated.z,
+		"forward": forward,
 		"right": rotated.x,
 		"up": rotated.y,
 		"origin": origin,

@@ -878,7 +878,7 @@ static func sheet_layout_tiles(frame_count: int, tile: Vector2i) -> Dictionary:
 func _sprite_tile(view_key: String, views: int) -> int:
 	var settings := _sprite_settings()
 	var bounds := State.document.bounds()
-	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), bounds.get_center())
+	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), bounds.get_center(), bounds)
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
 	var tile := PIXEL_SPRITES.content_tile(poses, bounds, k, fixed)
@@ -921,7 +921,7 @@ func _cap_preview_scale(k: int, poses: Array[Dictionary], bounds: AABB, view_key
 func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], settings: Dictionary) -> Dictionary:
 	var bounds := State.document.bounds()
 	var pivot := bounds.get_center()
-	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot)
+	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot, bounds)
 	var fixed := int(settings.get("tile_size", -1))
 	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
 	if fixed <= 0:

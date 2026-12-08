@@ -15,6 +15,8 @@ func _ready() -> void:
 	test("a face override colors the sampled face", _face_override_run, "face_override")
 	test("the isometric view steps exactly two to one", _isometric_run, "isometric_steps")
 	test("a perspective cube keeps hard pixels and shows its faces", _perspective_run, "perspective_faces")
+	test("the export zoom does not move a perspective sprite", _zoom_invariance_run, "perspective_zoom")
+	test("a 135 degree lens keeps the model outside the camera", _wide_lens_run, "perspective_wide")
 	test("the shade ramp follows the light direction", _ramp_run, "shade_ramp")
 	test("a translucent cell passes the ray through", _transparency_run, "transparency")
 	test("two frames with different bounds keep one pixel scale", _constant_scale_run, "constant_scale")
@@ -231,6 +233,88 @@ func _perspective_run() -> void:
 		expect(opaque > 8, "the perspective cube covers several pixels")
 		expect(colors.size() == 3, "the cube shows three distinct face normals")
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(exporter.normal_path(result.path)))
+	)
+
+
+func _zoom_invariance_run() -> void:
+	step("Given a two-cube and a framed perspective preview camera", func():
+		for x in range(0, 2):
+			for y in range(0, 2):
+				for z in range(0, 2):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		exporter._model_camera.set_view("isometric")
+		exporter._model_camera.is_orthogonal = false
+		exporter._model_camera.center_active()
+	)
+	var framed: Dictionary = await _export("zoom_framed", {"view": "current"})
+	step("When the user zooms the preview camera out", func():
+		exporter._model_camera.zoom(2.0)
+	)
+	var zoomed: Dictionary = await _export("zoom_far", {"view": "current"})
+	step("Then the sprite keeps its size and every pixel", func():
+		expect(framed.image != null and zoomed.image != null, "both sheets load")
+		if framed.image == null or zoomed.image == null:
+			return
+		expect(framed.image.get_size() == zoomed.image.get_size(), "the tile keeps the framed size")
+		expect(framed.image.get_data() == zoomed.image.get_data(), "the zoom leaves every pixel")
+	)
+	step("When the user widens the lens", func():
+		exporter._model_camera.set_field_of_view(80.0)
+	)
+	var wide: Dictionary = await _export("zoom_wide", {"view": "current"})
+	step("Then the field of view reaches the sprite", func():
+		expect(wide.image != null, "the wide sheet loads")
+		if wide.image == null:
+			return
+		expect(wide.image.get_data() != framed.image.get_data() or wide.image.get_size() != framed.image.get_size(), "the wider lens changes the sprite")
+	)
+
+
+func _wide_lens_run() -> void:
+	step("Given a four-cube and a 45 degree perspective camera", func():
+		for x in range(0, 4):
+			for y in range(0, 4):
+				for z in range(0, 4):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		exporter._model_camera.set_view("isometric")
+		exporter._model_camera.is_orthogonal = false
+		exporter._model_camera.center_active()
+	)
+	var narrow: Dictionary = await _export("lens_narrow", {"view": "current", "normal": true})
+	step("When the user sets the lens to 135 degrees", func():
+		exporter._model_camera.set_field_of_view(135.0)
+	)
+	var wide: Dictionary = await _export("lens_wide", {"view": "current", "normal": true})
+	step("Then the wide lens keeps every corner in front of the camera", func():
+		var bounds: AABB = State.document.bounds()
+		var pose: Dictionary = PIXEL_SPRITES.poses("current", 1, exporter._export_camera(), bounds.get_center(), bounds)[0]
+		var origin: Vector3 = pose.origin
+		var forward: Vector3 = pose.forward
+		var focus: float = (Vector3(pose.pivot) - origin).dot(forward)
+		expect(focus > bounds.size.length() * 0.5, "the camera sits outside the model")
+		for index in 8:
+			var along: float = (bounds.get_endpoint(index) - origin).dot(forward)
+			expect(along > 0.0, "corner %d stays in front of the camera" % index)
+	)
+	step("Then the wide lens still renders the cube", func():
+		expect(narrow.image != null and wide.image != null, "both sheets load")
+		if narrow.image == null or wide.image == null:
+			return
+		var image: Image = wide.image
+		var opaque := 0
+		var hard := true
+		for y in image.get_height():
+			for x in image.get_width():
+				var alpha: float = image.get_pixel(x, y).a
+				hard = hard and (alpha == 0.0 or alpha == 1.0)
+				if alpha > 0.5:
+					opaque += 1
+		expect(hard, "a wide-lens pixel is opaque or transparent")
+		expect(opaque > 8, "the wide lens still covers several pixels")
+		expect(image.get_width() > 8 and image.get_height() > 8, "the wide lens still has a content box")
+		expect(image.get_data() != narrow.image.get_data(), "the wide lens changes the sprite")
 	)
 
 
