@@ -5,6 +5,7 @@ var exporter: Node
 var first_path := ""
 var renamed_path := ""
 var light_basis := Basis(Vector3.UP, PI / 3.0)
+var export_light_basis := Basis(Vector3.RIGHT, -PI / 4.0)
 
 
 func _ready() -> void:
@@ -40,6 +41,12 @@ func _run() -> void:
 		exporter._model_camera._target = Vector3(2, 3, 4)
 		exporter._model_camera.is_orthogonal = true
 		exporter._model_camera._update()
+		exporter._model_scene.get_node("%LightColor").color_changed.emit(Color(0, 0, 1))
+		var export_lighting: Dictionary = exporter._model_scene.get_lighting_settings()
+		export_lighting.basis = export_light_basis
+		exporter._model_scene.set_lighting_settings(export_lighting)
+		exporter._model_scene.get_node("%Shadows").button_pressed = false
+		exporter._model_scene.get_node("%LockView").button_pressed = true
 		expect(menu.save_doc(first_path) == OK, "the document saves with the current settings")
 	)
 	step("Then the saved document uses its filename", func():
@@ -50,14 +57,16 @@ func _run() -> void:
 		expect(not data.has("title") and not data.has("file_path"), "the file stores no title or source path")
 		expect(State.document.lighting_settings.has("shaded") and State.document.lighting_settings.has("shadows"), "the document stores the editor view options")
 		expect(not State.document.lighting_settings.shadows, "the document stores the Shadows choice")
-		expect(State.document.lighting_settings.color == Color.RED, "export color changes preserve the editor light color")
+		expect(State.document.lighting_settings.color == Color.RED, "the editor keeps its own light color")
 		expect(State.document.lighting_settings.basis.is_equal_approx(light_basis), "the document stores the editor light direction")
+		expect(State.document.export_settings.lighting.basis.is_equal_approx(export_light_basis), "the document stores the independent export light direction")
+		expect(State.document.export_settings.lighting.view_locked, "the document stores the export view lock")
 		var camera: Dictionary = State.document.export_settings.camera
 		expect(camera.orthographic, "the document stores the export projection")
 		expect(is_equal_approx(camera.yaw, deg_to_rad(30.0)) and is_equal_approx(camera.pitch, deg_to_rad(20.0)), "the document stores the export camera angle")
 		expect(camera.target.is_equal_approx(Vector3(2, 3, 4)), "the document stores the export camera offset")
 		expect(is_equal_approx(camera.distance, 17.0) and is_equal_approx(camera.initial_distance, 21.0), "the document stores the export camera zoom")
-		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
+		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked editor state")
 	)
 	step("When the user saves under another file name", func():
 		menu.save_doc(renamed_path)
@@ -73,13 +82,14 @@ func _run() -> void:
 	step("Then saved settings and view options return", func():
 		expect(get_window().title == renamed_path.get_file() + " - " + VoxelDocument.APP_NAME, "opening a document changes the app title")
 		expect(viewport_scene().get_lighting_settings().basis.is_equal_approx(light_basis), "the editor light direction is restored")
-		expect(exporter._model_scene.get_lighting_settings().basis.is_equal_approx(light_basis), "the export preview uses the editor light direction")
+		expect(exporter._model_scene.get_lighting_settings().basis.is_equal_approx(export_light_basis), "the export light direction is restored")
 		expect(not viewport_scene().get_lighting_settings().shadows, "the editor restores the saved Shadows view option")
 		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 4, "the pixels per voxel is restored")
 		expect(exporter._sheet_settings.get_node("ViewRow/View").selected == 2, "the selected sprite view is restored")
 		expect(not exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed, "the saved turntable choice is restored")
 		expect(exporter._controls.get_node("ExportRow/Metadata").button_pressed, "the saved metadata choice is restored")
-		expect(exporter._model_scene.get_lighting_settings().color == Color.RED, "the export preview uses the editor light color")
+		expect(exporter._sheet_lighting().color == Color(0, 0, 1), "the export color is restored")
+		expect(exporter._model_scene.get_lighting_settings().view_locked, "the export view lock is restored")
 		exporter._refresh_model()
 		expect(exporter._model_camera.is_orthogonal, "the export orthographic projection is restored")
 		var export_fov = exporter._model.get_node("Viewport/ControlBar/FieldOfView")

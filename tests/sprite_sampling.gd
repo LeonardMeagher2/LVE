@@ -26,7 +26,7 @@ func _ready() -> void:
 	test("a red light and a blue ambient reach the sample", _light_color_run, "light_color")
 	test("light energy scales the lit face", _energy_run, "light_energy")
 	test("emission adds to the shaded color", _emission_run, "emission")
-	test("the sprite follows the document light", _view_lighting_run, "view_lighting")
+	test("the sprite follows the export light", _view_lighting_run, "view_lighting")
 	test("a block casts a hard shadow on the plate", _shadow_overhang_run, "shadow_overhang")
 	test("a wall casts a shadow at its base", _shadow_wall_run, "shadow_wall")
 	test("a transparent cell casts no shadow", _shadow_transparent_run, "shadow_transparent")
@@ -95,11 +95,13 @@ func _settings(overrides: Dictionary) -> Dictionary:
 	return base
 
 
-func _export(name: String, overrides: Dictionary, keep_document_lighting := false) -> Dictionary:
+func _export(name: String, overrides: Dictionary, keep_export_light := false) -> Dictionary:
 	var path := prefix + "_" + name + ".png"
 	var settings := _settings(overrides)
-	if not keep_document_lighting:
-		State.document.lighting_settings = _document_lighting(settings.lighting)
+	if not keep_export_light:
+		var export_settings: Dictionary = State.document.export_settings.duplicate()
+		export_settings["lighting"] = settings.lighting
+		State.document.export_settings = export_settings
 	var error: Error = await exporter.export_sprite_sheet_settings(path, settings)
 	var image: Image = null
 	if error == OK:
@@ -504,30 +506,36 @@ func _emission_run() -> void:
 
 
 func _view_lighting_run() -> void:
-	step("Given a red document light", func():
+	step("Given a red export light", func():
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
-		State.document.lighting_settings = _document_lighting(_lighting(Vector3.RIGHT, Color(1.0, 0.0, 0.0)))
 		State.frames_changed.emit()
+		_set_export_light(_lighting(Vector3.RIGHT, Color(1.0, 0.0, 0.0)))
 	)
-	var red: Dictionary = await _export("document_light_red", {"view": "right"}, true)
-	step("Then the sprite uses the red document light", func():
+	var red: Dictionary = await _export("export_light_red", {"view": "right"}, true)
+	step("Then the sprite uses the red export light", func():
 		expect(int(red.error) == OK and red.image != null, "the red light sheet exports")
 		if red.image == null:
 			return
 		var lit: Color = red.image.get_pixel(2, 2)
-		expect(lit.r8 == 255 and lit.g8 == 0 and lit.b8 == 0, "the sprite uses the red document light")
+		expect(lit.r8 == 255 and lit.g8 == 0 and lit.b8 == 0, "the sprite uses the red export light")
 	)
-	step("When the document light changes to green", func():
-		State.document.lighting_settings = _document_lighting(_lighting(Vector3.RIGHT, Color(0.0, 1.0, 0.0)))
+	step("When the export light changes to green", func():
+		_set_export_light(_lighting(Vector3.RIGHT, Color(0.0, 1.0, 0.0)))
 	)
-	var green: Dictionary = await _export("document_light_green", {"view": "right"}, true)
-	step("Then the next sprite uses the green document light", func():
+	var green: Dictionary = await _export("export_light_green", {"view": "right"}, true)
+	step("Then the next sprite uses the green export light", func():
 		expect(int(green.error) == OK and green.image != null, "the green light sheet exports")
 		if green.image == null:
 			return
 		var pixel: Color = green.image.get_pixel(2, 2)
-		expect(pixel.r8 == 0 and pixel.g8 == 255 and pixel.b8 == 0, "the sprite reads the document light at render time")
+		expect(pixel.r8 == 0 and pixel.g8 == 255 and pixel.b8 == 0, "the sprite reads the export light at render time")
 	)
+
+
+func _set_export_light(lighting: Dictionary) -> void:
+	var export_settings: Dictionary = State.document.export_settings.duplicate()
+	export_settings["lighting"] = lighting
+	State.document.export_settings = export_settings
 
 
 func _shadow_overhang_run() -> void:
@@ -652,7 +660,7 @@ func _lock_ignored_run() -> void:
 		if free.image == null or set.image == null:
 			return
 		expect(free.image.get_data() == set.image.get_data(), "the locked sheet matches the free sheet")
-		expect(not _black_pixels(free.image).is_empty(), "the shared light still casts a shadow")
+		expect(not _black_pixels(free.image).is_empty(), "the export light still casts a shadow")
 	)
 
 
@@ -666,21 +674,6 @@ func _black_pixels(image: Image) -> Array[Vector2i]:
 			if pixel.a8 == 255 and pixel.r8 == 0 and pixel.g8 == 0 and pixel.b8 == 0:
 				result.append(Vector2i(x, y))
 	return result
-
-
-func _document_lighting(lighting: Dictionary) -> Dictionary:
-	var color: Color = lighting.color
-	color.a = float(lighting.energy)
-	var ambient: Color = lighting.ambient_color
-	ambient.a = float(lighting.ambient_energy)
-	return {
-		"basis": lighting.basis,
-		"color": color,
-		"ambient_color": ambient,
-		"shadows": lighting.shadows,
-		"shaded": lighting.shaded,
-		"view_locked": lighting.view_locked,
-	}
 
 
 func _colors(image: Image) -> Dictionary:

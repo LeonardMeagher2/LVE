@@ -86,7 +86,7 @@ func _benchmark_lighting(shadows: bool) -> Dictionary:
 
 
 func _measure(exporter: Node, settings: Dictionary, label: String, shadows: bool) -> void:
-	State.document.lighting_settings = _benchmark_lighting(shadows)
+	State.document.export_settings["lighting"] = _benchmark_lighting(shadows)
 	var tiles := FRAMES * VIEWS
 	var frames: Array[VoxelFrame] = []
 	for index in FRAMES:

@@ -42,13 +42,16 @@ func _run() -> void:
 				State.document.set_cell(0, Vector3i(x, 1, z), brick)
 		State.document.set_cell(0, Vector3i(4, 1, 4), steel)
 		State.document.set_cell(0, Vector3i(4, 2, 4), steel)
-		State.document.lighting_settings = {
+		State.document.export_settings["lighting"] = {
 			"basis": _lighting(Vector3(1.0, 2.0, 3.0)).basis,
-			"color": Color(1.0, 0.86, 0.7, 1.0),
-			"ambient_color": Color(0.10, 0.12, 0.18, 1.0),
+			"color": Color(1.0, 0.86, 0.7),
+			"energy": 1.0,
+			"ambient_color": Color(0.10, 0.12, 0.18),
+			"ambient_energy": 1.0,
 			"shadows": true,
 			"shaded": true,
 			"view_locked": false,
+			"view_basis": Basis.IDENTITY,
 			}
 		State.frames_changed.emit()
 		expect(State.document.bounds().size == Vector3(5, 3, 5), "the sample model spans five by three by five cells")

@@ -1,6 +1,7 @@
 extends "res://tests/test.gd"
 
 var exporter: Node
+var _editor_color: Color
 var tabs: TabContainer
 var original_camera: Transform3D
 var original_selection: Dictionary
@@ -23,7 +24,7 @@ func _ready() -> void:
 	test("one turntable view stops at two", _views_floor, "views_floor")
 	test("the preview caps a large tile", _preview_cap, "preview_cap")
 	test("the export preview has the environment controls", _environment_controls_present, "environment_controls_present")
-	test("the export preview uses the document light", _preview_document_light, "preview_document_light")
+	test("the export preview uses the export light", _preview_export_light, "preview_export_light")
 
 
 func _run() -> void:
@@ -578,7 +579,7 @@ func _environment_controls_present() -> void:
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
 
-func _preview_document_light() -> void:
+func _preview_export_light() -> void:
 	exporter = plugin("ExportPlugin")
 	step("Given a document in the Export tab", func():
 		State.document = VoxelDocument.new()
@@ -587,17 +588,19 @@ func _preview_document_light() -> void:
 		State.document_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._sync()
+		_editor_color = viewport_scene().get_node("Light").light_color
 	)
 	step("When the export panel sets a red light", func():
 		exporter._model_scene.get_node("%LightColor").color_changed.emit(Color(1.0, 0.0, 0.0))
 	)
 	await get_tree().process_frame
-	step("Then the preview light holds the red document color", func():
+	step("Then the preview light holds the red export color", func():
 		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
 		var color: Color = settings.get("color", Color.BLACK)
-		expect(color.r > 0.9 and color.g < 0.1 and color.b < 0.1, "the preview light uses the red document color")
-		var saved: Color = State.document.lighting_settings.color
-		expect(Color(saved.r, saved.g, saved.b).is_equal_approx(Color(1.0, 0.0, 0.0)), "the document stores the red light")
+		expect(color.r > 0.9 and color.g < 0.1 and color.b < 0.1, "the preview light uses the red export color")
+		var saved: Color = State.document.export_settings.lighting.color
+		expect(Color(saved.r, saved.g, saved.b).is_equal_approx(Color(1.0, 0.0, 0.0)), "the export settings store the red light")
+		expect(viewport_scene().get_node("Light").light_color.is_equal_approx(_editor_color), "the editor light stays unchanged")
 		exporter._menu_item.get_node("ExportBtn").button_pressed = false
 	)
 

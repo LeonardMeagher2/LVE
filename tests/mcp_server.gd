@@ -2037,7 +2037,7 @@ func _workspace() -> void:
 	)
 	var response := await _call("set_workspace", {
 		"camera": {"yaw": -0.6, "pitch": 0.3, "distance": 30.0, "initial_distance": 20.0, "target": [1.0, 2.0, 3.0], "fov": 60.0},
-		"lighting": {"basis": basis, "color": "#ffcc00", "energy": 2.0, "ambient_color": "#203040", "ambient_energy": 0.5, "shadows": true, "shaded": false, "view_locked": false},
+		"lighting": {"basis": basis, "color": "#ffcc00", "energy": 2.0, "ambient_color": "#203040", "ambient_energy": 0.5, "shadows": true, "shaded": false, "view_locked": false, "view_basis": basis},
 		"view": {"grid": false, "wireframe": false, "orthographic": true, "view_mode": 0.0, "environment_open": false},
 		"export": {"view": 2.0, "pixels_per_voxel": 3.0, "pixel_art": true, "ramp_steps": 4.0, "dither": false, "outline": true, "palette": false, "palette_size": 16.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
 		"playing": true,
@@ -2121,7 +2121,7 @@ func _workspace() -> void:
 	)
 	var locked_response := await _call("set_workspace", {
 		"camera": {"yaw": -0.8, "pitch": 0.2, "distance": 25.0, "initial_distance": 20.0, "target": [0.0, 1.0, 0.0]},
-		"lighting": {"basis": basis, "color": "#22ff88", "energy": 1.5, "ambient_color": "#101820", "ambient_energy": 0.4, "shadows": true, "shaded": true, "view_locked": true},
+		"lighting": {"basis": basis, "color": "#22ff88", "energy": 1.5, "ambient_color": "#101820", "ambient_energy": 0.4, "shadows": true, "shaded": true, "view_locked": true, "view_basis": basis},
 	})
 	step("Then a view-locked camera keeps the requested light", func():
 		expect(not _is_error(locked_response), "the view-locked workspace succeeds")

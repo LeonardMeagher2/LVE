@@ -5,25 +5,24 @@ var light: DirectionalLight3D
 var environment: Environment
 var _relative := Basis.IDENTITY
 var _unlocked := Basis.IDENTITY
-var _lighting_events := 0
-var _main_restores := 0
 var _drag_start := Vector2.ZERO
 var _drag_basis := Basis.IDENTITY
 var _lock_relative := Basis.IDENTITY
+var _export_relative := Basis.IDENTITY
+var _export_basis := Basis.IDENTITY
 
 
 func _ready() -> void:
 	test("the viewport light and ambient controls update the scene and the document", _color_run)
 	test("the saved document lighting applies to a light and environment", _saved_lighting, "saved_lighting")
-	test("the light lock follows the camera and resets with the document", _lock_run)
+	test("the light lock follows the camera and stores the relative direction", _lock_run)
 	test("a document load restores the locked light", _lock_load, "lock_load")
-	test("the export preview shows the one light", _export_lock, "export_lock")
+	test("the export preview lock follows the preview camera", _export_lock, "export_lock")
 	test("the light handle drags the light across many motions", _light_drag, "light_drag")
 	test("the shadow range covers the document bounds", _shadow_range, "shadow_range")
 	test("the export preview gets the shadow range", _export_shadow_range, "export_shadow_range")
 	test("the environment row owns the light widget and shading controls", _environment_run)
-	test("the export panel and the editor share one document light", _shared_light, "shared_light")
-	test("one light edit saves once and restores once", _light_loop, "light_loop")
+	test("the editor light and the export light stay independent", _independent_lights, "independent_lights")
 
 
 func _prepare() -> void:
@@ -62,14 +61,6 @@ func _color_run() -> void:
 		expect(scene.get_node("%LightColor").color.is_equal_approx(Color(0.9, 0.5, 0.1)), "the light swatch follows the light color")
 		expect(scene.get_node("%AmbientColor").color.is_equal_approx(Color(0.2, 0.6, 0.9)), "the ambient swatch follows the ambient color")
 	)
-	step("When the editor light changes", func():
-		scene.get_node("%LightColor").color_changed.emit(Color(0.1, 0.8, 0.3))
-	)
-	step("Then the export lighting follows the editor light", func():
-		var exporter: Node = plugin("ExportPlugin")
-		var export_lighting: Dictionary = exporter._normalized_lighting(exporter._view_lighting_source())
-		expect(export_lighting.color.is_equal_approx(Color(0.1, 0.8, 0.3)), "the export uses the editor light color")
-	)
 
 
 func _lock_run() -> void:
@@ -85,7 +76,9 @@ func _lock_run() -> void:
 	step("Then the light keeps its angle to the camera", func():
 		expect(light.basis.is_equal_approx(camera_rig().basis * _relative), "the locked light follows the camera")
 		expect(scene.get_lighting_settings().view_locked, "the viewport reports the lock")
+		expect(scene.get_lighting_settings().view_basis.is_equal_approx(_relative), "the viewport stores the relative light direction")
 		expect(State.document.lighting_settings.view_locked, "the document lighting stores the lock")
+		expect(State.document.lighting_settings.view_basis.is_equal_approx(_relative), "the document stores the relative light direction")
 	)
 	step("When the user unlocks and orbits", func():
 		scene.get_node("%LockView").button_pressed = false
@@ -107,6 +100,7 @@ func _lock_run() -> void:
 
 func _lock_load() -> void:
 	var light_basis := Basis(Vector3.UP, 0.3)
+	var view_basis := Basis(Vector3.FORWARD, 0.2)
 	step("Given a document that stores a locked light", func():
 		_prepare()
 		State.document.lighting_settings = {
@@ -116,13 +110,15 @@ func _lock_load() -> void:
 			"shadows": false,
 			"shaded": true,
 			"view_locked": true,
+			"view_basis": view_basis,
 		}
-		State.lighting_changed.emit()
+		scene.apply_document_lighting()
 	)
 	step("Then the box is checked and the light keeps its direction", func():
 		expect(scene.get_node("%LockView").button_pressed, "the lock box is checked")
 		expect(light.basis.is_equal_approx(light_basis), "the light keeps the stored direction")
-		_lock_relative = camera_rig().basis.inverse() * light.basis
+		expect(scene.get_lighting_settings().view_basis.is_equal_approx(view_basis), "the lock keeps the stored relative direction")
+		_lock_relative = view_basis
 	)
 	step("When the editor camera rotates", func():
 		camera_rig().orbit(Vector2(30, 12))
@@ -143,52 +139,41 @@ func _lock_load() -> void:
 
 
 func _export_lock() -> void:
-	var free_basis := Basis(Vector3.UP, 0.2)
 	var exporter: Node = plugin("ExportPlugin")
 	var export_scene: Node = exporter._model_scene
 	var export_light: DirectionalLight3D = export_scene.get_node("Light")
-	step("Given a document that stores a locked light", func():
+	step("Given the export tab with a free preview light", func():
 		_prepare()
-		State.document.lighting_settings = {
-			"basis": free_basis,
-			"color": Color(1, 1, 1, 1),
-			"ambient_color": Color(0, 0, 0, 1),
-			"shadows": false,
-			"shaded": true,
-			"view_locked": true,
-		}
-		State.lighting_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._sync()
-	)
-	step("Then the preview shows the one light", func():
-		expect(export_scene.get_node("%LockView").button_pressed, "the export lock box is checked")
-		expect(export_light.basis.is_equal_approx(free_basis), "the export light uses the stored direction")
-	)
-	step("When the export camera rotates", func():
-		exporter._model_camera._yaw += 0.4
-		exporter._model_camera._update()
-	)
-	step("Then the one light stays and the editor keeps its lock", func():
-		expect(export_light.basis.is_equal_approx(free_basis), "the export light stays")
-		expect(scene.get_node("%LockView").button_pressed, "the editor lock stays checked")
-		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its light")
-	)
-	step("When the export panel changes the light color", func():
-		export_scene.get_node("%LightColor").color_changed.emit(Color(0.4, 0.5, 1.0))
-	)
-	step("Then both viewports use the one edit", func():
-		expect(light.light_color.is_equal_approx(Color(0.4, 0.5, 1.0)), "the editor light uses the export edit")
-		var saved: Color = State.document.lighting_settings.color
-		expect(Color(saved.r, saved.g, saved.b, 1.0).is_equal_approx(Color(0.4, 0.5, 1.0)), "the document stores the export edit")
-		expect(State.document.lighting_settings.basis.is_equal_approx(export_light.basis), "the document stores the preview light direction")
-	)
-	step("When the export panel unlocks", func():
 		export_scene.get_node("%LockView").button_pressed = false
 	)
-	step("Then the document stores the unlocked state and the same light", func():
-		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
-		expect(State.document.lighting_settings.basis.is_equal_approx(free_basis), "the document keeps its light")
+	step("When the user locks the preview light", func():
+		export_scene.get_node("%LockView").button_pressed = true
+		_export_relative = exporter._model_camera.basis.inverse() * export_light.basis
+	)
+	step("Then the export settings store the lock and the relative direction", func():
+		expect(State.document.export_settings.lighting.view_locked, "the export settings store the lock")
+		expect(State.document.export_settings.lighting.view_basis.is_equal_approx(_export_relative), "the export settings store the relative direction")
+		expect(not State.document.lighting_settings.get("view_locked", false), "the editor lock stays off")
+	)
+	step("When the preview camera orbits", func():
+		exporter._model_camera.orbit(Vector2(50, 20))
+	)
+	step("Then the preview light follows its own camera and saves the turn", func():
+		expect(export_light.basis.is_equal_approx(exporter._model_camera.basis * _export_relative), "the preview light follows the preview camera")
+		expect(State.document.export_settings.lighting.basis.is_equal_approx(export_light.basis), "the export settings store the turned light")
+		expect(State.document.export_settings.lighting.view_basis.is_equal_approx(_export_relative), "the relative direction stays")
+	)
+	step("When the user unlocks the preview light and orbits", func():
+		var free: Basis = export_light.basis
+		export_scene.get_node("%LockView").button_pressed = false
+		exporter._model_camera.orbit(Vector2(-40, 10))
+		_export_relative = free
+	)
+	step("Then the preview light keeps its world direction", func():
+		expect(export_light.basis.is_equal_approx(_export_relative), "the unlocked preview light keeps its direction")
+		expect(not State.document.export_settings.lighting.view_locked, "the export settings store the unlocked state")
 	)
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
@@ -363,65 +348,6 @@ func _environment_run() -> void:
 	)
 
 
-func _shared_light() -> void:
-	var exporter: Node = plugin("ExportPlugin")
-	var export_scene: Node = exporter._model_scene
-	step("Given the editor and the export panel", func():
-		_prepare()
-		exporter._menu_item.get_node("ExportBtn").button_pressed = true
-		exporter._sync()
-	)
-	step("When the export panel changes the light color", func():
-		export_scene.get_node("%LightColor").color_changed.emit(Color(1.0, 0.0, 0.0))
-	)
-	step("Then the document and the editor light use the color", func():
-		var saved: Color = State.document.lighting_settings.color
-		expect(Color(saved.r, saved.g, saved.b).is_equal_approx(Color(1.0, 0.0, 0.0)), "the document stores the export edit")
-		expect(light.light_color.is_equal_approx(Color(1.0, 0.0, 0.0)), "the editor light uses the export edit")
-	)
-	step("When the editor changes the light color", func():
-		scene.get_node("%LightColor").color_changed.emit(Color(0.0, 1.0, 0.0))
-	)
-	step("Then the export panel follows the editor light", func():
-		expect(export_scene.get_node("%LightColor").color.is_equal_approx(Color(0.0, 1.0, 0.0)), "the export panel follows the editor light")
-		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.0, 1.0, 0.0, 1.0)), "the document stores the editor edit")
-	)
-	exporter._menu_item.get_node("ExportBtn").button_pressed = false
-
-
-func _light_loop() -> void:
-	_lighting_events = 0
-	_main_restores = 0
-	var exporter: Node = plugin("ExportPlugin")
-	var export_scene: Node = exporter._model_scene
-	step("Given the export tab with counters on the shared lighting signal", func():
-		_prepare()
-		exporter._menu_item.get_node("ExportBtn").button_pressed = true
-		exporter._sync()
-		State.lighting_changed.connect(_count_lighting_event)
-		scene.lighting_changed.connect(_count_main_restore)
-	)
-	step("When the export panel changes the light color once", func():
-		export_scene.get_node("%LightColor").color_changed.emit(Color(0.3, 0.6, 0.9))
-	)
-	step("Then one save and one restore happen", func():
-		expect(_lighting_events == 1, "one edit emits one shared notification")
-		expect(_main_restores == 1, "the editor restores once")
-		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.3, 0.6, 0.9, 1.0)), "the document holds the edit")
-	)
-	State.lighting_changed.disconnect(_count_lighting_event)
-	scene.lighting_changed.disconnect(_count_main_restore)
-	exporter._menu_item.get_node("ExportBtn").button_pressed = false
-
-
-func _count_lighting_event() -> void:
-	_lighting_events += 1
-
-
-func _count_main_restore() -> void:
-	_main_restores += 1
-
-
 func _saved_lighting() -> void:
 	var test_light := DirectionalLight3D.new()
 	var test_environment := Environment.new()
@@ -441,3 +367,43 @@ func _saved_lighting() -> void:
 		expect(is_equal_approx(test_environment.ambient_light_energy, 0.5), "the ambient alpha sets the ambient energy")
 	)
 	test_light.free()
+
+
+func _independent_lights() -> void:
+	var exporter: Node = plugin("ExportPlugin")
+	var export_scene: Node = exporter._model_scene
+	var export_light: DirectionalLight3D = export_scene.get_node("Light")
+	step("Given the export tab with a known export light", func():
+		_prepare()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+		export_light.basis = Basis(Vector3.RIGHT, 0.5)
+		export_scene.get_node("%LightColor").color_changed.emit(Color(0.0, 0.0, 1.0))
+		_export_basis = export_light.basis
+	)
+	step("When the editor changes its light", func():
+		var settings: Dictionary = scene.get_lighting_settings()
+		settings.basis = Basis(Vector3.UP, 0.9)
+		settings.color = Color(0.0, 1.0, 0.0)
+		scene.set_lighting_settings(settings)
+	)
+	step("Then the export light keeps its color and direction", func():
+		expect(export_light.light_color.is_equal_approx(Color(0.0, 0.0, 1.0)), "the export light keeps its color")
+		expect(export_light.basis.is_equal_approx(_export_basis), "the export light keeps its direction")
+		expect(State.document.export_settings.lighting.color.is_equal_approx(Color(0.0, 0.0, 1.0)), "the export settings keep their color")
+		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.0, 1.0, 0.0)), "the editor document stores its own color")
+	)
+	step("When the export panel changes its light", func():
+		export_scene.get_node("%LightColor").color_changed.emit(Color(1.0, 0.0, 0.0))
+		var export_settings: Dictionary = export_scene.get_lighting_settings()
+		export_settings.basis = Basis(Vector3.FORWARD, 0.4)
+		export_scene.set_lighting_settings(export_settings)
+	)
+	step("Then the editor light keeps its color and direction", func():
+		expect(light.light_color.is_equal_approx(Color(0.0, 1.0, 0.0)), "the editor light keeps its color")
+		expect(light.basis.is_equal_approx(Basis(Vector3.UP, 0.9)), "the editor light keeps its direction")
+		expect(State.document.lighting_settings.color.is_equal_approx(Color(0.0, 1.0, 0.0)), "the editor document keeps its color")
+		expect(State.document.export_settings.lighting.color.is_equal_approx(Color(1.0, 0.0, 0.0)), "the export settings store their edit")
+		expect(State.document.export_settings.lighting.basis.is_equal_approx(Basis(Vector3.FORWARD, 0.4)), "the export settings store their direction")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
