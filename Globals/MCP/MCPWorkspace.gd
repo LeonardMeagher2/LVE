@@ -67,10 +67,8 @@ static func lighting_json(value: Variant, exported: bool) -> Dictionary:
 	for key in settings:
 		var name := str(key)
 		match name:
-			"basis":
+			"basis", "view_basis":
 				data[name] = basis_json(settings[key])
-			"view_basis":
-				continue
 			"color", "ambient_color":
 				var color: Color = settings[key]
 				data[name] = MCPJson.hex_color(Color(color.r, color.g, color.b, 1.0))
@@ -92,13 +90,11 @@ static func lighting(value: Variant, exported: bool) -> Variant:
 	for key in source:
 		var name := str(key)
 		match name:
-			"basis":
+			"basis", "view_basis":
 				var basis_value: Variant = basis(source[key])
 				if basis_value == null:
 					return null
 				data[name] = basis_value
-			"view_basis":
-				continue
 			"color", "ambient_color":
 				var color_value: Variant = MCPJson.parse_color(source[key])
 				if color_value == null:
