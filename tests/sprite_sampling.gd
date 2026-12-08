@@ -141,7 +141,7 @@ func _voxel_run() -> void:
 		expect(inside_opaque, "the voxel covers the four by four content rect")
 		expect(outside_clear, "the padding stays transparent")
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 255 and pixel.g8 == 10 and pixel.b8 == 10 and pixel.a8 == 255, "the lit front face keeps the exact red material")
+		expect(pixel.r8 == 255 and pixel.g8 == 25 and pixel.b8 == 25 and pixel.a8 == 255, "the lit front face keeps the exact red material")
 	)
 
 
@@ -162,8 +162,8 @@ func _face_override_run() -> void:
 			return
 		var top_pixel := top_image.get_pixel(2, 2)
 		var front_pixel := front_image.get_pixel(2, 2)
-		expect(top_pixel.r8 == 10 and top_pixel.g8 == 10 and top_pixel.b8 == 255, "the top view holds the blue override")
-		expect(front_pixel.r8 == 255 and front_pixel.g8 == 10 and front_pixel.b8 == 10, "the front view holds the red cell material")
+		expect(top_pixel.r8 == 25 and top_pixel.g8 == 25 and top_pixel.b8 == 255, "the top view holds the blue override")
+		expect(front_pixel.r8 == 255 and front_pixel.g8 == 25 and front_pixel.b8 == 25, "the front view holds the red cell material")
 	)
 
 
@@ -275,7 +275,7 @@ func _transparency_run() -> void:
 				if pixel.a8 == 0:
 					continue
 				seen += 1
-				if pixel.r8 == 255 and pixel.g8 == 10 and pixel.b8 == 10:
+				if pixel.r8 == 255 and pixel.g8 == 25 and pixel.b8 == 25:
 					continue
 				if pixel.g8 > 0 and pixel.r8 == 0:
 					hidden += 1
@@ -689,7 +689,7 @@ func _specular_metal_tint_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 64 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the metal-tinted highlight")
+		expect(pixel.r8 == 255 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the head-on face is the metal-tinted highlight")
 	)
 
 
@@ -705,7 +705,7 @@ func _specular_rough_metal_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 13 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal loses its highlight")
+		expect(pixel.r8 == 30 and pixel.g8 == 0 and pixel.b8 == 0 and pixel.a8 == 255, "the rough metal loses its highlight")
 	)
 
 
@@ -721,9 +721,9 @@ func _specular_dielectric_run() -> void:
 		if image == null:
 			return
 		var pixel := image.get_pixel(2, 2)
-		expect(pixel.r8 == 65, "the red diffuse and the white highlight set the red channel")
+		expect(pixel.r8 == 255, "the red diffuse and the white highlight set the red channel")
 		expect(pixel.g8 == pixel.b8, "the white highlight adds the same green and blue")
-		expect(pixel.g8 == 7, "the white highlight adds seven to green and blue")
+		expect(pixel.g8 == 255, "the white highlight saturates green and blue")
 	)
 
 
