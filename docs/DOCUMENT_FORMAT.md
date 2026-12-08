@@ -109,10 +109,9 @@ Frame ranges are inclusive.
 Loop modes are forward, reverse, ping-pong, and reverse ping-pong, numbered zero through three.
 A repeat count of zero means continuous playback.
 
-Editor lighting supports `basis`, `color`, `ambient_color`, `shadows`, `shaded`, and `view_locked`.
+Editor lighting supports `basis`, `color`, `ambient_color`, `shadows`, `shaded`, `view_locked`, and `view_basis`.
 Color alpha stores the light strength.
-The view lock turns the light with the editor camera.
-The lock keeps no second direction.
+The view lock stores the light direction relative to the camera.
 
 ## Editor workspace state
 
@@ -189,9 +188,9 @@ Export settings support these keys.
 - `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `palette`, and `palette_size`
 - `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, `center`, and `textured`
 - `model_tag` and `sheet_tag`, with `-1` for all tags
-- `camera`
+- `lighting` and `camera`
 
-Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, `ao`, `outline`, `outline_color`, `seam`, and `lighting`.
+Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, `ao`, `outline`, `outline_color`, and `seam`.
 The editor accepts these keys and ignores them.
 A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
@@ -199,12 +198,13 @@ The `center` and `sprite_center` choices do not change a sampled sprite.
 `normal` writes an aligned normal sheet with the sprite sheet.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 
-The sprite and the model preview use the document view lighting.
-The document stores that light in `lighting`, not in the export settings.
-There is no separate export light.
-Shadows affect the sampled sprite and the renderer. The sprite casts hard sampled shadows when the viewport Shadows toggle is on.
+Export lighting requires `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`.
+It also supports `view_locked` and `view_basis`. The lock stores the light direction relative to the preview camera.
+The sprite and the model preview use the export light.
+Shadows affect the sampled sprite and the renderer. The sprite casts hard sampled shadows when the export light has shadows on.
 Export camera settings support `yaw`, `pitch`, `distance`, `initial_distance`, `target`, `orthographic`, and `fov`.
 Settings dictionaries can be empty when the document uses defaults.
+If export lighting exists, its required fields must be present.
 
 ## Recovery copies
 

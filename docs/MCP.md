@@ -122,12 +122,14 @@ Each tool description ends with the guide topic for its workflow. The topic hold
 `set_workspace` replaces one or more sections. An omitted section keeps its value. Read the workspace first, change the fields you need, and pass the sections back. The tool accepts these shapes:
 
 - `camera`: `yaw`, `pitch`, `distance`, `initial_distance`, `target` as `[x, y, z]`, and `fov` in degrees. Angles are radians. The editor uses 10 to 135 degrees. An export camera also accepts `orthographic`.
-- `lighting`: `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, `shaded`, and `view_locked`. A basis is three vectors: x, y, then z. The legacy `view_basis` is accepted and ignored.
+- `lighting`: `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, `shaded`, `view_locked`, and `view_basis`. A basis is three vectors: x, y, then z. The view lock stores the light direction relative to the camera.
 - `view`: `grid`, `wireframe`, `orthographic`, and `view_mode`.
-- `export`: the export tab settings. It holds `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `palette`, `palette_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, and `camera`. The legacy `frame_size` is accepted and ignored.
+- `export`: the export tab settings. It holds `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `palette`, `palette_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, `lighting`, and `camera`. The legacy `frame_size` is accepted and ignored.
 - `playing`: a boolean. A saved document with `playing` true runs its active tag when it opens.
 
-The export tab has no separate light. The sprite and the model preview use the `lighting` section, or the live editor viewport when that section is empty. The environment panel in either viewport edits this same light. The document stores each editor strength in the color alpha.
+The editor light and the export light are separate. `lighting` edits the editor light. `export.lighting` edits the export light. The sprite and the model preview use the export light. When `export.lighting` is empty, they use the export tab preview light. The document stores each editor strength in the color alpha.
+
+An export `lighting` entry must be complete. It needs `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`. It also accepts `view_locked` and `view_basis`. Write `energy` and `ambient_energy` instead of an alpha value.
 
 The active editor applies the change to the viewport and the export tab. It applies the camera and view before the lighting, so a view-locked light keeps the requested values.
 
@@ -249,7 +251,7 @@ The server logs one line per tool call with its response bytes in `user://mcp_se
 
 `pixel_art` true quantises the shading into `ramp_steps` steps. False uses smooth shading. `dither` dithers between the two nearest steps. `palette` true quantises the sheet to the document palette, up to `palette_size` colors. All of these default to the export tab value.
 
-The sprite and the model preview use the document view lighting. They read `State.document.lighting_settings` at render time. When that light is empty, they use the live editor viewport. The environment panel in either viewport edits this same light. There is no export light. The sprite takes the stored light direction. The view lock turns that direction with the viewport camera. The lock changes no sprite pixel. When the viewport Shadows toggle is on, the sprite casts hard sampled shadows. A lit face casts one ray toward the light. An opaque cell sets the level to zero, so only the ambient term remains. A transparent cell passes the ray.
+The sprite and the model preview use the export light. They read `State.document.export_settings.lighting` at render time. When that light is empty, they use the export tab preview light. The sprite takes the stored light direction. The view lock stores the light direction relative to the preview camera. The lock changes no sprite pixel. When the export light has shadows on, the sprite casts hard sampled shadows. A lit face casts one ray toward the light. An opaque cell sets the level to zero, so only the ambient term remains. A transparent cell passes the ray.
 
 Every view uses a CPU voxel sample. The axis views are parallel projections on an integer pixel grid. The isometric view uses the two-to-one pixel projection. Only a 90 degree turntable turn keeps the grid exact. The map sheets and the GIF also work headless.
 
