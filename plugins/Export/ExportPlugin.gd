@@ -67,6 +67,7 @@ var _model_pending_frame := -1
 var _model_playback := AnimationPlayback.new()
 var _model_camera: EditorCameraRig
 var _model_scene
+var _default_lighting := {}
 var _default_camera := {}
 var _settings_document: VoxelDocument
 var _sheet_projection := Camera3D.PROJECTION_PERSPECTIVE
@@ -85,7 +86,7 @@ func _ready() -> void:
 	_gltf = GLTF_EXPORT.new(self)
 	_model_viewport = _model.get_node("Viewport/PanelContainer/SubViewportContainer/Viewport")
 	_model_viewport.own_world_3d = true
-	_model_viewport.get_node("ViewportScene").document_lighting = true
+	_model_viewport.get_node("ViewportScene").document_lighting = false
 	_model_viewport.get_node("ViewportScene").document_view = false
 	_model_renderer = _model_viewport.get_node("ViewportScene/VoxelRenderer")
 	_model_renderer.report_activity = false
@@ -114,11 +115,9 @@ func _ready() -> void:
 	if OS.has_feature("mobile"):
 		panels.vertical = true
 	_model_scene = _model_viewport.get_node("ViewportScene")
+	_default_lighting = _model_scene.get_lighting_settings()
 	_default_camera = _capture_export_camera()
 	_model_scene.lighting_changed.connect(_on_model_lighting_changed)
-	var view_scene: Node = context.viewport_scene if context != null else null
-	if view_scene != null and view_scene.has_signal("lighting_changed"):
-		view_scene.connect("lighting_changed", _on_view_lighting_changed)
 	_menu_item.get_node("ExportBtn").toggled.connect(_on_export_toggled)
 	_workspace.visibility_changed.connect(_on_workspace_visibility_changed)
 	_model.get_node("ExportRow/Export").pressed.connect(_choose_gltf_file)
@@ -191,6 +190,7 @@ func _save_export_settings() -> void:
 		"textured": _texture_button.button_pressed,
 		"model_tag": State.document.tags.find(_selected_tag),
 		"sheet_tag": State.document.tags.find(_sheet_tag),
+		"lighting": _sheet_lighting(),
 		"camera": _pending_export_camera.duplicate() if not _pending_export_camera.is_empty() else _capture_export_camera(),
 	}
 
@@ -219,7 +219,8 @@ func _restore_export_settings() -> void:
 	_specular_intensity.set_value_no_signal(saved.get("specular_intensity", 1.0))
 	_model.get_node("AnimationRow/Center").set_pressed_no_signal(saved.get("center", false))
 	_texture_button.set_pressed_no_signal(saved.get("textured", false))
-	_sync_model_shading()
+	var lighting: Dictionary = saved.get("lighting", _default_lighting)
+	_model_scene.set_lighting_settings(lighting)
 	_pending_export_camera = saved.get("camera", {}).duplicate()
 	_model_camera._yaw = _pending_export_camera.get("yaw", _default_camera.yaw)
 	_model_camera._pitch = _pending_export_camera.get("pitch", _default_camera.pitch)
@@ -368,14 +369,8 @@ func _reset_sprite_size() -> void:
 	_sheet_settings_changed()
 
 
-func _view_lighting_source() -> Dictionary:
-	var document := State.document
-	if document != null and not document.lighting_settings.is_empty():
-		return document.lighting_settings
-	var scene: Node = context.viewport_scene if context != null else null
-	if scene != null and scene.has_method("get_lighting_settings"):
-		return scene.call("get_lighting_settings")
-	return document.lighting_settings if document != null else {}
+func _sheet_lighting() -> Dictionary:
+	return _model_scene.get_lighting_settings()
 
 
 static func _normalized_lighting(source: Dictionary) -> Dictionary:
@@ -396,11 +391,19 @@ static func _normalized_lighting(source: Dictionary) -> Dictionary:
 	}
 
 
-func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> Dictionary:
+func _sprite_lighting(document: VoxelDocument) -> Dictionary:
 	var source_document: VoxelDocument = document if document != null else State.document
-	if source_document == State.document or source_document == null:
-		return _normalized_lighting(_view_lighting_source())
-	return _normalized_lighting(source_document.lighting_settings)
+	var source: Dictionary = source_document.export_settings.get("lighting", {}) if source_document != null else {}
+	if source.is_empty():
+		source = _sheet_lighting()
+	return _normalized_lighting(source)
+
+
+func _sprite_render_lighting(settings: Dictionary, document: VoxelDocument) -> Dictionary:
+	var captured: Variant = settings.get("sprite_lighting", null)
+	if captured is Dictionary:
+		return captured
+	return _sprite_lighting(document)
 
 
 func _view_count() -> int:
@@ -503,14 +506,8 @@ func _on_model_lighting_changed() -> void:
 	_sheet_settings_changed()
 
 
-func _on_view_lighting_changed() -> void:
-	_sync_model_shading()
-	if is_instance_valid(_workspace) and _workspace.is_visible_in_tree():
-		_sheet_settings_changed()
-
-
 func _sync_model_shading() -> void:
-	var unshaded: bool = not bool(_normalized_lighting(_view_lighting_source()).shaded)
+	var unshaded: bool = not bool(_sheet_lighting().get("shaded", true))
 	_model_renderer.unshaded = unshaded
 	_model_back_renderer.unshaded = unshaded
 
@@ -1258,6 +1255,7 @@ func export_sprite_sheet(path: String, first_frame := 0, last_frame := -1, tile_
 func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 	if _exporting or State.edit_busy():
 		return ERR_BUSY
+	var sprite_lighting := _sprite_lighting(State.document)
 	_ensure_export_camera()
 	var tab: Dictionary = current_export_settings().sprite
 	var frame_count := State.get_frame_count()
@@ -1297,6 +1295,7 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 		outputs.append("specular")
 	var render_settings := options.duplicate()
 	render_settings.outputs = outputs
+	render_settings["sprite_lighting"] = sprite_lighting
 	if path.get_extension().to_lower() != "png":
 		path += ".png"
 	var metadata := sheet_metadata(path, first_frame, last_frame, layout, views, tag_name, normal, specular)
@@ -1381,6 +1380,7 @@ func export_gif(path: String) -> Error:
 func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	if _exporting or State.edit_busy():
 		return ERR_BUSY
+	var sprite_lighting := _sprite_lighting(State.document)
 	_ensure_export_camera()
 	var tab: Dictionary = current_export_settings().sprite
 	var frame_count := State.get_frame_count()
@@ -1409,6 +1409,7 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	if path.get_extension().to_lower() != "gif":
 		path += ".gif"
 	var render_settings := options.duplicate()
+	render_settings["sprite_lighting"] = sprite_lighting
 	var source_document := State.document
 	State.stop()
 	_exporting = true
