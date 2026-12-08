@@ -1,5 +1,7 @@
 extends "res://tests/test.gd"
 
+const PIXEL_SPRITES := preload("res://plugins/Export/PixelSprites.gd")
+
 var viewport: SubViewport
 var center := Vector2.ZERO
 var yaw_before := 0.0
@@ -19,6 +21,7 @@ func _ready() -> void:
 	test("the orthographic clip range covers helper bounds", _clip_run, "orthographic_clip")
 	test("the view reset does not store its pose", _reset_run, "reset_pose")
 	test("panning follows the view span at any field of view", _pan_run, "pan_fov")
+	test("a wide lens centres and zooms outside the model", _wide_lens_run, "wide_lens")
 
 
 func _run() -> void:
@@ -155,6 +158,43 @@ func _pan_run() -> void:
 		expect(pan_rig.is_orthogonal, "the camera is orthographic")
 		expect(is_equal_approx(third, pan_rig.size * 0.1), "the orthographic pan follows the view span")
 	)
+
+
+func _wide_lens_run() -> void:
+	step("Given a four-cube and a 135 degree perspective camera", func():
+		for x in range(0, 4):
+			for y in range(0, 4):
+				for z in range(0, 4):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		pan_rig = camera_rig()
+		pan_rig.is_orthogonal = false
+		pan_rig.set_field_of_view(135.0)
+		pan_box = State.document.bounds()
+		pan_rig.center_on(pan_box)
+	)
+	step("Then the centre keeps the camera outside the box", func():
+		var radius: float = pan_box.size.length() * 0.5
+		expect(pan_rig._dist >= radius + 1.0 - 0.001, "the centre distance clears the model")
+		expect((pan_rig.global_position - pan_rig._target).length() >= radius, "the centred camera clears the model")
+	)
+	step("Then the sprite frames the same box from the same distance", func():
+		var camera := {"transform": pan_rig.transform, "orthographic": false, "fov": pan_rig.fov}
+		var pose: Dictionary = PIXEL_SPRITES.poses("current", 1, camera, pan_box.get_center(), pan_box)[0]
+		var focus: float = (Vector3(pose.pivot) - Vector3(pose.origin)).dot(Vector3(pose.forward))
+		expect(is_equal_approx(focus, pan_rig._dist), "the sprite uses the rig fit distance")
+	)
+	step("When the user zooms in on the wide lens", func():
+		pan_rig.set_zoom_percent(pan_rig.max_zoom_percent())
+	)
+	step("Then the view distance enters the box but the camera stays outside", func():
+		var offset: Vector3 = pan_rig.global_position - pan_rig._target
+		var direction: Vector3 = offset.normalized()
+		var near: float = -(pan_box.get_support(-direction) - pan_rig._target).dot(direction)
+		expect(pan_rig._dist < near, "the zoom distance is inside the model")
+		expect(offset.length() >= near + 0.999, "the zoomed camera clears the model")
+	)
+	pan_rig.set_field_of_view(45.0)
 
 
 func _pan_tenth() -> float:

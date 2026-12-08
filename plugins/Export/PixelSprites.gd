@@ -62,9 +62,7 @@ static func _pose(view_key: String, camera: Dictionary, pivot: Vector3, turn: Ba
 	var origin := pivot + turn * (transform.origin - pivot)
 	if kind == "perspective":
 		var fov := float(camera.get("fov", EditorCameraRig.DEFAULT_FOV))
-		var clearance := bounds.size.length() * 0.5 + 1.0
-		var focus := maxf(EditorCameraRig.fit_distance(EditorCameraRig.frame_span(bounds), fov), clearance)
-		origin = pivot - forward * focus
+		origin = pivot - forward * EditorCameraRig.fit_bounds(bounds, fov)
 	return {
 		"kind": kind,
 		"forward": forward,

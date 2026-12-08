@@ -140,7 +140,11 @@ func frame_camera(camera: Camera3D, document_bounds: AABB, yaw: float, pitch: fl
 	if not document_bounds.has_volume():
 		document_bounds = AABB(Vector3.ONE * -0.5, Vector3.ONE)
 	var content_center: Vector3 = document_bounds.get_center()
-	var camera_distance: float = document_bounds.size.length() * 1.25
+	var radius: float = document_bounds.size.length() * 0.5
+	var camera_distance: float = maxf(
+		EditorCameraRig.fit_distance(radius * 2.5, camera.fov),
+		radius + EditorCameraRig.NEAR_MARGIN
+	)
 	camera.far = maxf(2.0, camera_distance * 1.6) if use_orthographic else maxf(1000.0, camera_distance * 3.0)
 	var camera_offset: Vector3 = Vector3(
 		sin(deg_to_rad(yaw)) * cos(deg_to_rad(pitch)),
