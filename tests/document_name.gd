@@ -29,10 +29,10 @@ func _run() -> void:
 		lighting.color = Color.RED
 		scene.set_lighting_settings(lighting)
 		scene.get_node("%Shadows").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 24
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = false
 		exporter._controls.get_node("ExportRow/Metadata").button_pressed = true
 		exporter._model_camera._yaw = deg_to_rad(30.0)
 		exporter._model_camera._pitch = deg_to_rad(20.0)
@@ -57,7 +57,7 @@ func _run() -> void:
 		expect(not data.has("title") and not data.has("file_path"), "the file stores no title or source path")
 		expect(State.document.lighting_settings.has("shaded") and State.document.lighting_settings.has("shadows"), "the document stores the editor view options")
 		expect(not State.document.lighting_settings.shadows, "the document stores the Shadows choice")
-		expect(State.document.lighting_settings.color == Color.RED, "export color changes preserve the editor light color")
+		expect(State.document.lighting_settings.color == Color.RED, "the editor keeps its own light color")
 		expect(State.document.lighting_settings.basis.is_equal_approx(light_basis), "the document stores the editor light direction")
 		expect(State.document.export_settings.lighting.basis.is_equal_approx(export_light_basis), "the document stores the independent export light direction")
 		expect(State.document.export_settings.lighting.view_locked, "the document stores the export view lock")
@@ -66,7 +66,7 @@ func _run() -> void:
 		expect(is_equal_approx(camera.yaw, deg_to_rad(30.0)) and is_equal_approx(camera.pitch, deg_to_rad(20.0)), "the document stores the export camera angle")
 		expect(camera.target.is_equal_approx(Vector3(2, 3, 4)), "the document stores the export camera offset")
 		expect(is_equal_approx(camera.distance, 17.0) and is_equal_approx(camera.initial_distance, 21.0), "the document stores the export camera zoom")
-		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked state")
+		expect(not State.document.lighting_settings.view_locked, "the document stores the unlocked editor state")
 	)
 	step("When the user saves under another file name", func():
 		menu.save_doc(renamed_path)
@@ -84,9 +84,9 @@ func _run() -> void:
 		expect(viewport_scene().get_lighting_settings().basis.is_equal_approx(light_basis), "the editor light direction is restored")
 		expect(exporter._model_scene.get_lighting_settings().basis.is_equal_approx(export_light_basis), "the export light direction is restored")
 		expect(not viewport_scene().get_lighting_settings().shadows, "the editor restores the saved Shadows view option")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 24, "the manual frame size is restored")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 4, "the pixels per voxel is restored")
 		expect(exporter._sheet_settings.get_node("ViewRow/View").selected == 2, "the selected sprite view is restored")
-		expect(not exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed, "the saved turntable choice is restored")
+		expect(not exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed, "the saved turntable choice is restored")
 		expect(exporter._controls.get_node("ExportRow/Metadata").button_pressed, "the saved metadata choice is restored")
 		expect(exporter._sheet_lighting().color == Color(0, 0, 1), "the export color is restored")
 		expect(exporter._model_scene.get_lighting_settings().view_locked, "the export view lock is restored")

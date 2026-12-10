@@ -6,10 +6,19 @@ const ALPHA_THRESHOLD := 128
 const HISTOGRAM_BITS := 6
 const HISTOGRAM_SHIFT := 8 - HISTOGRAM_BITS
 const HISTOGRAM_SIZE := 1 << (HISTOGRAM_BITS * 3)
+const MAX_DITHER_DIST := 0.25
+static var BAYER_4 := PackedInt32Array([
+	0, 8, 2, 10,
+	12, 4, 14, 6,
+	3, 11, 1, 9,
+	15, 7, 13, 5,
+])
 
 var _colors := PackedInt32Array([0])
+var _lab := PackedVector3Array([Vector3.ZERO])
 var _seen := {}
 var _cache := {}
+var _pair_cache := {}
 
 
 func _init(base_colors := PackedColorArray(), limit := MAX_COLORS) -> void:
@@ -19,6 +28,10 @@ func _init(base_colors := PackedColorArray(), limit := MAX_COLORS) -> void:
 		if color.a <= 0.5:
 			continue
 		_add(color)
+	_lab.resize(_colors.size())
+	for index in range(1, _colors.size()):
+		var entry := _colors[index]
+		_lab[index] = oklab_of_bytes(entry & 255, (entry >> 8) & 255, (entry >> 16) & 255)
 
 
 func size() -> int:
@@ -38,22 +51,51 @@ func nearest(packed: int) -> int:
 	return best
 
 
+func nearest_pair(packed: int) -> Array:
+	var cached: Array = _pair_cache.get(packed, [])
+	if not cached.is_empty():
+		return cached
+	var pair := _pair(packed)
+	_pair_cache[packed] = pair
+	return pair
+
+
 func _nearest(packed: int) -> int:
-	var red := packed & 255
-	var green := (packed >> 8) & 255
-	var blue := (packed >> 16) & 255
+	var lab := oklab_of_bytes(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255)
 	var best := 0
-	var best_distance := 1 << 30
+	var best_distance := INF
 	for index in range(1, _colors.size()):
-		var entry := _colors[index]
-		var dr := red - (entry & 255)
-		var dg := green - ((entry >> 8) & 255)
-		var db := blue - ((entry >> 16) & 255)
-		var distance := dr * dr + dg * dg + db * db
+		var distance := oklab_distance(lab, _lab[index])
 		if distance < best_distance:
 			best_distance = distance
 			best = index
 	return best
+
+
+func _pair(packed: int) -> Array:
+	var lab := oklab_of_bytes(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255)
+	var best := 0
+	var second := 0
+	var best_distance := INF
+	var second_distance := INF
+	for index in range(1, _colors.size()):
+		var distance := oklab_distance(lab, _lab[index])
+		if distance < best_distance:
+			second = best
+			second_distance = best_distance
+			best = index
+			best_distance = distance
+		elif distance < second_distance:
+			second = index
+			second_distance = distance
+	if best <= 0 or second <= 0:
+		return [best, best, 0.0]
+	if oklab_distance(_lab[best], _lab[second]) > MAX_DITHER_DIST:
+		return [best, best, 0.0]
+	var total := best_distance + second_distance
+	if total <= 0.0:
+		return [best, best, 0.0]
+	return [best, second, clampf(best_distance / total, 0.0, 1.0)]
 
 
 func packed_at(index: int) -> int:
@@ -219,6 +261,39 @@ static func pack(color: Color) -> int:
 	var green := clampi(roundi(color.g * 255.0), 0, 255)
 	var blue := clampi(roundi(color.b * 255.0), 0, 255)
 	return red | (green << 8) | (blue << 16)
+
+
+static func oklab_of_bytes(red: int, green: int, blue: int) -> Vector3:
+	var linear_red := _srgb_linear(red)
+	var linear_green := _srgb_linear(green)
+	var linear_blue := _srgb_linear(blue)
+	var l := 0.4122214708 * linear_red + 0.5363325363 * linear_green + 0.0514459929 * linear_blue
+	var m := 0.2119034982 * linear_red + 0.6806995451 * linear_green + 0.1073969566 * linear_blue
+	var s := 0.0883024619 * linear_red + 0.2817188376 * linear_green + 0.6299787005 * linear_blue
+	var l_root := pow(maxf(l, 0.0), 1.0 / 3.0)
+	var m_root := pow(maxf(m, 0.0), 1.0 / 3.0)
+	var s_root := pow(maxf(s, 0.0), 1.0 / 3.0)
+	return Vector3(
+		0.2104542553 * l_root + 0.7936177850 * m_root - 0.0040720468 * s_root,
+		1.9779984951 * l_root - 2.4285922050 * m_root + 0.4505937099 * s_root,
+		0.0259040371 * l_root + 0.7827717662 * m_root - 0.8086757660 * s_root
+	)
+
+
+static func oklab_distance(a: Vector3, b: Vector3) -> float:
+	return (a - b).length()
+
+
+static func bayer(x: int, y: int) -> float:
+	var cell := BAYER_4[(y & 3) * 4 + (x & 3)]
+	return (float(cell) + 0.5) / 16.0
+
+
+static func _srgb_linear(byte: int) -> float:
+	var value := float(byte) / 255.0
+	if value <= 0.04045:
+		return value / 12.92
+	return pow((value + 0.055) / 1.055, 2.4)
 
 
 func _add(color: Color) -> void:

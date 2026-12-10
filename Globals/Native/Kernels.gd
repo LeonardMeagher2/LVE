@@ -3,7 +3,7 @@ extends RefCounted
 
 
 const NATIVE_SINGLETON := &"LVENative"
-const REQUIRED_VERSION := 8
+const REQUIRED_VERSION := 14
 
 static var _reported_missing := false
 static var _availability_checked := false
@@ -125,6 +125,16 @@ static func ray_voxel(origin: Vector3, direction: Vector3, bounds: AABB, locatio
 	if native == null:
 		return []
 	var result: Variant = native.call("ray_voxel", origin, direction, bounds, locations, grids, sparse_slots, sparse_values, slice_axis, slice_first, slice_count)
+	if result is Array:
+		return result
+	return []
+
+
+static func sprite_sample(locations: PackedInt32Array, grids: Array, sparse_slots: Array, sparse_values: Array, chunk_materials: Array, face_keys: Array, face_rows: Array, bounds_position: Vector3, bounds_size: Vector3, rays: PackedFloat32Array, origin_offset: Vector3, width: int, height: int, light_direction: Vector3, light_color: Vector3, ambient_color: Vector3, ramp_steps: int, dither: float, art_scale: float, shade: bool, smooth_normals: bool, shadows: bool) -> Array:
+	var native: Object = _native()
+	if native == null:
+		return []
+	var result: Variant = native.call("sprite_sample", locations, grids, sparse_slots, sparse_values, chunk_materials, face_keys, face_rows, bounds_position, bounds_size, rays, origin_offset, width, height, light_direction, light_color, ambient_color, ramp_steps, dither, art_scale, shade, smooth_normals, shadows)
 	if result is Array:
 		return result
 	return []

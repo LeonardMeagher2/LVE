@@ -28,7 +28,7 @@ func before_test() -> void:
 	exporter._model_camera.is_orthogonal = true
 	exporter._model_camera.size = 16.0
 	exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(false)
-	exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+	exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 	original_lighting = exporter._model_scene.get_lighting_settings()
 	var lighting := original_lighting.duplicate()
 	lighting.shaded = false
@@ -57,12 +57,13 @@ func _anchor_run() -> void:
 		State.document.set_cell(2, Vector3i(6, 0, 0), VoxelFrame.material(Color.RED))
 		State.frames_changed.emit()
 	)
-	var sheet_error: Error = await exporter.export_sprite_sheet(sheet_path, 0, 2, 64, 0, false)
+	var sheet_error: Error = await exporter.export_sprite_sheet(sheet_path, 0, 2, 0, false)
 	step("Then the sheet tiles keep the voxel positions", func():
 		expect(sheet_error == OK, "the sheet exports")
 		var image := Image.new()
 		expect(image.load(sheet_path) == OK, "the sheet loads")
-		var rects: Array = exporter.sheet_layout(3, 64).rects
+		var layout: Dictionary = exporter.sprite_layout({"first_frame": 0, "last_frame": 2, "view": "current", "views": 1, "center": false})
+		var rects: Array = layout.rects
 		var xs: Array[float] = []
 		for index in 3:
 			xs.append(_centroid_x(image, rects[index]))
@@ -73,7 +74,6 @@ func _anchor_run() -> void:
 	var gif_error: Error = await exporter.export_gif_settings(gif_path, {
 		"first_frame": 0,
 		"last_frame": 2,
-		"tile_size": 64,
 		"view": "current",
 		"views": 1,
 		"center": false,
@@ -84,14 +84,15 @@ func _anchor_run() -> void:
 		expect(reader.read(FileAccess.get_file_as_bytes(gif_path)), "the GIF parses")
 		var frames: Array = reader.compose()
 		expect(frames.size() == 3, "the GIF holds three frames")
+		var layout: Dictionary = exporter.sprite_layout({"first_frame": 0, "last_frame": 2, "view": "current", "views": 1, "center": false})
+		var tile: Vector2i = layout.tile_size
 		var xs: Array[float] = []
 		for frame in frames:
-			xs.append(_centroid_x(frame, Rect2i(Vector2i.ZERO, Vector2i(64, 64))))
+			xs.append(_centroid_x(frame, Rect2i(Vector2i.ZERO, tile)))
 		var sheet := Image.new()
 		sheet.load(sheet_path)
-		var rects: Array = exporter.sheet_layout(3, 64).rects
 		for index in 3:
-			expect(absf(xs[index] - _centroid_x(sheet, rects[index])) <= 1.0, "sheet and GIF share the frame position")
+			expect(absf(xs[index] - _centroid_x(sheet, layout.rects[index])) <= 1.0, "sheet and GIF share the frame position")
 	)
 
 
@@ -112,19 +113,20 @@ func _blank_run() -> void:
 					State.document.set_cell(2, Vector3i(x, y, z), VoxelFrame.material(Color.WHITE))
 		State.frames_changed.emit()
 	)
-	var blank_error: Error = await exporter.export_sprite_sheet(sheet_path, 0, 2, 64, 0, false)
+	var blank_error: Error = await exporter.export_sprite_sheet(sheet_path, 0, 2, 0, false)
 	step("Then the blank frame stays transparent and the block keeps its size", func():
 		expect(blank_error == OK, "the three-frame sheet exports")
 	)
-	var alone_error: Error = await exporter.export_sprite_sheet(alone_path, 0, 0, 64, 0, false)
+	var alone_error: Error = await exporter.export_sprite_sheet(alone_path, 0, 0, 0, false)
 	step("Then the shared box follows the drawn frames only", func():
 		expect(alone_error == OK, "the single-frame sheet exports")
 		var three := Image.new()
 		var alone := Image.new()
 		expect(three.load(sheet_path) == OK and alone.load(alone_path) == OK, "both sheets load")
-		expect(_visible_pixels(three, Rect2i(0, 0, 64, 64)) == _visible_pixels(alone, Rect2i(0, 0, 64, 64)), "the blank frame does not change the drawn size")
-		var rects: Array = exporter.sheet_layout(3, 64).rects
-		expect(_visible_pixels(three, rects[1]) == 0, "the blank frame tile stays transparent")
+		var layout: Dictionary = exporter.sprite_layout({"first_frame": 0, "last_frame": 2, "view": "current", "views": 1, "center": false})
+		var tile: Vector2i = layout.tile_size
+		expect(_visible_pixels(three, Rect2i(Vector2i.ZERO, tile)) == _visible_pixels(alone, Rect2i(Vector2i.ZERO, tile)), "the blank frame does not change the drawn size")
+		expect(_visible_pixels(three, layout.rects[1]) == 0, "the blank frame tile stays transparent")
 	)
 
 

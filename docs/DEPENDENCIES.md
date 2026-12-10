@@ -94,7 +94,7 @@ The renderer depends on the mesh builder, not on `Kernels.gd`. `VoxelRenderer._l
 
 `VoxelSurface` depends on `VoxelAtlas` for the patch layout. `run_native` sends the padded cell arrays to `build_surface` and then finishes the UVs. `build_projected` builds the blocky export surface through `_finish`, which walks the groups in GDScript. The region path, `VoxelSurfaceCleanup._native_polygons`, has no GDScript body, so a missing kernel gives no polygon. `_group_loops` returns the `planar_loops` result only. `_group_polygons` sends a unit-loop group to `VoxelPlanarRegion.triangulate` and every other group to `region_polygons`. The unit-loop group stays in GDScript because the triangulator reuses the prepared loops, and the native call would copy them in and slice each polygon out. `planar_geometry` holds both region kernels.
 
-Every plugin is one folder under `plugins/` and one `VoxelPlugin` script. `PluginHost.add_plugin` sets the plugin context and adds the plugin under `/root`. A tool reaches the document through the `State` autoload. It marks changed chunks with `State.chunks_changed` and `State.cells_changed`, and `VoxelRenderer` listens to both. A tool reads its camera from its own viewport in `VoxelTool._ray` and `VoxelTool._forward`. The export plugin is the exception. `ExportPlugin` owns a `GLTFExport.ExportJob` and a `GifEncoder`. It drives `VoxelRenderer` inside a `SubViewport` for the sprite and GIF sheets.
+Every plugin is one folder under `plugins/` and one `VoxelPlugin` script. `PluginHost.add_plugin` sets the plugin context and adds the plugin under `/root`. A tool reaches the document through the `State` autoload. It marks changed chunks with `State.chunks_changed` and `State.cells_changed`, and `VoxelRenderer` listens to both. A tool reads its camera from its own viewport in `VoxelTool._ray` and `VoxelTool._forward`. The export plugin is the exception. `ExportPlugin` owns a `GLTFExport.ExportJob` and a `GifEncoder`. It samples the sprite sheet and the GIF on the CPU through `PixelSprites` and `sprite_sample`, so no viewport or mesher joins that path.
 
 The MCP server is another caller of the same tools. It reaches `State`, the current tool and the renderer by the same path. See [MCP.md](MCP.md). It is not a separate layer.
 
@@ -104,7 +104,7 @@ The MCP server is another caller of the same tools. It reaches `State`, the curr
 
 The graph below is the one to simplify. Each kernel node shows its argument count and its result shape. A result shape such as `13 [0]=done 1..12 arrays` tells a reader that the caller must know twelve index positions by memory.
 
-`Globals/Native/Kernels.gd` line 6 requires native version 8. The binding reports `LVE_NATIVE_VERSION`, which is 8 at `native/src/lve_native.cpp` line 30. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
+`Globals/Native/Kernels.gd` line 6 requires native version 14. The binding reports `LVE_NATIVE_VERSION`, which is 14 at `native/src/lve_native.cpp` line 31. A lower version reports the build step. The library is mandatory. `State._ready` calls `available()` first, pushes one error and quits with code 1 when the library is missing. An older library also pushes the version error.
 
 ### 2.1 State, query, and terrain kernels
 
@@ -169,6 +169,7 @@ flowchart LR
   end
   subgraph EXPO["export path"]
     GIF["GifEncoder"]
+    SPS["PixelSprites.sample"]
   end
   subgraph PROBE["probe"]
     CV["tests/native_probe.gd"]
@@ -182,6 +183,7 @@ flowchart LR
   NL -->|"1 arg"| PLO["planar_loops: 1 -> 2 points, counts"]
   GIF -->|"2 args"| GLZ["gif_lzw_encode: 2 -> PackedByteArray"]
   GIF -->|"5 args"| GID["gif_index_image: 5 -> PackedByteArray"]
+  SPS -->|"22 args"| SSP["sprite_sample: 22 -> 6 rgba, faces, depths, material ids, materials, normals"]
   CV -->|"1 arg"| CNT["count_values: 1 -> int"]
 ```
 
@@ -210,6 +212,7 @@ flowchart TD
     PGE["planar_geometry"]
     EXP["export_atlas, export_vertex_welding, gltf_export"]
     GEX["gif_export"]
+    SSE["sprite_sampling"]
   end
   subgraph FIELD["terrain and probe scenes"]
     TER["terrain_normals"]
@@ -234,6 +237,7 @@ flowchart TD
     K17["terrain_surface_along, terrain_surface_batch"]
     K18["terrain_collect_steps, terrain_build_steps"]
     K19["count_values"]
+    K20["sprite_sample"]
   end
   subgraph BENCH["tests/benchmarks"]
     SW["stroke_write"]
@@ -242,6 +246,7 @@ flowchart TD
     TLC["terrain_latency"]
     SLC["spray_cost"]
     RCL["renderer_cycle"]
+    STB["sprite_tile"]
   end
 
   ERP -->|"surviving cells, chunk set, round trip"| K1
@@ -255,6 +260,7 @@ flowchart TD
   PGE -->|"exact cell coverage on every fixture"| K10
   EXP -->|"atlas look and one UV per vertex"| K12
   GEX -->|"index stream and whole file"| K13
+  SSE -->|"voxel block, faces, 2:1 steps, ramp, palette, layout, bytes"| K20
   SPC -->|"distinct exposed cells at every width"| K14
   TER -->|"anchored surfaces on a rough fixture"| K15
   TER -->|"field weights inside the context"| K16
@@ -273,6 +279,7 @@ flowchart TD
   TLC --> K17
   SLC --> K14
   RCL --> K7
+  STB -->|"per-tile time on a 96-cube"| K20
 ```
 
 The scenes keep their names and now assert behaviour. Each scene checks a property of the result, not equality with a second implementation. The library is mandatory, so no scene can run with a kernel absent.

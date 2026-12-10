@@ -10,7 +10,7 @@ This document follows six user actions from the pointer event to the pixels in t
 - The graphs mark no fallback node. Four paths still keep a GDScript body: `TerrainTool._apply_samples_body` for Flatten, `VoxelPlanarRegion.triangulate` for unit-loop groups, `VoxelSurface._finish` for the projected blocky export, and the local-UV branch of `VoxelSurfaceUv._finish_uvs`. The other kernels report an error and stop.
 - A question in the prose marks a link that the code does not prove.
 
-`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 8 today. The library is mandatory. `State._ready` calls `available()` before anything else, pushes one error and quits with code 1 when the check fails. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
+`Globals/Native/Kernels.gd` is the only door to the library. It holds `REQUIRED_VERSION`, which must equal `LVE_NATIVE_VERSION` in `native/src/lve_native.cpp`. Both hold 14 today. The library is mandatory. `State._ready` calls `available()` before anything else, pushes one error and quits with code 1 when the check fails. `available()` caches its answer after the first call and compares the library version with `REQUIRED_VERSION`. `probe()` reads the version on every call and reports a missing library once. Each kernel takes the singleton from `_native()`, which checks `available()` and reports the missing library once. The caller tests the size or the type of the result before it unpacks it.
 
 Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads and writes the `State` autoload, and it reaches the viewport through `State.chunks_changed` and `State.cells_changed`. A tool never holds the renderer. `VoxelRenderer` listens to those signals and owns the mesh jobs.
 
@@ -20,7 +20,7 @@ Every tool is a `VoxelPlugin` under `/root`, added by `PluginHost`. A tool reads
 | Fill and wand | `FillTool.handle_input`, `WandSelectTool.handle_input` | `search_region`, `apply_change_set`, `build_outline` |
 | Terrain drag | `TerrainTool.handle_input` | `terrain_sample_map`, `terrain_surface_batch`, `terrain_surface_along`, `terrain_collect_steps`, `terrain_build_steps`, `terrain_smooth_fields` |
 | Outline and picking | `SelectionPlugin._on_selection_changed`, `VoxelPicking.start_pick` | `build_outline`, `ray_voxel` |
-| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_greedy`, `assign_uvs`, both `gif_*` kernels |
+| Export | `ExportPlugin.export_gltf_settings`, `ExportPlugin.export_sprite_sheet_settings`, `ExportPlugin.export_gif_settings` | `build_snapshot`, `build_greedy`, `assign_uvs`, `sprite_sample`, both `gif_*` kernels |
 | Undo and redo | `State.undo`, `State.redo` | none on the restore path |
 
 ---
@@ -311,9 +311,11 @@ flowchart TD
 
 ## 5. Export
 
-Three exporters share the kernels. The GLTF path builds a blocky mesh for each frame in C++ and projects it into an atlas. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF render each frame through a `SubViewport` with a `VoxelRenderer`. The GIF then encodes the images.
+Three exporters share the kernels. The GLTF path builds a blocky mesh for each frame in C++ and projects it into an atlas. `ExportJob.textured` selects the full chart atlas or the one-texel palette. The sprite sheet and the GIF sample the voxels on the CPU. `PixelSprites` builds one ray for each output pixel. `sprite_sample` marches the frame and returns the color, the entry face, the depth, and the material of each pixel. No viewport, mesher, or GPU is involved, so the sprite export works headless.
 
 The turntable count comes from the sheet settings. With the turntable off, `ExportPlugin._view_count` returns 1. With it on, `_view_count` clamps the count to `MIN_VIEWS` 2 through `MAX_VIEWS` 64. The sprite sheet and the GIF read `views` from the settings dictionary and reject only a count below 1.
+
+The tile follows the content bounds. A translation of the model does not move the sample. `center` chooses the anchor. When `center` is on, every view shares one anchor. A turntable then holds the model in place. When `center` is off, each view centres its own content box.
 
 ### 5.1 GLTF
 
@@ -345,30 +347,45 @@ The UV pass at the end of `run_native` reaches `assign_uvs` through `_finish_uvs
 
 When `textured` is false, which is the default, the blocky path uses one atlas texel per material. It projects each plane by its face material and adds a one-texel patch for each material. `_compact_frame` then removes unreferenced vertices and merges vertices with the same position, normal, and UV before the GLTF scene is written. It runs for both texture modes.
 
-### 5.2 GIF
+### 5.2 Sprite sheet and GIF
 
 ```mermaid
 flowchart TD
   classDef native fill:#123f63,stroke:#08283f,color:#ffffff
 
-  IN["ExportPlugin.export_gif_settings"] --> RS["ExportPlugin._sheet_render_settings"]
-  RS --> RF["ExportPlugin._render_gif_frames"]
-  RF --> VR["VoxelRenderer over a SubViewport"]
-  VR --> IMG["viewport texture get_image"]
-  IMG --> FIT["ExportPlugin._fit_frames"]
-  FIT --> PAL["ExportPalette.adaptive_colors"]
-  PAL --> ENC["GifEncoder.new"]
+  IN["ExportPlugin.export_sprite_sheet_settings"] --> PLAN["ExportPlugin._sprite_plan"]
+  PLAN --> POSES["PixelSprites.poses"]
+  PLAN --> BOX["PixelSprites.content_boxes"]
+  PLAN --> RAYS["PixelSprites.build_rays"]
+  PLAN --> LAYOUT["ExportPlugin.sheet_layout_tiles"]
+  IN --> RS["ExportPlugin._render_sheet"]
+  RS --> SMP["PixelSprites.sample"]:::native
+  RS --> NORM["PixelSprites.normal_image"]
+  RS --> SPEC["PixelSprites.specular_image"]
+  RS -- "tiles" --> SIG["ExportPalette.adaptive_colors"]
+  SIG --> ENC["GifEncoder.new"]
   ENC --> FRAME["GifEncoder.add_frame"]
-  FRAME --> IDX["GifEncoder._index_image"]
-  IDX --> KIDX["LVENativeKernels.gif_index_image"]:::native
+  FRAME --> IDX["LVENativeKernels.gif_index_image"]:::native
   FRAME --> WRITE["GifEncoder._write_frame"]
   WRITE --> LZW["GifEncoder.lzw_encode"]
   LZW --> KLZW["LVENativeKernels.gif_lzw_encode"]:::native
-  RF -- "no error" --> FIN["GifEncoder.finish"]
+  ENC -- "no error" --> FIN["GifEncoder.finish"]
   FIN --> FILE["ExportPlugin.export_gif_settings writes the file"]
 ```
 
-Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file.
+`_sprite_plan` owns one `k` and one anchor for the whole sheet. It builds a pose for each turntable angle. The content box comes from the document bounds, so every frame shares the same anchor. The tile is the largest content box plus one pixel of padding on each side. With `center` on, every view uses the union of the view boxes, so the sheet keeps one ray grid and the model holds its place as the turntable turns. Off, each view centres its own box and the model moves between views.
+
+Each axis pose is a parallel projection. The isometric pose is the two-to-one pixel projection, not a camera, and it faces the same corner as the editor isometric view. Only a 90 degree turntable turn keeps a voxel corner on a pixel boundary. The current view reads the rotation of the model camera. A perspective pose places the camera at `EditorCameraRig.fit_bounds`, the same fit distance that the viewport centre and the thumbnail camera use. The fit follows the field of view and stops one voxel beyond the bounding sphere, so a wide lens cannot put the camera inside the model. The preview zoom does not change the sprite. Each pixel then takes its own ray direction.
+
+`sprite_sample` returns the RGBA bytes, the entry face, the depth, the material row, the material table, and the per-pixel normal. It stops at the first cell whose material alpha is one, so a translucent cell passes the ray. Each channel is `albedo * (1 - metallic) * (ambient + light * level) + emission`. The kernel adds `specular` only when it does not fold the specular into the level. It folds the specular when `ramp_steps` is two or more and metallic is below 0.5. The level is the clamped dot of the normal and the light direction, quantised into `ramp_steps` levels. With a fold, the level comes from the clamped dot plus the specular luma. The kernel clamps that sum to one before it quantises. A `dither_strength` from zero to one blends the Bayer threshold from the nearest step to the full four-by-four pattern. The specular term follows the forward renderer: GGX `D` with `a = max(roughness^2, 0.01)`, the height-correlated `V_GGX` visibility `0.5 / mix(2 * (N.L) * (N.V), (N.L) + (N.V), a)`, and Schlick Fresnel from `F0 = 0.04 + (albedo - 0.04) * metallic` and `f90 = clamp(16.5 * F0, metallic, 1)`. The light energy carries the renderer's pi factor, so the highlight is `fresnel * light * (N.L) * D * V_GGX`. The kernel does not quantise or dither the specular. With smooth normals it blends the corner normals of the struck face. When `shadows` is true and the face points at the light, the kernel marches one shadow ray from the hit point along the light direction. An opaque cell sets the level to zero and adds no specular. A translucent cell passes the ray. The export light Shadows choice sets that flag.
+
+There are two stored lights. The editor light sits in `State.document.lighting_settings`. The export light sits in `State.document.export_settings.lighting`. `Viewport._save_document_lighting` writes the editor light when the viewport owns the document. `ExportPlugin._save_export_settings` writes the export light from the preview scene. The sprite and the model preview use the export light. `ExportPlugin._normalized_lighting` accepts both stored forms: the document form keeps the energy in the colour alpha, and the viewport form keeps it in `energy` and `ambient_energy`.
+
+The sprite uses the light direction that the export light stores. The view lock stores the light direction relative to the camera in `view_basis`, so the light turns with the camera. In a locked turntable, the first tile uses the stored direction and each later tile turns the direction by its view angle. The light then stays at the same screen position and the model appears to rotate. In an unlocked turntable, every tile uses the stored direction, so the light sweeps across the model. A light edit in the export preview writes this direction.
+
+The GDScript passes then quantise the shade to the document palette. The normal sheet encodes the returned normal. The specular sheet holds the material metallic and shininess.
+
+Both `gif_*` kernels are small and pure. They take packed byte arrays and return packed byte arrays. No GDScript body remains. `gif_export` checks the index stream and the whole file. `sprite_sampling` checks the sampled pixels, the projections, the palette, the layout, and the byte-for-byte repeat.
 
 ---
 

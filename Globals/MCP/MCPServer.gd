@@ -4,6 +4,7 @@ extends Node
 const DEFAULT_PORT := 17373
 const SCREENSHOT_VIEWPORT := preload("res://Globals/VoxelImageRenderer/RendererViewport.tscn")
 const EXPORT_PLUGIN_SCRIPT := preload("res://plugins/Export/ExportPlugin.gd")
+const SPRITE_CHECK := preload("res://plugins/Export/SpriteCheck.gd")
 const LOG_PATH := "user://mcp_server.log"
 const MAX_BOX_CELLS := 262144
 const MAX_GET_CELLS := 512
@@ -19,6 +20,11 @@ const REGION_NEIGHBORS := [
 	Vector3i(0, 0, 1), Vector3i(0, 0, -1),
 ]
 const MODEL_SHEET_VIEWS := ["front", "back", "left", "right", "top", "bottom", "isometric"]
+const SPRITE_OPTION_RANGES := {
+	"pixels_per_voxel": Vector2i(1, 16),
+	"ramp_steps": Vector2i(1, 16),
+	"palette_size": Vector2i(2, 256),
+}
 const MCPGuide := preload("res://Globals/MCP/MCPGuide.gd")
 const MCPJson := preload("res://Globals/MCP/MCPJson.gd")
 const PrimitiveField := preload("res://Globals/State/Tools/PrimitiveField.gd")
@@ -375,6 +381,8 @@ func _call_tool(id: Variant, params: Dictionary) -> Dictionary:
 			return _result_response(id, await _screenshot(args))
 		"model_sheet":
 			return _result_response(id, await _model_sheet(args))
+		"sprite_check":
+			return _result_response(id, _sprite_check(args))
 		"new_document":
 			return _result_response(id, _new_document())
 		"save_document":
@@ -1417,6 +1425,39 @@ func _bool_arg(args: Dictionary, key: String, fallback: bool) -> bool:
 	return fallback
 
 
+func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
+	for key in ["pixel_art", "dither", "palette"]:
+		if args.has(key):
+			var flag: Variant = args[key]
+			if not flag is bool:
+				return false
+			settings[key] = flag
+			if key == "dither":
+				settings["dither_strength"] = 1.0 if flag else 0.0
+	for key in ["pixels_per_voxel", "ramp_steps", "palette_size"]:
+		if args.has(key):
+			var number: Variant = args[key]
+			if not (number is int or number is float):
+				return false
+			if not is_equal_approx(float(number), roundf(float(number))):
+				return false
+			var value := int(number)
+			var allowed: Vector2i = SPRITE_OPTION_RANGES[key]
+			if value < allowed.x or value > allowed.y:
+				return false
+			settings[key] = value
+	if args.has("dither_strength"):
+		var strength: Variant = args["dither_strength"]
+		if not (strength is int or strength is float):
+			return false
+		var amount := float(strength)
+		if amount < 0.0 or amount > 1.0:
+			return false
+		settings["dither_strength"] = amount
+		settings["dither"] = amount > 0.0
+	return true
+
+
 func _frame_indices_arg(args: Dictionary, limit := 64) -> Array:
 	var document := State.document
 	if document == null:
@@ -1667,6 +1708,43 @@ func _model_sheet(args: Dictionary) -> Dictionary:
 	return await _screenshot(forwarded)
 
 
+func _sprite_check(args: Dictionary) -> Dictionary:
+	var path := _image_path(args.get("path", null))
+	if path.is_empty():
+		return _tool_error("path must be an absolute path or a res:// path.")
+	if not FileAccess.file_exists(path):
+		return _tool_error("The file does not exist.")
+	var image: Image = null
+	if path.begins_with("res://"):
+		image = Image.new()
+		if image.load(path) != OK:
+			return _tool_error("The image could not be read.")
+	else:
+		image = Image.load_from_file(path)
+		if image == null:
+			return _tool_error("The image could not be read.")
+	if image.is_compressed():
+		if image.decompress() != OK:
+			return _tool_error("The image could not be read.")
+	if image.get_width() > SPRITE_CHECK.MAX_EDGE or image.get_height() > SPRITE_CHECK.MAX_EDGE:
+		return _tool_error("The image is larger than %d pixels on an edge." % SPRITE_CHECK.MAX_EDGE)
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	var measured := SPRITE_CHECK.measure(image)
+	if measured.is_empty():
+		return _tool_error("The image has no opaque pixels.")
+	return _tool_ok({
+		"file": path.get_file(),
+		"size": "%dx%d" % [image.get_width(), image.get_height()],
+		"opaque": int(measured.get("opaque", 0)),
+		"unique": int(measured.get("unique", 0)),
+		"isolated": _percent(measured.get("isolated", 0.0)),
+		"largest": _percent(measured.get("largest", 0.0)),
+		"flat": _percent(measured.get("flat", 0.0)),
+		"dark": _percent(measured.get("dark", 0.0)),
+	})
+
+
 func _screenshot_frame(source: VoxelFrame, clip_box: Variant) -> VoxelFrame:
 	if source == null or clip_box == null:
 		return source
@@ -1853,7 +1931,7 @@ func _screenshot(args: Dictionary) -> Dictionary:
 			else:
 				var angles := _view_angles(tile_view)
 				VoxelImageRenderer.frame_camera(camera, bounds, angles.x, angles.y, orthographic)
-			VoxelImageRenderer.apply_directional_shadow(light, camera)
+			VoxelImageRenderer.apply_directional_shadow(light, camera, bounds)
 			await get_tree().process_frame
 			var deadline := Time.get_ticks_msec() + 10000
 			while not renderer.is_settled() and Time.get_ticks_msec() < deadline:
@@ -2043,6 +2121,21 @@ func _document_path(value: Variant) -> String:
 	return path if path.is_absolute_path() else ""
 
 
+func _image_path(value: Variant) -> String:
+	if not (value is String):
+		return ""
+	var path: String = String(value).strip_edges()
+	if path.is_empty():
+		return ""
+	if path.begins_with("res://"):
+		return path
+	return path if path.is_absolute_path() else ""
+
+
+func _percent(value: Variant) -> String:
+	return "%.1f%%" % (float(value) * 100.0)
+
+
 func _save_path(args: Dictionary) -> String:
 	var value: Variant = args.get("path", null)
 	if value is String and not String(value).strip_edges().is_empty():
@@ -2124,6 +2217,7 @@ func _get_export_settings() -> Dictionary:
 	if not (settings_value is Dictionary):
 		return _tool_error("The export settings are not available.")
 	var settings: Dictionary = settings_value
+	var sprite: Dictionary = settings.get("sprite", {}).duplicate()
 	var document := State.document
 	var document_path := ""
 	if document != null and not document.edit_save_path.is_empty():
@@ -2133,7 +2227,7 @@ func _get_export_settings() -> Dictionary:
 		"document_path": document_path,
 		"model_path": ProjectSettings.globalize_path(_export_output_path({}, ["glb", "gltf"])),
 		"sprite_path": ProjectSettings.globalize_path(_export_output_path({}, ["png"])),
-		"sprite": settings.get("sprite", {}),
+		"sprite": sprite,
 		"model": settings.get("model", {}),
 	})
 
@@ -2290,11 +2384,8 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	for key in ["orthographic", "center", "metadata", "normal", "specular"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
-	if args.has("tile_size"):
-		var tile_arg := _int_arg(args, "tile_size", 0)
-		if tile_arg < 1 or tile_arg > 1024:
-			return _tool_error("tile_size must be a whole number between 1 and 1024.")
-		settings["tile_size"] = tile_arg
+	if not _apply_sprite_options(args, settings):
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
 	if args.has("view"):
 		var view_arg := str(args["view"])
 		if not EXPORT_PLUGIN_SCRIPT.VIEW_KEYS.has(view_arg):
@@ -2305,7 +2396,6 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		if not (views_arg is int or views_arg is float):
 			return _tool_error("views must be a whole number.")
 		settings["views"] = clampi(int(views_arg), 1, 16)
-	var tile_size := int(settings.get("tile_size", 64))
 	var views := int(settings.get("views", 1))
 	var view := str(settings.get("view", "isometric"))
 	var metadata := bool(settings.get("metadata", true))
@@ -2320,8 +2410,11 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	if error != OK:
 		return _tool_error(_export_error(error))
 	var frames := last - first + 1
-	var layout: Dictionary = EXPORT_PLUGIN_SCRIPT.sheet_layout(frames * views, tile_size)
+	var layout_value: Variant = plugin.call("sprite_layout", settings)
+	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
 	var size: Vector2i = layout.get("size", Vector2i.ZERO)
+	var tile: Vector2i = layout.get("tile_size", Vector2i.ZERO)
+	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
 		"metadata_path": ProjectSettings.globalize_path(path.get_basename() + ".json") if metadata else "",
@@ -2331,7 +2424,14 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"specular_path": ProjectSettings.globalize_path(EXPORT_PLUGIN_SCRIPT.specular_path(path)) if specular else "",
 		"width": size.x,
 		"height": size.y,
-		"tile_size": tile_size,
+		"tile": [tile.x, tile.y],
+		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
+		"pixel_art": bool(settings.get("pixel_art", true)),
+		"ramp_steps": int(settings.get("ramp_steps", 4)),
+		"dither": dither_strength > 0.0 and bool(settings.get("pixel_art", true)),
+		"dither_strength": dither_strength,
+		"palette": bool(settings.get("palette", false)),
+		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": frames,
 		"views": views,
 		"view": view,
@@ -2369,11 +2469,8 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	for key in ["orthographic", "center"]:
 		if args.has(key):
 			settings[key] = _bool_arg(args, key, false)
-	if args.has("tile_size"):
-		var tile_arg := _int_arg(args, "tile_size", 0)
-		if tile_arg < 1 or tile_arg > 2048:
-			return _tool_error("tile_size must be a whole number between 1 and 2048.")
-		settings["tile_size"] = tile_arg
+	if not _apply_sprite_options(args, settings):
+		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
 	if args.has("view"):
 		var view_arg := str(args["view"])
 		if not EXPORT_PLUGIN_SCRIPT.VIEW_KEYS.has(view_arg):
@@ -2384,7 +2481,6 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		if not (views_arg is int or views_arg is float):
 			return _tool_error("views must be a whole number.")
 		settings["views"] = clampi(int(views_arg), 1, 16)
-	var tile_size := int(settings.get("tile_size", 64))
 	var views := int(settings.get("views", 1))
 	var view := str(settings.get("view", "isometric"))
 	_ensure_output_folder(path)
@@ -2395,11 +2491,23 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	var error: Error = error_value if error_value is int else ERR_UNAVAILABLE
 	if error != OK:
 		return _tool_error(_export_error(error))
+	var layout_value: Variant = plugin.call("sprite_layout", settings)
+	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
+	var size: Vector2i = layout.get("size", Vector2i.ZERO)
+	var tile: Vector2i = layout.get("tile_size", Vector2i.ZERO)
+	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
-		"width": tile_size,
-		"height": tile_size,
-		"tile_size": tile_size,
+		"width": tile.x,
+		"height": tile.y,
+		"tile": [tile.x, tile.y],
+		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
+		"pixel_art": bool(settings.get("pixel_art", true)),
+		"ramp_steps": int(settings.get("ramp_steps", 4)),
+		"dither": dither_strength > 0.0 and bool(settings.get("pixel_art", true)),
+		"dither_strength": dither_strength,
+		"palette": bool(settings.get("palette", false)),
+		"palette_size": int(settings.get("palette_size", 32)),
 		"frames": last - first + 1,
 		"views": views,
 		"view": view,

@@ -62,12 +62,15 @@ func _ready() -> void:
 	test("the export settings are readable", _export_settings, "export_settings")
 	test("a sprite sheet uses the requested settings", _export_sheet, "export_sheet", {"timeout": 30.0})
 	test("a GIF export writes every frame and delay", _export_gif, "export_gif", {"timeout": 30.0})
+	test("the sprite export tools refuse out-of-range options", _export_sprite_ranges, "export_sprite_ranges", {"timeout": 30.0})
+	test("the current view honours the orthographic choice", _export_projection, "export_projection", {"timeout": 30.0})
 	test("the workspace carries the saved editor setup", _workspace, "workspace")
 	test("set_palette replaces the document palette", _set_palette, "set_palette")
 	test("a model export uses the requested settings", _export_model, "export_model", {"timeout": 30.0})
 	test("a save without a path saves the open document", _save_main, "save_main")
 	test("a save creates a missing folder", _save_folder, "save_folder")
 	test("an export without a path uses the document name", _export_default_path, "export_default")
+	test("sprite_check refuses an image over the edge limit", _sprite_check_edge_limit, "sprite_check")
 	test("move_frame without from moves the current frame", _move_current, "move_current")
 	test("the tag tools default to the active tag", _tag_defaults, "tag_defaults")
 	test("inspect_document puts one frame at the root", _inspect_root, "inspect_root")
@@ -1924,7 +1927,9 @@ func _export_settings() -> void:
 		expect(not _is_error(response), "get_export_settings succeeds")
 		var sprite: Dictionary = data.get("sprite", {})
 		var model: Dictionary = data.get("model", {})
-		expect(sprite.has("view") and sprite.has("tile_size") and sprite.has("views"), "the sprite section carries the sheet settings")
+		expect(sprite.has("view") and sprite.has("tile") and sprite.has("views"), "the sprite section carries the sheet settings")
+		var tile: Array = sprite.get("tile", [])
+		expect(tile.size() == 2, "the sprite section reports the tile as a pair")
 		expect(sprite.has("normal"), "the sprite section carries the normal sheet choice")
 		expect(sprite.has("specular"), "the sprite section carries the specular sheet choice")
 		expect(sprite.has("specular_intensity"), "the sprite section carries the specular intensity")
@@ -1946,13 +1951,14 @@ func _export_sheet() -> void:
 		DirAccess.remove_absolute(path)
 		DirAccess.remove_absolute(json_path)
 	)
-	var response := await _call("export_sprite_sheet", {"path": path, "first_frame": 0, "last_frame": 1, "tile_size": 32, "view": "front", "views": 2, "orthographic": true, "center": true, "metadata": true, "normal": true, "specular": true})
+	var response := await _call("export_sprite_sheet", {"path": path, "first_frame": 0, "last_frame": 1, "pixels_per_voxel": 4, "view": "front", "views": 2, "orthographic": true, "center": true, "metadata": true, "normal": true, "specular": true})
 	var data := _result_data(response)
 	step("Then the sheet uses the requested settings", func():
 		expect(not _is_error(response), "export_sprite_sheet succeeds: %s" % _result_text(response))
 		expect(FileAccess.file_exists(path), "the sheet exists")
 		expect(FileAccess.file_exists(json_path), "the sidecar exists")
-		expect(int(data.get("tile_size", 0)) == 32, "the sheet uses the requested tile size")
+		var tile: Array = data.get("tile", [])
+		expect(tile.size() == 2 and int(tile[0]) == 10 and int(tile[1]) == 10, "the sheet uses the derived 10 by 10 tile")
 		expect(int(data.get("views", 0)) == 2, "the sheet uses the requested turntable")
 		expect(str(data.get("view", "")) == "front", "the sheet uses the requested view")
 		expect(int(data.get("frames", 0)) == 2, "the sheet uses the requested frames")
@@ -1992,7 +1998,7 @@ func _export_gif() -> void:
 		DirAccess.remove_absolute(folder)
 		expect(not DirAccess.dir_exists_absolute(folder), "the folder is missing")
 	)
-	var response := await _call("export_gif", {"path": path, "first_frame": 0, "last_frame": 1, "tile_size": 32, "view": "front", "views": 1, "orthographic": true, "center": true})
+	var response := await _call("export_gif", {"path": path, "first_frame": 0, "last_frame": 1, "pixels_per_voxel": 4, "view": "front", "views": 1, "orthographic": true, "center": true})
 	var data := _result_data(response)
 	step("Then the GIF holds every frame, delay, and the folder", func():
 		expect(not _is_error(response), "export_gif succeeds: %s" % _result_text(response))
@@ -2002,18 +2008,81 @@ func _export_gif() -> void:
 		var bytes := FileAccess.get_file_as_bytes(path)
 		expect(reader.read(bytes), "the GIF parses")
 		expect(reader.frames.size() == 2, "the GIF holds two frames")
-		expect(reader.width == 32 and reader.height == 32, "the GIF uses the requested tile size")
+		expect(reader.width == 6 and reader.height == 10, "the GIF uses the derived 6 by 10 tile")
 		expect(int(reader.frames[0].delay) == 10, "the first frame lasts 100 ms")
 		expect(int(reader.frames[1].delay) == 15, "the second frame lasts 150 ms")
 		expect(reader.loop_count == 0, "the GIF loops forever")
 		expect(int(data.get("frames", 0)) == 2, "the response names two frames")
-		expect(int(data.get("tile_size", 0)) == 32, "the response names the tile size")
+		var tile: Array = data.get("tile", [])
+		expect(tile.size() == 2 and int(tile[0]) == 6 and int(tile[1]) == 10, "the response names the derived 6 by 10 tile")
 		expect(State.document.edit_playing, "the export keeps the playback state")
 		DirAccess.remove_absolute(path)
 		DirAccess.remove_absolute(folder)
 		DirAccess.remove_absolute(folder.get_base_dir())
 	)
 	State.stop()
+
+
+func _export_sprite_ranges() -> void:
+	var path := ProjectSettings.globalize_path("user://mcp_range_sheet.png")
+	step("Given one cell and a clean output", func():
+		State.get_current_voxel_frame().set_cell(Vector3i(0, 0, 0), VoxelFrame.material(Color.RED))
+		State.document._bounds_dirty = true
+		DirAccess.remove_absolute(path)
+	)
+	var far := await _call("export_sprite_sheet", {"path": path, "pixels_per_voxel": 99})
+	var flat := await _call("export_sprite_sheet", {"path": path, "ramp_steps": 0})
+	var small := await _call("export_sprite_sheet", {"path": path, "palette_size": 1})
+	var fractional := await _call("export_sprite_sheet", {"path": path, "pixels_per_voxel": 4.9})
+	var over_strength := await _call("export_sprite_sheet", {"path": path, "dither_strength": 1.5})
+	var inside := await _call("export_sprite_sheet", {"path": path, "pixels_per_voxel": 4, "ramp_steps": 4, "palette_size": 8})
+	var empty_layout: Dictionary = plugin("ExportPlugin").sprite_layout({"first_frame": 4, "last_frame": 3})
+	var zero_layout: Dictionary = plugin("ExportPlugin").sheet_layout_tiles(0, Vector2i(4, 6))
+	step("Then the range checks match the catalog", func():
+		expect(_is_error(far), "an oversized pixels_per_voxel is refused")
+		expect(_is_error(flat), "a zero ramp_steps is refused")
+		expect(_is_error(small), "a palette_size below two is refused")
+		expect(_is_error(fractional), "a fractional pixels_per_voxel is refused")
+		expect(_is_error(over_strength), "a dither_strength above one is refused")
+		expect(not _is_error(inside), "the in-range values export: %s" % _result_text(inside))
+		expect(FileAccess.file_exists(path), "the in-range export writes the sheet")
+		var size: Vector2i = empty_layout.get("size", Vector2i(-1, -1))
+		expect(size.x >= 0 and size.y >= 0, "an empty frame range keeps a non-negative size")
+		expect(zero_layout.get("size") == Vector2i(4, 6) and (zero_layout.get("rects", []) as Array).is_empty(), "zero tiles keep the tile size and no rects")
+	)
+	DirAccess.remove_absolute(path)
+
+
+func _export_projection() -> void:
+	var ortho_path := ProjectSettings.globalize_path("user://mcp_ortho.png")
+	var perspective_path := ProjectSettings.globalize_path("user://mcp_perspective.png")
+	step("Given a model and two output paths", func():
+		var frame := State.get_current_voxel_frame()
+		frame.set_cell(Vector3i(0, 0, 0), VoxelFrame.material(Color.RED))
+		frame.set_cell(Vector3i(3, 0, 0), VoxelFrame.material(Color.RED))
+		frame.set_cell(Vector3i(0, 3, 0), VoxelFrame.material(Color.BLUE))
+		frame.set_cell(Vector3i(0, 0, 3), VoxelFrame.material(Color.GREEN))
+		State.document._bounds_dirty = true
+		DirAccess.remove_absolute(ortho_path)
+		DirAccess.remove_absolute(perspective_path)
+	)
+	var ortho := await _call("export_sprite_sheet", {"path": ortho_path, "first_frame": 0, "last_frame": 0, "pixels_per_voxel": 4, "view": "current", "views": 2, "orthographic": true, "center": true})
+	var perspective := await _call("export_sprite_sheet", {"path": perspective_path, "first_frame": 0, "last_frame": 0, "pixels_per_voxel": 4, "view": "current", "views": 2, "orthographic": false, "center": true})
+	var ortho_data := _result_data(ortho)
+	var perspective_data := _result_data(perspective)
+	step("Then the projection changes the sheet", func():
+		expect(not _is_error(ortho), "the orthographic export succeeds: %s" % _result_text(ortho))
+		expect(not _is_error(perspective), "the perspective export succeeds: %s" % _result_text(perspective))
+		expect(FileAccess.file_exists(ortho_path), "the orthographic sheet exists")
+		expect(FileAccess.file_exists(perspective_path), "the perspective sheet exists")
+		var ortho_size := Vector2i(int(ortho_data.get("width", 0)), int(ortho_data.get("height", 0)))
+		var perspective_size := Vector2i(int(perspective_data.get("width", 0)), int(perspective_data.get("height", 0)))
+		var ortho_bytes := FileAccess.get_file_as_bytes(ortho_path)
+		var perspective_bytes := FileAccess.get_file_as_bytes(perspective_path)
+		expect(ortho_size != perspective_size or ortho_bytes != perspective_bytes, "the projection changes the sheet")
+	)
+	DirAccess.remove_absolute(ortho_path)
+	DirAccess.remove_absolute(perspective_path)
 
 
 func _workspace() -> void:
@@ -2039,7 +2108,7 @@ func _workspace() -> void:
 		"camera": {"yaw": -0.6, "pitch": 0.3, "distance": 30.0, "initial_distance": 20.0, "target": [1.0, 2.0, 3.0], "fov": 60.0},
 		"lighting": {"basis": basis, "color": "#ffcc00", "energy": 2.0, "ambient_color": "#203040", "ambient_energy": 0.5, "shadows": true, "shaded": false, "view_locked": false, "view_basis": basis},
 		"view": {"grid": false, "wireframe": false, "orthographic": true, "view_mode": 0.0, "environment_open": false},
-		"export": {"view": 2.0, "frame_size": 128.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
+		"export": {"view": 2.0, "pixels_per_voxel": 3.0, "pixel_art": true, "ramp_steps": 4.0, "dither": false, "outline": true, "palette": false, "palette_size": 16.0, "views": 1.0, "turntable": false, "metadata": false, "normal": true, "specular": true, "specular_intensity": 0.5, "center": true, "sprite_center": true, "textured": false, "model_tag": -1.0, "sheet_tag": -1.0},
 		"playing": true,
 	})
 	step("Then the document, the viewport, and the export tab hold the workspace", func():
@@ -2056,7 +2125,9 @@ func _workspace() -> void:
 		expect(not bool(State.document.lighting_settings.get("shaded", true)), "the shaded flag is stored")
 		expect(bool(State.document.view_settings.get("orthographic", false)), "the view state is stored")
 		expect(int(State.document.export_settings.get("view", -1)) == 2, "the export view is stored")
-		expect(is_equal_approx(float(State.document.export_settings.get("frame_size", 0.0)), 128.0), "the export tile size is stored")
+		expect(int(State.document.export_settings.get("pixels_per_voxel", 0)) == 3, "the pixels per voxel is stored")
+		expect(int(State.document.export_settings.get("ramp_steps", 0)) == 4, "the shade steps are stored")
+		expect(int(State.document.export_settings.get("palette_size", 0)) == 16, "the palette size is stored")
 		expect(is_equal_approx(float(State.document.export_settings.get("views", 0.0)), 1.0), "the export views stay 1")
 		expect(bool(State.document.export_settings.get("normal", false)), "the normal sheet choice is stored")
 		expect(bool(State.document.export_settings.get("specular", false)), "the specular sheet choice is stored")
@@ -2071,7 +2142,10 @@ func _workspace() -> void:
 			var sprite: Dictionary = settings.get("sprite", {})
 			var model: Dictionary = settings.get("model", {})
 			expect(str(sprite.get("view", "")) == "front", "the export tab selects the saved view")
-			expect(int(sprite.get("tile_size", 0)) == 128, "the export tab uses the saved tile size")
+			expect(int(sprite.get("pixels_per_voxel", 0)) == 3, "the export tab uses the saved pixels per voxel")
+			expect(int(sprite.get("ramp_steps", 0)) == 4, "the export tab uses the saved shade steps")
+			var tile: Array = sprite.get("tile", [])
+			expect(tile.size() == 2 and int(tile[0]) > 0 and int(tile[1]) > 0, "the export tab reports the derived tile")
 			expect(bool(sprite.get("normal", false)), "the export tab uses the saved normal choice")
 			expect(bool(sprite.get("specular", false)), "the export tab uses the saved specular choice")
 			expect(is_equal_approx(float(sprite.get("specular_intensity", 0.0)), 0.5), "the export tab uses the saved specular intensity")
@@ -2270,6 +2344,33 @@ func _export_default_path() -> void:
 		expect(beside_path.ends_with("mcp_beside/props.glb") or beside_path.ends_with("mcp_beside\\props.glb"), "the export uses the document folder")
 		DirAccess.remove_absolute(beside_path)
 		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://mcp_beside"))
+	)
+
+
+func _sprite_check_edge_limit() -> void:
+	var large_path := ProjectSettings.globalize_path("user://mcp_sprite_large.png")
+	var edge_path := ProjectSettings.globalize_path("user://mcp_sprite_edge.png")
+	step("Given a 4097x1 opaque PNG", func():
+		var image := Image.create(4097, 1, false, Image.FORMAT_RGBA8)
+		image.fill(Color.WHITE)
+		expect(image.save_png(large_path) == OK, "the wide PNG is saved")
+	)
+	var large_response := await _call("sprite_check", {"path": large_path})
+	step("Then the tool refuses the image", func():
+		expect(_is_error(large_response), "sprite_check refuses an edge over the limit")
+		DirAccess.remove_absolute(large_path)
+	)
+	step("Given a 4096x1 opaque PNG", func():
+		var image := Image.create(4096, 1, false, Image.FORMAT_RGBA8)
+		image.fill(Color.WHITE)
+		expect(image.save_png(edge_path) == OK, "the boundary PNG is saved")
+	)
+	var edge_response := await _call("sprite_check", {"path": edge_path})
+	var edge_data := _result_data(edge_response)
+	step("Then the boundary image is measured", func():
+		expect(not _is_error(edge_response), "sprite_check accepts the limit: %s" % _result_text(edge_response))
+		expect(int(edge_data.get("opaque", 0)) == 4096, "every pixel of the boundary image is opaque")
+		DirAccess.remove_absolute(edge_path)
 	)
 
 

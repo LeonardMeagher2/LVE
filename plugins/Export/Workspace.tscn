@@ -18,6 +18,7 @@
 [ext_resource type="PackedScene" uid="uid://kxi223occ3vl" path="res://ui/ValueButton/ValueButton.tscn" id="33_value"]
 [ext_resource type="Texture2D" uid="uid://xdayct6rqacj" path="res://icons/view.svg" id="34_eye"]
 [ext_resource type="Texture2D" uid="uid://cu3f44nmx6uym" path="res://icons/texture.svg" id="35_texture"]
+[ext_resource type="Texture2D" path="res://icons/dither.svg" id="36_dither"]
 
 [sub_resource type="Gradient" id="Gradient_light"]
 offsets = PackedFloat32Array(0, 1)
@@ -219,7 +220,7 @@ icon_alignment = 1
 [node name="Settings" type="GridContainer" parent="Panels/SheetPanel/Margin/Sheet" unique_id=468079803]
 layout_mode = 2
 theme_override_constants/h_separation = 12
-columns = 2
+columns = 1
 
 [node name="FrameRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=165152745]
 layout_mode = 2
@@ -251,11 +252,27 @@ size_flags_horizontal = 3
 
 [node name="Center" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/ViewRow" unique_id=1060883390]
 layout_mode = 2
-tooltip_text = "Center the voxel model before rendering sprites. Disable this to preserve the document origin."
+tooltip_text = "Centre every tile on the model bounds, so a turntable keeps the model in place."
 toggle_mode = true
-button_pressed = false
+button_pressed = true
+visible = true
 icon = ExtResource("5_center")
 icon_alignment = 1
+
+[node name="Turntable" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/ViewRow" unique_id=46986535]
+layout_mode = 2
+tooltip_text = "Export each frame from evenly spaced views around the Y axis."
+toggle_mode = true
+button_pressed = true
+icon = ExtResource("23_turntable")
+icon_alignment = 1
+
+[node name="Views" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/ViewRow" unique_id=1152451950]
+layout_mode = 2
+min_value = 2.0
+max_value = 64.0
+value = 8.0
+suffix = "views"
 
 [node name="SizeRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=148998857]
 layout_mode = 2
@@ -264,43 +281,40 @@ size_flags_horizontal = 3
 [node name="Label" type="TextureRect" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" unique_id=186246293]
 layout_mode = 2
 size_flags_vertical = 4
-tooltip_text = "Frame size in pixels"
+tooltip_text = "Pixels per voxel"
 texture = ExtResource("22_size")
 
-[node name="Size" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" unique_id=376245174]
+[node name="Pixels" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" unique_id=376245174]
 layout_mode = 2
 size_flags_horizontal = 3
-tooltip_text = "Set the square frame size in pixels. Reset fits it to the current camera framing."
+tooltip_text = "Set the pixels per voxel. The tile size follows from the projected content and one pixel of padding. Reset restores two."
 min_value = 1.0
-max_value = 2048.0
-value = 64.0
-suffix = "px"
+max_value = 16.0
+value = 2.0
+suffix = " px"
 
 [node name="Reset" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" unique_id=201242150]
 layout_mode = 2
-tooltip_text = "Set the frame size from the camera framing"
+tooltip_text = "Restore two pixels per voxel"
 icon = ExtResource("6_reset")
 icon_alignment = 1
 
-[node name="TurntableRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet/Settings" unique_id=1783773433]
+[node name="DitherToggle" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow"]
 layout_mode = 2
-size_flags_horizontal = 3
-
-[node name="Turntable" type="Button" parent="Panels/SheetPanel/Margin/Sheet/Settings/TurntableRow" unique_id=46986535]
-layout_mode = 2
-tooltip_text = "Export each frame from evenly spaced views around the Y axis."
+tooltip_text = "Stepped shading. Off keeps the smooth gradient. On quantises the light into ramp steps."
 toggle_mode = true
 button_pressed = true
-icon = ExtResource("23_turntable")
+icon = ExtResource("36_dither")
 icon_alignment = 1
 
-[node name="Views" type="SpinBox" parent="Panels/SheetPanel/Margin/Sheet/Settings/TurntableRow" unique_id=1152451950]
+[node name="Dither" parent="Panels/SheetPanel/Margin/Sheet/Settings/SizeRow" instance=ExtResource("33_value")]
 layout_mode = 2
-size_flags_horizontal = 3
-min_value = 2.0
-max_value = 64.0
-value = 8.0
-suffix = "views"
+tooltip_text = "Dither strength. Zero keeps the ramp steps. Drag above zero for the Bayer pattern."
+min_value = 0.0
+max_value = 1.0
+step = 0.05
+decimals = 2
+value = 0.0
 
 [node name="ExportRow" type="HBoxContainer" parent="Panels/SheetPanel/Margin/Sheet"]
 layout_mode = 2

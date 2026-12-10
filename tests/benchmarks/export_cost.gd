@@ -3,7 +3,7 @@ extends "res://tests/test.gd"
 
 const RADIUS := 10
 const FRAMES := 24
-const TILE := 128
+const PIXELS_PER_VOXEL := 4
 const REPEATS := 2
 
 var exporter: Node
@@ -45,7 +45,8 @@ func _cost() -> void:
 		expect(document.frames[0].count() > 1000, "each frame holds a sphere")
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("ViewRow/Center").set_pressed_no_signal(false)
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(PIXELS_PER_VOXEL)
 	)
 	if DisplayServer.get_name() == "headless":
 		step("Then the export benchmark needs a window", func():
@@ -53,13 +54,13 @@ func _cost() -> void:
 		)
 		return
 	await _measure_export("sheet", func():
-		return await exporter.export_sprite_sheet(sheet_path, 0, FRAMES - 1, TILE, 2, false)
+		return await exporter.export_sprite_sheet(sheet_path, 0, FRAMES - 1, 2, false)
 	)
 	await _measure_export("gif", func():
 		return await exporter.export_gif_settings(gif_path, {
 			"first_frame": 0,
 			"last_frame": FRAMES - 1,
-			"tile_size": TILE,
+			"pixels_per_voxel": PIXELS_PER_VOXEL,
 			"view": "front",
 			"views": 1,
 			"center": false,

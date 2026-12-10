@@ -41,27 +41,32 @@ func _bytes_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 	)
 	var path := prefix + "_bytes.png"
-	var error: Error = await exporter.export_sprite_sheet_settings(path, {
+	var request := {
 		"first_frame": 0,
 		"last_frame": 1,
-		"tile_size": 16,
+		"pixels_per_voxel": 4,
 		"view": "front",
 		"views": 1,
 		"orthographic": true,
 		"center": true,
 		"metadata": true,
 		"normal": true,
-	})
+	}
+	var error: Error = await exporter.export_sprite_sheet_settings(path, request)
 	step("Then the normal sheet holds the view-space normal", func():
 		expect(error == OK, "the normal sheet exports")
 		var color := Image.new()
 		var normal := Image.new()
 		expect(color.load(path) == OK and normal.load(exporter.normal_path(path)) == OK, "both sheets load")
-		expect(normal.get_size() == Vector2i(33, 16), "the normal sheet matches the color layout")
-		var pixel := normal.get_pixel(8, 8)
+		var layout: Dictionary = exporter.sprite_layout(request)
+		var tile: Vector2i = layout.tile_size
+		var drawn: Vector2i = layout.rects[0].position
+		var empty: Vector2i = layout.rects[1].position
+		expect(normal.get_size() == layout.size, "the normal sheet matches the color layout")
+		var pixel := normal.get_pixel(drawn.x + tile.x / 2, drawn.y + tile.y / 2)
 		expect(abs(pixel.r8 - 128) <= 2 and abs(pixel.g8 - 128) <= 2, "the front face encodes a flat normal")
 		expect(pixel.b8 >= 250, "the front face points to the viewer")
-		expect(normal.get_pixel(20, 8).a8 == 0, "the empty frame is transparent")
+		expect(normal.get_pixel(empty.x + tile.x / 2, empty.y + tile.y / 2).a8 == 0, "the empty frame is transparent")
 		expect(pixel.a8 == 255, "the drawn face is opaque")
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path.get_basename() + ".json"))
 		expect(data.meta.lve.normal.image == path.get_file().get_basename() + "_normal.png", "the sidecar names the normal sheet")
@@ -83,16 +88,17 @@ func _orientation_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 	)
 	var path := prefix + "_iso.png"
-	var error: Error = await exporter.export_sprite_sheet_settings(path, {
+	var request := {
 		"first_frame": 0,
 		"last_frame": 0,
-		"tile_size": 32,
+		"pixels_per_voxel": 4,
 		"view": "isometric",
 		"views": 1,
 		"orthographic": true,
 		"center": true,
 		"normal": true,
-	})
+	}
+	var error: Error = await exporter.export_sprite_sheet_settings(path, request)
 	step("Then the top face tilts the encoded normal upward", func():
 		expect(error == OK, "the isometric normal sheet exports")
 		var normal := Image.new()
@@ -113,7 +119,7 @@ func _orientation_run() -> void:
 	error = await exporter.export_sprite_sheet_settings(turntable_path, {
 		"first_frame": 0,
 		"last_frame": 0,
-		"tile_size": 32,
+		"pixels_per_voxel": 4,
 		"view": "isometric",
 		"views": 3,
 		"orthographic": true,
@@ -124,8 +130,18 @@ func _orientation_run() -> void:
 		expect(error == OK, "the turntable normal sheet exports")
 		var normal := Image.new()
 		expect(normal.load(exporter.normal_path(turntable_path)) == OK, "the turntable normal sheet loads")
-		var first := normal.get_region(Rect2i(0, 0, 32, 32))
-		var second := normal.get_region(Rect2i(33, 0, 32, 32))
+		var layout: Dictionary = exporter.sprite_layout({
+			"first_frame": 0,
+			"last_frame": 0,
+			"pixels_per_voxel": 4,
+			"view": "isometric",
+			"views": 3,
+			"orthographic": true,
+			"center": true,
+			"normal": true,
+		})
+		var first := normal.get_region(layout.rects[0])
+		var second := normal.get_region(layout.rects[1])
 		expect(first.get_data() != second.get_data(), "the first two views encode different normals")
 	)
 	for file in [path, exporter.normal_path(path), turntable_path, exporter.normal_path(turntable_path)]:
@@ -140,27 +156,32 @@ func _specular_run() -> void:
 		exporter._model_camera.is_orthogonal = true
 	)
 	var path := prefix + "_specular.png"
-	var error: Error = await exporter.export_sprite_sheet_settings(path, {
+	var request := {
 		"first_frame": 0,
 		"last_frame": 1,
-		"tile_size": 16,
+		"pixels_per_voxel": 4,
 		"view": "front",
 		"views": 1,
 		"orthographic": true,
 		"center": true,
 		"metadata": true,
 		"specular": true,
-	})
+	}
+	var error: Error = await exporter.export_sprite_sheet_settings(path, request)
+	var layout: Dictionary = exporter.sprite_layout(request)
+	var tile: Vector2i = layout.tile_size
+	var drawn: Vector2i = layout.rects[0].position
+	var empty: Vector2i = layout.rects[1].position
 	step("Then the specular sheet holds metallic and shininess", func():
 		expect(error == OK, "the specular sheet exports")
 		var color := Image.new()
 		var specular := Image.new()
 		expect(color.load(path) == OK and specular.load(exporter.specular_path(path)) == OK, "the color and specular sheets load")
-		expect(specular.get_size() == Vector2i(33, 16), "the specular sheet matches the color layout")
-		var pixel := specular.get_pixel(8, 8)
+		expect(specular.get_size() == layout.size, "the specular sheet matches the color layout")
+		var pixel := specular.get_pixel(drawn.x + tile.x / 2, drawn.y + tile.y / 2)
 		expect(pixel.r8 >= 250 and pixel.g8 >= 250 and pixel.b8 >= 250, "the metallic mask is white")
 		expect(abs(pixel.a8 - 204) <= 2, "the alpha holds one minus roughness")
-		expect(specular.get_pixel(20, 8).a8 == 0, "the empty frame is transparent")
+		expect(specular.get_pixel(empty.x + tile.x / 2, empty.y + tile.y / 2).a8 == 0, "the empty frame is transparent")
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path.get_basename() + ".json"))
 		expect(data.meta.lve.specular.image == path.get_file().get_basename() + "_specular.png", "the sidecar names the specular sheet")
 		expect(data.meta.lve.specular.color == "metallic", "the sidecar names the metallic channel")
@@ -174,7 +195,7 @@ func _specular_run() -> void:
 	var half_error: Error = await exporter.export_sprite_sheet_settings(half_path, {
 		"first_frame": 0,
 		"last_frame": 1,
-		"tile_size": 16,
+		"pixels_per_voxel": 4,
 		"view": "front",
 		"views": 1,
 		"orthographic": true,
@@ -186,7 +207,7 @@ func _specular_run() -> void:
 	step("Then the specular intensity does not bake into the sheet", func():
 		var half := Image.new()
 		expect(half_error == OK and half.load(exporter.specular_path(half_path)) == OK, "the same-intensity sheet loads")
-		var pixel := half.get_pixel(8, 8)
+		var pixel := half.get_pixel(drawn.x + tile.x / 2, drawn.y + tile.y / 2)
 		expect(pixel.r8 >= 250 and pixel.g8 >= 250 and pixel.b8 >= 250, "the metallic mask stays full")
 		expect(abs(pixel.a8 - 204) <= 2, "the shininess stays unchanged")
 		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(half_path.get_basename() + ".json"))
@@ -196,7 +217,7 @@ func _specular_run() -> void:
 	var off_error: Error = await exporter.export_sprite_sheet_settings(off_path, {
 		"first_frame": 0,
 		"last_frame": 1,
-		"tile_size": 16,
+		"pixels_per_voxel": 4,
 		"view": "front",
 		"views": 1,
 		"orthographic": true,
@@ -263,7 +284,7 @@ func _light_run() -> void:
 	step("Given a visible sheet preview", func():
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color(0.2, 0.2, 0.2)))
 		State.frames_changed.emit()
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._light_button.button_pressed = true
 	)
@@ -323,7 +344,9 @@ func _light_run() -> void:
 		expect(preview.texture == exporter._preview_maps_texture, "the preview shows both maps")
 		expect(preview.texture.get_width() == exporter._preview_normal_texture.get_width() * 2 + 1, "the maps sit side by side")
 		expect(preview.material == null and not preview._light.enabled, "the maps view stays unshaded")
-		expect(preview.texture.get_image().get_pixel(16, 16).b8 > 200, "the maps view holds the normal sheet")
+		var normal_size: Vector2i = exporter._preview_normal_texture.get_size()
+		var centre := Vector2i(normal_size.x / 2, normal_size.y / 2)
+		expect(preview.texture.get_image().get_pixel(centre.x, centre.y).b8 > 200, "the maps view holds the normal sheet")
 	)
 	step("When the user returns to the color sheet", func():
 		exporter._maps_button.button_pressed = false
@@ -367,8 +390,18 @@ func _specular_light_run() -> void:
 	step("Given a metallic voxel and a visible sheet preview", func():
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color(0.2, 0.2, 0.2), Color.BLACK, 1.0, 0.8))
 		State.frames_changed.emit()
-		exporter._model_scene.get_node("%Shaded").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").set_value_no_signal(32)
+		exporter._model_scene.set_lighting_settings({
+			"basis": Basis.IDENTITY,
+			"color": Color(1, 1, 1),
+			"energy": 1.0,
+			"ambient_color": Color(0, 0, 0),
+			"ambient_energy": 1.0,
+			"shadows": false,
+			"shaded": false,
+			"view_locked": false,
+			})
+		exporter._sheet_settings_changed()
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 		exporter._light_button.button_pressed = true
 	)
@@ -421,7 +454,9 @@ func _specular_light_run() -> void:
 		var center := preview.get_global_rect().get_center()
 		var full_luminance := specular_lit.get_pixelv(Vector2i(center)).get_luminance()
 		var dim_luminance := dim_lit.get_pixelv(Vector2i(center)).get_luminance()
-		var pixel: Color = exporter._preview_specular_texture.get_image().get_pixel(16, 16)
+		var normal_size: Vector2i = exporter._preview_specular_texture.get_size()
+		var tile_centre := Vector2i(normal_size.x / 2, normal_size.y / 2)
+		var pixel: Color = exporter._preview_specular_texture.get_image().get_pixel(tile_centre.x, tile_centre.y)
 		var intensity: Variant = preview._light_material.get_shader_parameter("specular_intensity") if preview._light_material is ShaderMaterial else null
 		expect(is_equal_approx(float(intensity), 0.5), "the light shader receives the intensity")
 		expect(pixel.r8 >= 250, "the specular sheet stays neutral")
@@ -433,11 +468,13 @@ func _specular_light_run() -> void:
 	)
 	step("Then the map view shows both neutral sheets", func():
 		var normal_width: int = exporter._preview_normal_texture.get_width()
+		var normal_height: int = exporter._preview_normal_texture.get_height()
+		var tile_centre := Vector2i(normal_width / 2, normal_height / 2)
 		var image: Image = preview.texture.get_image()
 		expect(preview.texture == exporter._preview_maps_texture, "the preview shows both maps")
 		expect(preview.material == null and not preview._light.enabled, "the maps view stays unshaded")
-		expect(image.get_pixel(16, 16).b8 > 200, "the maps view holds the normal sheet")
-		expect(image.get_pixel(normal_width + 1 + 16, 16).r8 >= 250, "the maps view holds the neutral specular sheet")
+		expect(image.get_pixel(tile_centre.x, tile_centre.y).b8 > 200, "the maps view holds the normal sheet")
+		expect(image.get_pixel(normal_width + 1 + tile_centre.x, tile_centre.y).r8 >= 250, "the maps view holds the neutral specular sheet")
 	)
 	step("When the user returns to the color sheet", func():
 		exporter._maps_button.button_pressed = false

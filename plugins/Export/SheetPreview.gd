@@ -78,7 +78,7 @@ func fit() -> void:
 	_pan = Vector2.ZERO
 	if texture:
 		var image_size := _source_size()
-		_zoom = maxf(1.0, minf(size.x / image_size.x, size.y / image_size.y) * 100.0)
+		_zoom = _snap_zoom_to_fit(minf(size.x / image_size.x, size.y / image_size.y) * 100.0)
 		zoom_changed.emit(_zoom)
 	queue_redraw()
 
@@ -161,13 +161,28 @@ func _update_light() -> void:
 
 func set_zoom_percent(percent: float) -> void:
 	_fitted = false
-	_zoom = clampf(percent, 1.0, 100000.0)
+	_zoom = _snap_zoom(percent)
 	zoom_changed.emit(_zoom)
 	queue_redraw()
 
 
 func zoom(factor: float) -> void:
-	set_zoom_percent(_zoom * factor)
+	var next := _snap_zoom(_zoom * factor)
+	if is_equal_approx(next, _zoom):
+		next = _snap_zoom(_zoom * (2.0 if factor > 1.0 else 0.5))
+	set_zoom_percent(next)
+
+
+static func _snap_zoom(percent: float) -> float:
+	if percent >= 100.0:
+		return 100.0 * maxf(1.0, roundf(percent / 100.0))
+	return 100.0 / maxf(1.0, roundf(100.0 / maxf(percent, 0.0001)))
+
+
+static func _snap_zoom_to_fit(percent: float) -> float:
+	if percent >= 100.0:
+		return 100.0 * maxf(1.0, floorf(percent / 100.0))
+	return 100.0 / maxf(1.0, ceilf(100.0 / maxf(percent, 0.0001)))
 
 
 func _draw() -> void:

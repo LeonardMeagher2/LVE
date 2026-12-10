@@ -77,6 +77,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 | `get_faces` | Read face materials in a box as `[x, y, z, face, material_index]` records with a materials table. Omit min and max to use the frame bounds |
 | `screenshot` | Save a PNG of one frame, a view contact sheet, or a frame storyboard and return its absolute path. Set the view, lighting, shading, wireframe, and `inline` options |
 | `model_sheet` | Render the standard seven-view model sheet for one frame: front, back, left, right, top, bottom, and isometric. Uses the same options as `screenshot` |
+| `sprite_check` | Measure a PNG sprite sheet on disk and return its readability numbers. It accepts an absolute or `res://` path |
 | `new_document` | Open an empty document in a new tab |
 | `save_document` | Save the current document as `.lve` or `.lve.png` at an absolute path. Omit `path` to save the open document. A path writes a copy unless `copy` is false. A missing folder is created |
 | `open_document` | Open a saved `.lve` or `.lve.png` document at an absolute path in a new tab |
@@ -111,7 +112,7 @@ A client reads a resource with `resources/list` and `resources/read`. The initia
 
 The tools use integer cell coordinates. Cell `c` covers `[c - 0.5, c + 0.5]`. Y is up.
 
-An omitted `frame` means the current frame. An omitted `tag` means the active tag. Every path is an absolute file system path. The server refuses a relative path and a Godot `user://` or `res://` path, because the client names a location the server cannot resolve on its own. The server creates a missing folder before a save or an export.
+An omitted `frame` means the current frame. An omitted `tag` means the active tag. Every path is an absolute file system path. The server refuses a relative path and a Godot `user://` or `res://` path, because the client names a location the server cannot resolve on its own. `sprite_check` also accepts a `res://` path. The server creates a missing folder before a save or an export.
 
 Each tool description ends with the guide topic for its workflow. The topic holds the rules that do not fit in a call.
 
@@ -122,12 +123,14 @@ Each tool description ends with the guide topic for its workflow. The topic hold
 `set_workspace` replaces one or more sections. An omitted section keeps its value. Read the workspace first, change the fields you need, and pass the sections back. The tool accepts these shapes:
 
 - `camera`: `yaw`, `pitch`, `distance`, `initial_distance`, `target` as `[x, y, z]`, and `fov` in degrees. Angles are radians. The editor uses 10 to 135 degrees. An export camera also accepts `orthographic`.
-- `lighting`: `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, `shaded`, `view_locked`, and `view_basis`. A basis is three vectors: x, y, then z.
+- `lighting`: `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, `shaded`, `view_locked`, and `view_basis`. A basis is three vectors: x, y, then z. The view lock stores the light direction relative to the camera.
 - `view`: `grid`, `wireframe`, `orthographic`, and `view_mode`.
-- `export`: the export tab settings. It holds `view`, `frame_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, `lighting`, and `camera`.
+- `export`: the export tab settings. It holds `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `dither_strength`, `palette`, `palette_size`, `views`, `turntable`, `metadata`, `normal`, `specular`, `center`, `sprite_center`, `model_tag`, `sheet_tag`, `lighting`, and `camera`. The legacy `frame_size` is accepted and ignored.
 - `playing`: a boolean. A saved document with `playing` true runs its active tag when it opens.
 
-An export `lighting` entry must be complete. It needs `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`. The document stores each editor strength in the color alpha. Write `energy` and `ambient_energy` instead of an alpha value.
+The editor light and the export light are separate. `lighting` edits the editor light. `export.lighting` edits the export light. The sprite and the model preview use the export light. When `export.lighting` is empty, they use the export tab preview light. The document stores each editor strength in the color alpha.
+
+An export `lighting` entry must be complete. It needs `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`. It also accepts `view_locked` and `view_basis`. Write `energy` and `ambient_energy` instead of an alpha value.
 
 The active editor applies the change to the viewport and the export tab. It applies the camera and view before the lighting, so a view-locked light keeps the requested values.
 
@@ -241,17 +244,25 @@ The server logs one line per tool call with its response bytes in `user://mcp_se
 
 ## Export
 
-`get_export_settings` reads the values the export tab uses now: the sheet view, the tile size, the tag, the normal and specular sheet choices, and the model options.
+`get_export_settings` reads the values the export tab uses now: the sheet view, the pixels per voxel, the derived tile, the tag, the normal and specular sheet choices, and the model options. It also returns the shade and palette settings.
 
-`export_model` writes a `.glb` or `.gltf` file. It accepts `center`, `tag`, `smooth_normals`, `textured`, and `unlit`. Set `textured` true to bake the full chart atlas. The default is one atlas texel per material with split geometry. It exports lit materials by default. `export_sprite_sheet` writes a PNG and optional Aseprite JSON metadata. It accepts `first_frame`, `last_frame`, `tag`, `tile_size`, `view`, `views`, `orthographic`, `center`, `metadata`, `normal`, and `specular`. `export_gif` writes an animated GIF that loops forever and uses each frame delay. It accepts `first_frame`, `last_frame`, `tag`, `tile_size`, `view`, `views`, `orthographic`, and `center`. `tag` is a tag index, and -1 uses `first_frame` and `last_frame`. `views` is the number of turntable views per frame, so 8 views over 4 frames gives 32 tiles. The sprite projection defaults to the export camera. Omit `path` on any export tool to write beside the document. An unsaved document exports to the user directory. `get_export_settings` returns the default document, model, and sprite paths.
+`export_model` writes a `.glb` or `.gltf` file. It accepts `center`, `tag`, `smooth_normals`, `textured`, and `unlit`. Set `textured` true to bake the full chart atlas. The default is one atlas texel per material with split geometry. It exports lit materials by default. `export_sprite_sheet` writes a PNG and optional Aseprite JSON metadata. It accepts `first_frame`, `last_frame`, `tag`, `pixels_per_voxel`, `view`, `views`, `orthographic`, `center`, `metadata`, `normal`, `specular`, `pixel_art`, `ramp_steps`, `dither`, `dither_strength`, `palette`, and `palette_size`. `export_gif` writes an animated GIF that loops forever and uses each frame delay. It accepts the same keys without the map and metadata keys. `tag` is a tag index, and -1 uses `first_frame` and `last_frame`. `views` is the number of turntable views per frame, so 8 views over 4 frames gives 32 tiles. The sprite projection defaults to the export camera. Omit `path` on any export tool to write beside the document. An unsaved document exports to the user directory. `get_export_settings` returns the default document, model, and sprite paths.
 
-Set `normal` true to write a normal sheet beside the color sheet. The file is `<name>_normal.png`. It uses the same tile grid as the color sheet. The RGB channels hold the view-space normal in the +x, +y, +z convention. Alpha is 1 on a drawn pixel and 0 on an empty pixel. The sidecar names the file under `meta.lve.normal`.
+`pixels_per_voxel` is a whole number from 1 to 16. The tile follows from the projected content and one pixel of padding. One `k` and one anchor apply to the whole sheet, so animation frames keep a constant scale. A tile above 2048 pixels returns an error, for both the sheet and the GIF. The export replies and the export settings report the tile as `[width, height]`. `center` gives every view that one anchor, so a turntable holds the model in place. Off, each view centres its own content box and the model moves between views. The export tab shares the same choice as `sprite_center`.
+
+`pixel_art` true quantises the shading into `ramp_steps` steps. False uses smooth shading. `dither_strength` blends the Bayer threshold from zero to one. Zero rounds to the nearest step. One uses the full four-by-four pattern. The `dither` flag is true when stepped shading is on and the strength is above zero. `palette` true quantises the sheet to the document palette, up to `palette_size` colors. All of these default to the export tab value.
+
+The sprite and the model preview use the export light. They read `State.document.export_settings.lighting` at render time. When that light is empty, they use the export tab preview light. The sprite takes the stored light direction. When the export light is locked, the first tile uses the stored direction and each later turntable tile uses the direction turned by the view angle. The light then stays at the same screen position, so the model appears to rotate. When the light is not locked, every tile uses the stored direction, so the light sweeps across the turning model. When the export light has shadows on, the sprite casts hard sampled shadows. A lit face casts one ray toward the light. An opaque cell sets the level to zero and adds no specular, so only the ambient term remains. A transparent cell passes the ray. The specular highlight uses the material metallic and roughness. A rough surface keeps only a small, wide highlight, so the default material stays close to its plain shade.
+
+Every view uses a CPU voxel sample. The axis views are parallel projections on an integer pixel grid. The isometric view uses the two-to-one pixel projection. Only a 90 degree turntable turn keeps the grid exact. The map sheets and the GIF also work headless.
+
+Set `normal` true to write a normal sheet beside the color sheet. The file is `<name>_normal.png`. It uses the same tile grid as the color sheet. The RGB channels hold the view-space normal in the +x, +y, +z convention. Alpha is 1 on a sampled face and 0 on an empty pixel. The sidecar names the file under `meta.lve.normal`.
 
 Set `specular` true to write a specular sheet. The file is `<name>_specular.png`. The RGB channels hold the metallic mask. The alpha channel holds shininess, which is `1 - roughness`. Set the `CanvasTexture.specular_shininess` value below 1 to enable the map. The sidecar names the file under `meta.lve.specular`. The color sheet keeps the baked lighting. In the editor, the Light toggle enables both the normal and specular sheets. The Specular value button changes only the preview light strength. `get_export_settings` reports that preview value as `specular_intensity`. The exported sheet keeps the full mask. A GIF holds color frames only.
 
 Pass a key only when the call needs a value that differs from the export tab. The call does not change the document or the saved export settings. Every export tool returns the resolved path and the resolved values.
 
-The sheet and the GIF need a visible editor window. A headless run returns an unavailable error.
+`sprite_check` measures a rendered sheet so an agent can judge it. It accepts `path` as an absolute path or a `res://` path. The image must be at most 4096 pixels on each edge. A larger image returns an error. A 4096 pixel image takes about 30 seconds. The reply holds `file`, `size` as `WxH`, and the measured numbers. `opaque` is the count of pixels with alpha 128 or above. `unique` is the count of distinct opaque colors. Alpha is not part of the colour comparison. `isolated`, `largest`, `flat`, and `dark` are shares of the opaque pixels. Each share is a percentage with one decimal place, for example `0.4%`. `isolated` counts a pixel with no neighbor of the same color. `largest` is the biggest connected region of one color. `flat` counts a pixel with little shading variation around it. A flat pixel sits within 0.04 luma of its 9 by 9 neighborhood. `dark` counts a pixel below the dark luma limit. A dark pixel is below 0.135 luma. A missing or unreadable file returns an error result.
 
 ## Editing rules
 

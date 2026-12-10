@@ -185,19 +185,30 @@ Workspace changes do not mark the document as edited.
 
 Export settings support these keys.
 
-- `view`, `automatic_size`, and `frame_size`
+- `view`, `pixels_per_voxel`, `pixel_art`, `ramp_steps`, `dither`, `dither_strength`, `palette`, and `palette_size`
 - `turntable`, `views`, `metadata`, `normal`, `specular`, `specular_intensity`, `center`, and `textured`
 - `model_tag` and `sheet_tag`, with `-1` for all tags
 - `lighting` and `camera`
 
-Older files can also hold `sprite_ortho`, `unlit`, and `ao`.
-The editor accepts these keys and ignores them.
+Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, `ao`, `outline`, `outline_color`, and `seam`.
+The editor ignores these keys.
+The editor type-checks all of them except `ao`.
+A wrongly typed legacy value rejects the export block, and the file does not open.
+A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
+The `center` and `sprite_center` choices centre every turntable view on one sheet anchor. Off, each view centres its own content box.
 `normal` writes an aligned normal sheet with the sprite sheet.
+`dither_strength` sets the Bayer dithering strength from zero to one.
+Zero rounds to the nearest ramp step.
+One uses the full four-by-four pattern.
+The old `dither` flag is true when stepped shading is on and `dither_strength` is above zero.
 `specular` writes an aligned specular sheet. Its red, green, and blue channels hold metallic. Its alpha holds `1 - roughness`. `specular_intensity` is a preview value. It is not baked into the sheet. The color sheet keeps the baked lighting.
 
 Export lighting requires `basis`, `color`, `energy`, `ambient_color`, `ambient_energy`, `shadows`, and `shaded`.
-It also supports `view_locked` and `view_basis`.
+It also supports `view_locked` and `view_basis`. The lock stores the light direction relative to the preview camera.
+The sprite and the model preview use the export light.
+A locked sprite light turns with each turntable view. An unlocked sprite light keeps one world direction.
+Shadows affect the sampled sprite and the renderer. The sprite casts hard sampled shadows when the export light has shadows on.
 Export camera settings support `yaw`, `pitch`, `distance`, `initial_distance`, `target`, `orthographic`, and `fov`.
 Settings dictionaries can be empty when the document uses defaults.
 If export lighting exists, its required fields must be present.

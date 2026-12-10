@@ -35,6 +35,7 @@ const FAR_MARGIN := 2.0
 const MIN_VIEW_VOXELS := 8.0
 const FAR_ZOOM_FACTOR := 2.0
 const FRAME_MARGIN := 1.25
+const MIN_FIT_SPAN := 16.0
 const MIN_FOV := 10.0
 const MAX_FOV := 135.0
 const DEFAULT_FOV := 45.0
@@ -58,7 +59,6 @@ func _ready() -> void:
 
 func configure() -> void:
 	var bounds: AABB = bounds_provider.call() if bounds_provider.is_valid() else State.document.bounds()
-	var fit_span := maxf(bounds.size.length(), 16.0) * FRAME_MARGIN
 	var pose: Dictionary = State.document.edit_camera if stores_document_pose else {}
 	_restoring_pose = true
 	if pose.is_empty() and State.document.reset_workspace:
@@ -67,7 +67,7 @@ func configure() -> void:
 		fov = DEFAULT_FOV
 	elif not pose.is_empty():
 		fov = clampf(float(pose.get("fov", DEFAULT_FOV)), MIN_FOV, MAX_FOV)
-	_init_dist = _fit_distance(fit_span)
+	_init_dist = fit_bounds(bounds, fov)
 	if pose.is_empty():
 		_dist = _init_dist
 		_target = bounds.get_center()
@@ -100,7 +100,7 @@ func _save_pose() -> void:
 
 func center_on(box: AABB) -> void:
 	_target = box.get_center()
-	_dist = _fit_distance(maxf(box.size.length(), 16.0) * FRAME_MARGIN)
+	_dist = fit_bounds(box, fov)
 	_far_distance = maxf(max_distance(), _dist)
 	_update()
 	zoom_changed.emit(zoom_percent())
@@ -166,12 +166,20 @@ func max_distance() -> float:
 	var bounds := _framed_bounds()
 	var fit := _init_dist
 	if bounds.has_surface():
-		fit = maxf(_init_dist, _fit_distance(maxf(bounds.size.length(), 16.0) * FRAME_MARGIN))
+		fit = maxf(_init_dist, fit_bounds(bounds, fov))
 	return fit * FAR_ZOOM_FACTOR
 
 
-func _fit_distance(span: float) -> float:
+static func fit_distance(span: float, fov: float) -> float:
 	return span * tan(deg_to_rad(DEFAULT_FOV) * 0.5) / maxf(tan(deg_to_rad(fov) * 0.5), 0.0001)
+
+
+static func frame_span(bounds: AABB) -> float:
+	return maxf(bounds.size.length(), MIN_FIT_SPAN) * FRAME_MARGIN
+
+
+static func fit_bounds(bounds: AABB, fov: float) -> float:
+	return maxf(fit_distance(frame_span(bounds), fov), bounds.size.length() * 0.5 + NEAR_MARGIN)
 
 
 func field_of_view() -> float:
@@ -327,7 +335,17 @@ func _update() -> void:
 		projection = Camera3D.PROJECTION_PERSPECTIVE
 		var bounds := _framed_bounds()
 		var max_radius := maxf(bounds.size.length() * 0.5, 1.0)
-		position = _target + direction * _dist
-		far = maxf(4000.0, _dist + max_radius * 2.0)
+		var camera_distance := maxf(_dist, nearest_content(direction))
+		position = _target + direction * camera_distance
+		far = maxf(4000.0, camera_distance + max_radius * 2.0)
 		look_at(_target, Vector3.UP)
 	view_changed.emit()
+
+
+func nearest_content(direction: Vector3) -> float:
+	var box := _framed_bounds()
+	if not box.has_surface():
+		return 0.0
+	var forward := -direction
+	var nearest := (box.get_support(-forward) - _target).dot(forward)
+	return -nearest + NEAR_MARGIN

@@ -167,7 +167,7 @@ func _render_frame(frame: VoxelFrame, revision: int) -> ImageTexture:
 	if revision != _preview_revision or not is_inside_tree():
 		return null
 	VoxelImageRenderer.frame_camera(_preview_camera, frame.get_bounds(), -45.0, 45.0, true)
-	VoxelImageRenderer.apply_directional_shadow(_preview_light, _preview_camera)
+	VoxelImageRenderer.apply_directional_shadow(_preview_light, _preview_camera, frame.get_bounds())
 	for draw in 2:
 		if revision != _preview_revision or not is_inside_tree():
 			return null

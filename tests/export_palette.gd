@@ -8,6 +8,59 @@ func _ready() -> void:
 	test("the export palette maps colors to the nearest entry", _nearest_run, "palette_nearest")
 	test("the export palette stops at its color limit", _limit_run, "palette_limit")
 	test("the export palette adapts to an image", _adaptive_run, "palette_adaptive")
+	test("the export palette picks the Oklab nearest entry", _oklab_run, "oklab_nearest")
+	test("the export palette pairs two close entries for dithering", _pair_run, "snap_pair")
+	test("the Bayer matrix stays inside one unit", _bayer_run, "bayer_range")
+
+
+func _oklab_run() -> void:
+	step("Given a teal-green entry and a yellow-green entry", func():
+		var palette = EXPORT_PALETTE.new(PackedColorArray([Color8(0, 200, 80), Color8(120, 255, 0)]))
+		var query := Vector3(0, 255, 80)
+		var teal := Vector3(0, 200, 80)
+		var yellow := Vector3(120, 255, 0)
+		expect((query - teal).length() < (query - yellow).length(), "the byte distance prefers the teal-green entry")
+		expect(EXPORT_PALETTE.oklab_distance(EXPORT_PALETTE.oklab_of_bytes(0, 255, 80), EXPORT_PALETTE.oklab_of_bytes(120, 255, 0)) < EXPORT_PALETTE.oklab_distance(EXPORT_PALETTE.oklab_of_bytes(0, 255, 80), EXPORT_PALETTE.oklab_of_bytes(0, 200, 80)), "the Oklab distance prefers the yellow-green entry")
+		var index := palette.nearest(EXPORT_PALETTE.pack(Color8(0, 255, 80)))
+		expect(index == 2, "the query maps to the yellow-green entry")
+		expect(palette.packed_at(index) == EXPORT_PALETTE.pack(Color8(120, 255, 0)), "the yellow-green entry holds the query color")
+	)
+
+
+func _pair_run() -> void:
+	step("Given a black and a white entry", func():
+		var palette = EXPORT_PALETTE.new(PackedColorArray([Color.BLACK, Color.WHITE]))
+		var pair: Array = palette.nearest_pair(EXPORT_PALETTE.pack(Color8(128, 128, 128)))
+		expect(EXPORT_PALETTE.oklab_distance(EXPORT_PALETTE.oklab_of_bytes(0, 0, 0), EXPORT_PALETTE.oklab_of_bytes(255, 255, 255)) > EXPORT_PALETTE.MAX_DITHER_DIST, "black and white are farther apart than the dither limit")
+		expect(int(pair[0]) == 2, "the mid grey maps to white")
+		expect(int(pair[1]) == int(pair[0]), "two distant entries do not pair")
+		expect(float(pair[2]) == 0.0, "a distant pair holds no fraction")
+	)
+	step("Given two close steps of one grey ramp", func():
+		var palette = EXPORT_PALETTE.new(PackedColorArray([Color8(96, 96, 96), Color8(128, 128, 128)]))
+		var pair: Array = palette.nearest_pair(EXPORT_PALETTE.pack(Color8(112, 112, 112)))
+		expect(int(pair[0]) == 2 and int(pair[1]) == 1, "the close steps form a pair in distance order")
+		expect(float(pair[2]) > 0.0 and float(pair[2]) < 1.0, "the fraction lies between the two steps")
+		expect(palette.packed_at(int(pair[0])) == EXPORT_PALETTE.pack(Color8(128, 128, 128)), "the nearer step holds the first index")
+	)
+
+
+func _bayer_run() -> void:
+	step("Given the four by four Bayer matrix", func():
+		var low := 1.0
+		var high := 0.0
+		var inside := true
+		for y in 4:
+			for x in 4:
+				var value := EXPORT_PALETTE.bayer(x, y)
+				inside = inside and value >= 0.0 and value <= 1.0
+				low = minf(low, value)
+				high = maxf(high, value)
+		expect(inside, "every cell stays inside zero and one")
+		expect(low < 0.25, "the lowest cell lies under a quarter")
+		expect(high > 0.75, "the highest cell lies over three quarters")
+		expect(EXPORT_PALETTE.bayer(0, 0) == EXPORT_PALETTE.bayer(4, 4), "the matrix repeats every four cells")
+	)
 
 
 func _nearest_run() -> void:

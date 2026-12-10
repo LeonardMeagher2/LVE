@@ -1,6 +1,7 @@
 extends "res://tests/test.gd"
 
 var exporter: Node
+var _editor_color: Color
 var tabs: TabContainer
 var original_camera: Transform3D
 var original_selection: Dictionary
@@ -21,6 +22,11 @@ func _ready() -> void:
 	test("Export preview playback survives a frame rebuild", _preview_rebuild, "preview_rebuild")
 	test("the tile fit clears transparent colors", _transparent_fit, "transparent_fit")
 	test("one turntable view stops at two", _views_floor, "views_floor")
+	test("the preview keeps the authored pixels per voxel", _preview_scale, "preview_scale")
+	test("the dither value button saves and restores the strength", _dither_button, "dither_button")
+	test("the export preview has the environment controls", _environment_controls_present, "environment_controls_present")
+	test("the export preview uses the export light", _preview_export_light, "preview_export_light")
+	test("the status text and the export guard use the written tile", _tile_report, "tile_report")
 
 
 func _run() -> void:
@@ -272,16 +278,16 @@ func _run() -> void:
 
 func _preview_behavior() -> void:
 	step("When the user changes the sheet layout several times", func():
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = false
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 64
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = false
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 8
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 4
 		exporter._sheet_settings.get_node("ViewRow/View").select(2)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(2)
 	)
 	await _wait_preview()
 	step("Then the live preview uses the latest settings", func():
-		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(65, 32), "the live preview separates the two sprites with one pixel")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(21, 6), "the live preview holds the two front tiles and their gap")
 	)
 	step("When the user changes only the model tag", func():
 		saved_revision = exporter._preview_revision
@@ -300,11 +306,11 @@ func _preview_behavior() -> void:
 	)
 	await get_tree().process_frame
 	step("When the user resets a manually changed sprite size", func():
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 99
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 16
 		exporter._model_camera.is_orthogonal = true
 		exporter._sheet_settings.get_node("SizeRow/Reset").pressed.emit()
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 2, "Reset calculates the front-view size from the voxel bounds")
-		exporter._sheet_settings.get_node("SizeRow/Size").value = 32
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 2, "Reset restores two pixels per voxel")
+		exporter._sheet_settings.get_node("SizeRow/Pixels").value = 8
 	)
 	await _wait_preview()
 	step("When the user changes the camera projection for a fixed view", func():
@@ -313,7 +319,7 @@ func _preview_behavior() -> void:
 	)
 	step("Then the sheet preview schedules a render and keeps the manual size", func():
 		expect(exporter._preview_revision > saved_revision, "the projection change schedules a new preview")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 32, "the projection change keeps the manual frame size")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 8, "the projection change keeps the pixels per voxel")
 		exporter._model_camera.is_orthogonal = not exporter._model_camera.is_orthogonal
 	)
 	step("When the user changes the export field of view", func():
@@ -335,20 +341,23 @@ func _preview_behavior() -> void:
 		motion.relative = Vector2(12, 8)
 		exporter._controls.get_node("Preview")._gui_input(motion)
 		expect(exporter._controls.get_node("Preview")._pan == Vector2(12, 8), "the sheet pan button enables left-drag panning")
-		exporter._controls.get_node("ControlBar/ZoomSlider").value = 150
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "the zoom slider changes the sheet magnification")
+		exporter._controls.get_node("ControlBar/ZoomSlider").value = 200
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "the zoom slider changes the sheet magnification")
 		exporter._controls.get_node("ControlBar/CenterBtn").pressed.emit()
 		expect(exporter._controls.get_node("Preview")._pan == Vector2.ZERO, "the center button restores the sheet position")
-		exporter._controls.get_node("ControlBar/ZoomSlider").value = 150
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "the zoom slider changes the sheet magnification")
+		exporter._controls.get_node("ControlBar/ZoomSlider").value = 200
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "the zoom slider changes the sheet magnification")
 		exporter._controls.get_node("Preview")._gui_input(motion)
 		var view: OptionButton = exporter._sheet_settings.get_node("ViewRow/View")
 		view.select(2)
 		view.item_selected.emit(2)
-		expect(exporter._controls.get_node("Preview")._zoom == 150, "a property change keeps the sheet zoom")
+		expect(exporter._controls.get_node("Preview")._zoom == 200, "a property change keeps the sheet zoom")
 		expect(exporter._controls.get_node("Preview")._pan == Vector2(12, 8), "a property change keeps the sheet pan")
 	)
-	error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 32, 2, false)
+	var sheet_settings: Dictionary = exporter.current_export_settings().sprite
+	error = await exporter.export_sprite_sheet_settings(SHEET_PATH, sheet_settings)
+	exporter._preview_image = null
+	await _wait_preview()
 	for _frame in 120:
 		if exporter._preview_image != null:
 			break
@@ -362,8 +371,8 @@ func _preview_behavior() -> void:
 		expect(error == OK and image.get_data() == exporter._preview_image.get_data(), "preview and export contain the same PNG pixels")
 		expect(not FileAccess.file_exists(SHEET_PATH.get_basename() + ".json"), "PNG-only export creates no JSON sidecar")
 	)
-	var default_range_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, -1, 32, 2, false)
-	var bad_view_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 32, 99, false)
+	var default_range_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, -1, 2, false)
+	var bad_view_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 99, false)
 	step("Then the export arguments keep their defaults and limits", func():
 		expect(default_range_error == OK, "a negative last frame exports to the last frame")
 		expect(bad_view_error == ERR_INVALID_PARAMETER, "an unknown view index is refused")
@@ -385,23 +394,27 @@ func _preview_behavior() -> void:
 	await _wait_preview()
 	step("Then the sheet preview follows the shared camera controls", func():
 		expect(exporter._preview_image != null, "the shared preview view renders a sheet")
-		expect(exporter._sheet_settings.get_node("SizeRow/Size").value == 32, "camera changes retain the explicit thirty-two-pixel frame size")
+		expect(exporter._sheet_settings.get_node("SizeRow/Pixels").value == 8, "camera changes retain the pixels per voxel")
 		expect(camera_rig().transform == original_camera, "the preview camera controls leave the editor camera in place")
 		expect(main.get_node("%Viewport").get_node("ControlBar/PanToggle").button_pressed, "preview camera modes preserve the editor camera mode")
 	)
 	step("When the user changes turntable settings during a preview render", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").value = 4
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").button_pressed = true
+		exporter._sheet_settings.get_node("ViewRow/Views").value = 4
+		exporter._sheet_settings.get_node("ViewRow/Turntable").button_pressed = true
 	)
 	while not exporter._preview_running:
 		await get_tree().process_frame
 	step("When the user changes the turntable to eight views", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").value = 8
+		exporter._sheet_settings.get_node("ViewRow/Views").value = 8
 	)
 	await _wait_preview()
+	for _frame in 120:
+		if exporter._preview_image != null:
+			break
+		await get_tree().process_frame
 	step("Then the live turntable uses only the latest view count", func():
-		expect(exporter._preview_image.get_size() == Vector2i(131, 131), "the preview arranges every view with one-pixel gaps")
-		expect(exporter._preview_viewport == null, "the completed preview releases its temporary viewport")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(83, 83), "the preview arranges every view with one-pixel gaps")
+		expect(exporter._preview_viewport == null, "the completed preview holds no temporary viewport")
 	)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(_dir() + "/Workspace.png")
@@ -433,13 +446,12 @@ func _shading_swap() -> void:
 		State.frames_changed.emit()
 		State.document_changed.emit()
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
 	)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	step("When the environment is unshaded and the model rebuilds", func():
-		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
-		settings.shaded = false
-		exporter._model_scene.set_lighting_settings(settings)
+	step("When the export panel turns shading off and the model rebuilds", func():
+		exporter._model_scene.get_node("%Shaded").button_pressed = false
 		State.frames_changed.emit()
 	)
 	await _wait_model_swap()
@@ -447,10 +459,8 @@ func _shading_swap() -> void:
 		expect(exporter._model_renderer.unshaded, "the visible preview renderer draws unshaded")
 		expect(exporter._model_back_renderer.unshaded, "the hidden preview renderer draws unshaded")
 	)
-	step("When the environment is shaded again and the model rebuilds", func():
-		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
-		settings.shaded = true
-		exporter._model_scene.set_lighting_settings(settings)
+	step("When the export panel turns shading on and the model rebuilds", func():
+		exporter._model_scene.get_node("%Shaded").button_pressed = true
 		State.frames_changed.emit()
 	)
 	await _wait_model_swap()
@@ -498,27 +508,164 @@ func _wait_model_swap() -> void:
 
 
 func _transparent_fit() -> void:
-	step("Given an image with white transparent pixels and one red pixel", func():
+	step("Given an empty frame and a front view", func():
 		exporter = plugin("ExportPlugin")
-		var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
-		image.fill(Color(1.0, 1.0, 1.0, 0.0))
-		image.set_pixel(1, 1, Color.RED)
-		var entry := {"used": Rect2i(0, 0, 4, 4), "image": image}
-		var entries: Array[Dictionary] = [entry]
-		var tiles: Array[Image] = exporter._fit_frames(entries, Rect2i(0, 0, 4, 4), Vector2i(4, 4))
-		var tile: Image = tiles[0]
-		var transparent := 0
-		var opaque := 0
-		for y in 4:
-			for x in 4:
-				var pixel := tile.get_pixel(x, y)
-				if pixel.a == 0.0:
-					transparent += 1
-					expect(pixel.r == 0.0 and pixel.g == 0.0 and pixel.b == 0.0, "a transparent pixel is black")
-				else:
-					opaque += 1
-		expect(transparent == 15, "the tile keeps fifteen empty pixels")
-		expect(opaque == 1, "the tile keeps one opaque pixel")
+		State.document = VoxelDocument.new()
+		State.frames_changed.emit()
+	)
+	var path := "user://voxel_workspace_empty.png"
+	var error: Error = await exporter.export_sprite_sheet(path, 0, 0, 2, false)
+	step("Then an empty sprite keeps transparent black pixels", func():
+		expect(error == OK, "the empty sheet exports")
+		var image := Image.new()
+		expect(image.load(path) == OK, "the empty sheet loads")
+		var clean := true
+		for y in image.get_height():
+			for x in image.get_width():
+				var pixel := image.get_pixel(x, y)
+				clean = clean and pixel.a == 0.0 and pixel.r == 0.0 and pixel.g == 0.0 and pixel.b == 0.0
+		expect(clean, "every empty pixel is transparent black")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	)
+
+
+func _preview_scale() -> void:
+	step("Given a large sparse model and an eight-pixel scale", func():
+		exporter = plugin("ExportPlugin")
+		State.document = VoxelDocument.new()
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
+		State.document.set_cell(0, Vector3i(60, 100, 60), VoxelFrame.material(Color.BLUE))
+		State.frames_changed.emit()
+		State.document_changed.emit()
+		exporter._sheet_settings.get_node("ViewRow/View").select(1)
+		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+	)
+	await _wait_preview()
+	for _frame in 240:
+		if exporter._preview_image != null:
+			break
+		await get_tree().process_frame
+	step("Then the preview tile follows the export tile", func():
+		var preview_tile: Vector2i = exporter._preview_layout.get("tile_size", Vector2i.ZERO)
+		var export_plan: Dictionary = exporter._sprite_plan("isometric", 1, exporter._sprite_frames(), exporter._sprite_settings())
+		var export_tile: Vector2i = export_plan.tile
+		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
+		expect(preview_tile == export_tile, "the preview keeps the export tile")
+	)
+	var ceiling_path := "user://voxel_workspace_ceiling_%s.png" % Time.get_ticks_usec()
+	var ceiling_error: Error = await exporter.export_sprite_sheet_settings(ceiling_path, {"pixels_per_voxel": 16, "view": "isometric", "views": 1})
+	step("Then a tile above the ceiling is refused without a file", func():
+		expect(ceiling_error == ERR_INVALID_PARAMETER, "a tile above 2048 pixels returns an invalid parameter")
+		expect(not FileAccess.file_exists(ceiling_path), "the refused export writes no file")
+	)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ceiling_path))
+	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(16)
+	exporter._sync()
+	step("Then the tab refuses the tile that the ceiling refuses", func():
+		expect(exporter._export_button.disabled, "the Export button disables above the 2048 pixel limit")
+		expect(str(exporter._export_status().get("left", "")).contains("2048"), "the status line names the 2048 pixel limit")
+	)
+	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
+	exporter._sync()
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _dither_button() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a new document in the Export tab", func():
+		State.document = VoxelDocument.new()
+		exporter._restore_export_settings()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+	)
+	var button: Node = exporter._sheet_settings.get_node("SizeRow/Dither")
+	var toggle: Button = exporter._sheet_settings.get_node("SizeRow/DitherToggle")
+	step("Then the dither toggle is on and stepped shading is the default", func():
+		expect(toggle.button_pressed, "the dither toggle starts on")
+		expect(button.editable, "the strength starts editable")
+	)
+	step("When the dither value changes", func():
+		button.value = 0.35
+	)
+	step("Then the export settings read the strength", func():
+		var sprite: Dictionary = exporter.current_export_settings().sprite
+		expect(is_equal_approx(float(sprite.dither_strength), 0.35), "the export settings hold the strength")
+		expect(bool(sprite.pixel_art), "the sheet keeps stepped shading")
+		expect(is_equal_approx(float(State.document.export_settings.dither_strength), 0.35), "the document holds the strength")
+	)
+	step("When the user turns the dither toggle off", func():
+		toggle.set_pressed_no_signal(false)
+		toggle.toggled.emit(false)
+	)
+	step("Then smooth shading disables the strength without losing the value", func():
+		var sprite: Dictionary = exporter.current_export_settings().sprite
+		expect(not bool(sprite.pixel_art), "the export settings are smooth")
+		expect(not button.editable, "the strength is disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the strength stays")
+	)
+	step("When the saved settings restore", func():
+		exporter._restore_export_settings()
+	)
+	step("Then the toggle and strength follow the saved choices", func():
+		expect(not toggle.button_pressed, "the toggle returns to off")
+		expect(not button.editable, "the strength stays disabled")
+		expect(is_equal_approx(float(button.value), 0.35), "the strength returns")
+	)
+	step("When the user turns the dither toggle on", func():
+		toggle.set_pressed_no_signal(true)
+		toggle.toggled.emit(true)
+	)
+	step("Then stepped shading returns", func():
+		expect(toggle.button_pressed, "the toggle is on")
+		expect(button.editable, "the strength is editable")
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _environment_controls_present() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a new document in the Export tab", func():
+		exporter._restore_export_settings()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+	)
+	step("Then the export tab holds the environment controls", func():
+		var viewport: Node = exporter._model.get_node("Viewport")
+		expect(viewport.get_node_or_null("EnvironmentLayer") != null, "the environment row is present")
+		expect(viewport.get_node_or_null("ControlBar/EnvironmentMenu") != null, "the environment menu is present")
+		viewport.get_node("ControlBar/EnvironmentMenu").button_pressed = true
+		expect(viewport.get_node("%EnvironmentBar").visible, "the environment row opens")
+		for name in ["LightToggle", "LightColor", "AmbientColor", "Shadows", "Shaded", "LockView", "Reset"]:
+			expect(viewport.find_child(name, true, false) != null, "the %s control is present" % name)
+	)
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false
+
+
+func _preview_export_light() -> void:
+	exporter = plugin("ExportPlugin")
+	step("Given a document in the Export tab", func():
+		State.document = VoxelDocument.new()
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		State.document_changed.emit()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sync()
+		_editor_color = viewport_scene().get_node("Light").light_color
+	)
+	step("When the export panel sets a red light", func():
+		exporter._model_scene.get_node("%LightColor").color_changed.emit(Color(1.0, 0.0, 0.0))
+	)
+	await get_tree().process_frame
+	step("Then the preview light holds the red export color", func():
+		var settings: Dictionary = exporter._model_scene.get_lighting_settings()
+		var color: Color = settings.get("color", Color.BLACK)
+		expect(color.r > 0.9 and color.g < 0.1 and color.b < 0.1, "the preview light uses the red export color")
+		var saved: Color = State.document.export_settings.lighting.color
+		expect(Color(saved.r, saved.g, saved.b).is_equal_approx(Color(1.0, 0.0, 0.0)), "the export settings store the red light")
+		expect(viewport_scene().get_node("Light").light_color.is_equal_approx(_editor_color), "the editor light stays unchanged")
+		exporter._menu_item.get_node("ExportBtn").button_pressed = false
 	)
 
 
@@ -526,25 +673,60 @@ func _views_floor() -> void:
 	step("Given the export tab with the turntable on", func():
 		exporter = plugin("ExportPlugin")
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(true)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
 		exporter._sync()
 	)
 	step("When the user sets one view", func():
-		exporter._sheet_settings.get_node("TurntableRow/Views").set_value_no_signal(1)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(1)
 		exporter._sync()
 	)
 	step("Then the view count stops at two and stays editable", func():
-		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		var views: SpinBox = exporter._sheet_settings.get_node("ViewRow/Views")
 		expect(int(views.value) == 2, "one view becomes two")
 		expect(views.editable, "the view count stays editable while the turntable is on")
 		expect(exporter._view_count() == 2, "the sheet renders two views")
 	)
 	step("When the user turns the turntable off", func():
-		exporter._sheet_settings.get_node("TurntableRow/Turntable").set_pressed_no_signal(false)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		exporter._sync()
 	)
 	step("Then a plain sheet uses one view", func():
-		var views: SpinBox = exporter._sheet_settings.get_node("TurntableRow/Views")
+		var views: SpinBox = exporter._sheet_settings.get_node("ViewRow/Views")
 		expect(not views.editable, "the view count disables without the turntable")
 		expect(exporter._view_count() == 1, "a plain sheet uses one view")
 	)
+
+
+func _tile_report() -> void:
+	var path := "user://tile_report_%s.png" % Time.get_ticks_usec()
+	step("Given a long bar in an eight-view isometric sheet", func():
+		exporter = plugin("ExportPlugin")
+		State.document = VoxelDocument.new()
+		for x in 20:
+			State.document.set_cell(0, Vector3i(x, 0, 0), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sheet_settings.get_node("ViewRow/View").select(1)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(2)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(8)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
+		exporter._result_message = ""
+		exporter._sync()
+	)
+	await _wait_preview()
+	var settings: Dictionary = exporter.current_export_settings().sprite
+	error = await exporter.export_sprite_sheet_settings(path, settings)
+	step("Then the status line and the guard follow the written tile", func():
+		expect(error == OK, "the sheet exports")
+		var image := Image.load_from_file(path)
+		expect(image != null, "the sheet loads")
+		if image == null:
+			return
+		var tile: Vector2i = exporter._sprite_tile("isometric", 8)
+		expect(tile.x > tile.y, "the bar gives a tile wider than it is tall")
+		expect(exporter.sheet_layout_tiles(8, tile).size == image.get_size(), "the guard layout matches the written sheet")
+		var left := str(exporter._export_status().get("left", ""))
+		expect(left.begins_with("%d × %d pixels" % [image.get_width(), image.get_height()]), "the status carries the written width and height")
+	)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false

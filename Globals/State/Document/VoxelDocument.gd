@@ -560,6 +560,18 @@ static func _valid_export(data: Variant, tag_count: int) -> bool:
 				if not _integer_in(data[key], 0, 7): return false
 			"frame_size":
 				if not _number_in(data[key], 1, 8192): return false
+			"pixels_per_voxel":
+				if not _integer_in(data[key], 1, 16): return false
+			"ramp_steps":
+				if not _integer_in(data[key], 1, 16): return false
+			"dither_strength":
+				if not _number_in(data[key], 0.0, 1.0): return false
+			"palette_size":
+				if not _integer_in(data[key], 2, 256): return false
+			"pixel_art", "dither", "palette", "outline", "seam":
+				if not data[key] is bool: return false
+			"outline_color":
+				if not _valid_color(data[key], 1.0): return false
 			"views":
 				if not _number_in(data[key], 1, 128): return false
 			"model_tag", "sheet_tag":
