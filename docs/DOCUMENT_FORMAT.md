@@ -191,7 +191,9 @@ Export settings support these keys.
 - `lighting` and `camera`
 
 Older files can also hold `automatic_size`, `frame_size`, `sprite_ortho`, `unlit`, `ao`, `outline`, `outline_color`, and `seam`.
-The editor accepts these keys and ignores them.
+The editor ignores these keys.
+The editor type-checks all of them except `ao`.
+A wrongly typed legacy value rejects the export block, and the file does not open.
 A sprite sheet derives its tile from `pixels_per_voxel` and the content bounds.
 The sprite projection follows the export camera.
 The `center` and `sprite_center` choices centre every turntable view on one sheet anchor. Off, each view centres its own content box.

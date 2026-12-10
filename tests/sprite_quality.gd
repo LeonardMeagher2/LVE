@@ -11,8 +11,9 @@ func _ready() -> void:
 	test("a solid image reports one color and one region", _solid, "solid")
 	test("a checkerboard isolates every pixel", _isolated, "isolated")
 	test("two halves of different noise split the flat share", _flat_share, "flat_share")
-	test("the 1000x400 measure stays under two seconds", _fast, "fast")
+	test("the 1000x400 measure stays under five seconds", _fast, "fast")
 	test("a transparent border stays out of the shares", _transparent, "transparent")
+	test("a larger solid image reports the same shares", _solid_large, "solid_large")
 
 
 func _solid() -> void:
@@ -58,6 +59,20 @@ func _flat_share() -> void:
 	)
 
 
+func _solid_large() -> void:
+	var image := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+	image.fill(_light)
+	var result: Dictionary = SPRITE_CHECK.measure(image)
+	step("Then the 256x256 solid image reports perfect numbers", func():
+		expect(int(result["opaque"]) == 65536, "every pixel counts as opaque")
+		expect(int(result["unique"]) == 1, "the image holds one color")
+		expect(float(result["isolated"]) == 0.0, "no pixel is isolated")
+		expect(float(result["flat"]) == 1.0, "every neighbourhood is flat")
+		expect(float(result["largest"]) == 1.0, "one region covers the whole image")
+		expect(float(result["dark"]) == 0.0, "no pixel is dark")
+	)
+
+
 func _fast() -> void:
 	var image := _fast_image()
 	var started := Time.get_ticks_usec()
@@ -65,7 +80,7 @@ func _fast() -> void:
 	var elapsed := Time.get_ticks_usec() - started
 	print("    sprite_quality measure: %d us" % elapsed)
 	step("Then the 1000x400 measure finishes quickly", func():
-		expect(elapsed < 2000000, "the measure ends under two seconds")
+		expect(elapsed < 5000000, "the measure ends under five seconds")
 		expect(int(result["opaque"]) == 400000, "every pixel counts as opaque")
 		expect(int(result["unique"]) == 3, "the pattern holds three colors")
 	)

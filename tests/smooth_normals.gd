@@ -237,7 +237,7 @@ func _expect_seam_normal(expected: Vector3, expected_chunks: int = 4) -> void:
 
 
 func _check_sheet_shading() -> void:
-	export_error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 0, 64, 1, false)
+	export_error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 0, 1, false)
 	step("Given a sprite sheet with smooth shading", func():
 		expect(export_error == OK, "the smooth sprite sheet exports")
 		var image := Image.new()
@@ -250,7 +250,7 @@ func _check_sheet_shading() -> void:
 		dialog.confirmed.emit()
 		dialog.hide()
 	)
-	export_error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 0, 64, 1, false)
+	export_error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 0, 1, false)
 	step("Then smooth and flat shading give different sprite lighting", func():
 		expect(export_error == OK, "the flat sprite sheet exports")
 		var image := Image.new()

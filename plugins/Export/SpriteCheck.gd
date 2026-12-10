@@ -11,6 +11,7 @@ const RED_LUMA := 0.2126
 const GREEN_LUMA := 0.7152
 const BLUE_LUMA := 0.0722
 const TRANSPARENT := -1
+const MAX_EDGE := 4096
 
 
 static func measure(image: Image) -> Dictionary:
@@ -26,8 +27,6 @@ static func measure(image: Image) -> Dictionary:
 		return {}
 	var colors := PackedInt32Array()
 	colors.resize(total)
-	var luma := PackedFloat32Array()
-	luma.resize(total)
 	var seen := {}
 	var opaque := 0
 	var unique := 0
@@ -37,8 +36,6 @@ static func measure(image: Image) -> Dictionary:
 		var red := data[offset]
 		var green := data[offset + 1]
 		var blue := data[offset + 2]
-		var value := (float(red) * RED_LUMA + float(green) * GREEN_LUMA + float(blue) * BLUE_LUMA) / 255.0
-		luma[index] = value
 		if data[offset + 3] >= ALPHA_THRESHOLD:
 			var color := red | (green << 8) | (blue << 16)
 			colors[index] = color
@@ -46,6 +43,7 @@ static func measure(image: Image) -> Dictionary:
 			if not seen.has(color):
 				seen[color] = true
 				unique += 1
+			var value := (float(red) * RED_LUMA + float(green) * GREEN_LUMA + float(blue) * BLUE_LUMA) / 255.0
 			if value < DARK_LUMA:
 				dark += 1
 		else:
@@ -55,7 +53,8 @@ static func measure(image: Image) -> Dictionary:
 		return {}
 	var isolated := _count_isolated(colors, width, height)
 	var largest := _largest_region(colors, width, height)
-	var horizontal := _horizontal_range(luma, width, height)
+	var horizontal := _horizontal_range(data, width, height)
+	data = PackedByteArray()
 	var horizontal_low: PackedFloat32Array = horizontal[0]
 	var horizontal_high: PackedFloat32Array = horizontal[1]
 	var flat := _count_flat(colors, horizontal_low, horizontal_high, width, height)
@@ -129,52 +128,52 @@ static func _largest_region(colors: PackedInt32Array, width: int, height: int) -
 	return largest
 
 
-static func _horizontal_range(luma: PackedFloat32Array, width: int, height: int) -> Array:
+static func _horizontal_range(data: PackedByteArray, width: int, height: int) -> Array:
 	var total := width * height
-	var forward_min := PackedFloat32Array()
-	forward_min.resize(total)
-	var forward_max := PackedFloat32Array()
-	forward_max.resize(total)
-	var backward_min := PackedFloat32Array()
-	backward_min.resize(total)
-	var backward_max := PackedFloat32Array()
-	backward_max.resize(total)
-	for y in height:
-		var row := y * width
-		for block_start in range(0, width, WINDOW_SIZE):
-			var block_end := mini(block_start + WINDOW_SIZE - 1, width - 1)
-			var first := row + block_start
-			forward_min[first] = luma[first]
-			forward_max[first] = luma[first]
-			for x in range(block_start + 1, block_end + 1):
-				var index := row + x
-				forward_min[index] = minf(forward_min[index - 1], luma[index])
-				forward_max[index] = maxf(forward_max[index - 1], luma[index])
-			var last := row + block_end
-			backward_min[last] = luma[last]
-			backward_max[last] = luma[last]
-			for x in range(block_end - 1, block_start - 1, -1):
-				var index := row + x
-				backward_min[index] = minf(backward_min[index + 1], luma[index])
-				backward_max[index] = maxf(backward_max[index + 1], luma[index])
 	var low := PackedFloat32Array()
 	low.resize(total)
 	var high := PackedFloat32Array()
 	high.resize(total)
+	var luma := PackedFloat32Array()
+	luma.resize(width)
+	var forward_min := PackedFloat32Array()
+	forward_min.resize(width)
+	var forward_max := PackedFloat32Array()
+	forward_max.resize(width)
+	var backward_min := PackedFloat32Array()
+	backward_min.resize(width)
+	var backward_max := PackedFloat32Array()
+	backward_max.resize(width)
 	for y in height:
+		var offset := y * width * BYTES_PER_PIXEL
+		for x in width:
+			luma[x] = (float(data[offset]) * RED_LUMA + float(data[offset + 1]) * GREEN_LUMA + float(data[offset + 2]) * BLUE_LUMA) / 255.0
+			offset += BYTES_PER_PIXEL
+		for block_start in range(0, width, WINDOW_SIZE):
+			var block_end := mini(block_start + WINDOW_SIZE - 1, width - 1)
+			forward_min[block_start] = luma[block_start]
+			forward_max[block_start] = luma[block_start]
+			for x in range(block_start + 1, block_end + 1):
+				forward_min[x] = minf(forward_min[x - 1], luma[x])
+				forward_max[x] = maxf(forward_max[x - 1], luma[x])
+			backward_min[block_end] = luma[block_end]
+			backward_max[block_end] = luma[block_end]
+			for x in range(block_end - 1, block_start - 1, -1):
+				backward_min[x] = minf(backward_min[x + 1], luma[x])
+				backward_max[x] = maxf(backward_max[x + 1], luma[x])
 		var row := y * width
 		for x in width:
 			var first := maxi(0, x - WINDOW_RADIUS)
 			var last := mini(width - 1, x + WINDOW_RADIUS)
 			var index := row + x
 			if last - first + 1 == WINDOW_SIZE:
-				low[index] = minf(backward_min[row + first], forward_min[row + last])
-				high[index] = maxf(backward_max[row + first], forward_max[row + last])
+				low[index] = minf(backward_min[first], forward_min[last])
+				high[index] = maxf(backward_max[first], forward_max[last])
 				continue
-			var low_value := luma[row + first]
+			var low_value := luma[first]
 			var high_value := low_value
 			for column in range(first + 1, last + 1):
-				var value := luma[row + column]
+				var value := luma[column]
 				if value < low_value:
 					low_value = value
 				if value > high_value:
@@ -185,43 +184,41 @@ static func _horizontal_range(luma: PackedFloat32Array, width: int, height: int)
 
 
 static func _count_flat(colors: PackedInt32Array, horizontal_low: PackedFloat32Array, horizontal_high: PackedFloat32Array, width: int, height: int) -> int:
-	var total := width * height
 	var forward_min := PackedFloat32Array()
-	forward_min.resize(total)
+	forward_min.resize(height)
 	var forward_max := PackedFloat32Array()
-	forward_max.resize(total)
+	forward_max.resize(height)
 	var backward_min := PackedFloat32Array()
-	backward_min.resize(total)
+	backward_min.resize(height)
 	var backward_max := PackedFloat32Array()
-	backward_max.resize(total)
+	backward_max.resize(height)
+	var flat := 0
 	for x in width:
 		for block_start in range(0, height, WINDOW_SIZE):
 			var block_end := mini(block_start + WINDOW_SIZE - 1, height - 1)
 			var first := block_start * width + x
-			forward_min[first] = horizontal_low[first]
-			forward_max[first] = horizontal_high[first]
+			forward_min[block_start] = horizontal_low[first]
+			forward_max[block_start] = horizontal_high[first]
 			for y in range(block_start + 1, block_end + 1):
 				var index := y * width + x
-				forward_min[index] = minf(forward_min[index - width], horizontal_low[index])
-				forward_max[index] = maxf(forward_max[index - width], horizontal_high[index])
+				forward_min[y] = minf(forward_min[y - 1], horizontal_low[index])
+				forward_max[y] = maxf(forward_max[y - 1], horizontal_high[index])
 			var last := block_end * width + x
-			backward_min[last] = horizontal_low[last]
-			backward_max[last] = horizontal_high[last]
+			backward_min[block_end] = horizontal_low[last]
+			backward_max[block_end] = horizontal_high[last]
 			for y in range(block_end - 1, block_start - 1, -1):
 				var index := y * width + x
-				backward_min[index] = minf(backward_min[index + width], horizontal_low[index])
-				backward_max[index] = maxf(backward_max[index + width], horizontal_high[index])
-	var flat := 0
-	for y in height:
-		var first := maxi(0, y - WINDOW_RADIUS)
-		var last := mini(height - 1, y + WINDOW_RADIUS)
-		for x in width:
+				backward_min[y] = minf(backward_min[y + 1], horizontal_low[index])
+				backward_max[y] = maxf(backward_max[y + 1], horizontal_high[index])
+		for y in height:
+			var first := maxi(0, y - WINDOW_RADIUS)
+			var last := mini(height - 1, y + WINDOW_RADIUS)
 			var index := y * width + x
 			var low := horizontal_low[first * width + x]
 			var high := horizontal_high[first * width + x]
 			if last - first + 1 == WINDOW_SIZE:
-				low = minf(backward_min[first * width + x], forward_min[last * width + x])
-				high = maxf(backward_max[first * width + x], forward_max[last * width + x])
+				low = minf(backward_min[first], forward_min[last])
+				high = maxf(backward_max[first], forward_max[last])
 			else:
 				for row in range(first + 1, last + 1):
 					var sample := row * width + x

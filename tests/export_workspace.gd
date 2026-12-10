@@ -26,6 +26,7 @@ func _ready() -> void:
 	test("the dither value button saves and restores the strength", _dither_button, "dither_button")
 	test("the export preview has the environment controls", _environment_controls_present, "environment_controls_present")
 	test("the export preview uses the export light", _preview_export_light, "preview_export_light")
+	test("the status text and the export guard use the written tile", _tile_report, "tile_report")
 
 
 func _run() -> void:
@@ -286,7 +287,7 @@ func _preview_behavior() -> void:
 	)
 	await _wait_preview()
 	step("Then the live preview uses the latest settings", func():
-		expect(exporter._preview_image != null and exporter._preview_image.get_size() == exporter._preview_layout.size, "the live preview separates the two sprites with one pixel")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(21, 6), "the live preview holds the two front tiles and their gap")
 	)
 	step("When the user changes only the model tag", func():
 		saved_revision = exporter._preview_revision
@@ -354,7 +355,6 @@ func _preview_behavior() -> void:
 		expect(exporter._controls.get_node("Preview")._pan == Vector2(12, 8), "a property change keeps the sheet pan")
 	)
 	var sheet_settings: Dictionary = exporter.current_export_settings().sprite
-	sheet_settings.erase("tile_size")
 	error = await exporter.export_sprite_sheet_settings(SHEET_PATH, sheet_settings)
 	exporter._preview_image = null
 	await _wait_preview()
@@ -368,13 +368,11 @@ func _preview_behavior() -> void:
 		expect(exporter._preview_image != null, "the export leaves a preview image")
 		if exporter._preview_image == null:
 			return
-		var preview_rect := Rect2i(Vector2i.ZERO, exporter._preview_image.get_size())
 		expect(error == OK and image.get_data() == exporter._preview_image.get_data(), "preview and export contain the same PNG pixels")
-		expect(preview_rect.size.x > 0, "the preview holds a sheet")
 		expect(not FileAccess.file_exists(SHEET_PATH.get_basename() + ".json"), "PNG-only export creates no JSON sidecar")
 	)
-	var default_range_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, -1, 32, 2, false)
-	var bad_view_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 32, 99, false)
+	var default_range_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, -1, 2, false)
+	var bad_view_error: Error = await exporter.export_sprite_sheet(SHEET_PATH, 0, 1, 99, false)
 	step("Then the export arguments keep their defaults and limits", func():
 		expect(default_range_error == OK, "a negative last frame exports to the last frame")
 		expect(bad_view_error == ERR_INVALID_PARAMETER, "an unknown view index is refused")
@@ -415,7 +413,7 @@ func _preview_behavior() -> void:
 			break
 		await get_tree().process_frame
 	step("Then the live turntable uses only the latest view count", func():
-		expect(exporter._preview_image != null and exporter._preview_image.get_size() == exporter._preview_layout.size, "the preview arranges every view with one-pixel gaps")
+		expect(exporter._preview_image != null and exporter._preview_image.get_size() == Vector2i(83, 83), "the preview arranges every view with one-pixel gaps")
 		expect(exporter._preview_viewport == null, "the completed preview holds no temporary viewport")
 	)
 	await RenderingServer.frame_post_draw
@@ -516,7 +514,7 @@ func _transparent_fit() -> void:
 		State.frames_changed.emit()
 	)
 	var path := "user://voxel_workspace_empty.png"
-	var error: Error = await exporter.export_sprite_sheet(path, 0, 0, 8, 2, false)
+	var error: Error = await exporter.export_sprite_sheet(path, 0, 0, 2, false)
 	step("Then an empty sprite keeps transparent black pixels", func():
 		expect(error == OK, "the empty sheet exports")
 		var image := Image.new()
@@ -532,7 +530,7 @@ func _transparent_fit() -> void:
 
 
 func _preview_scale() -> void:
-	step("Given a large sparse model and a sixteen-pixel scale", func():
+	step("Given a large sparse model and an eight-pixel scale", func():
 		exporter = plugin("ExportPlugin")
 		State.document = VoxelDocument.new()
 		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.RED))
@@ -541,7 +539,7 @@ func _preview_scale() -> void:
 		State.document_changed.emit()
 		exporter._sheet_settings.get_node("ViewRow/View").select(1)
 		exporter._sheet_settings.get_node("ViewRow/View").item_selected.emit(1)
-		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(16)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
 		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(false)
 		exporter._menu_item.get_node("ExportBtn").button_pressed = true
 	)
@@ -557,6 +555,21 @@ func _preview_scale() -> void:
 		expect(maxi(export_tile.x, export_tile.y) > 384, "the export keeps the authored pixels per voxel")
 		expect(preview_tile == export_tile, "the preview keeps the export tile")
 	)
+	var ceiling_path := "user://voxel_workspace_ceiling_%s.png" % Time.get_ticks_usec()
+	var ceiling_error: Error = await exporter.export_sprite_sheet_settings(ceiling_path, {"pixels_per_voxel": 16, "view": "isometric", "views": 1})
+	step("Then a tile above the ceiling is refused without a file", func():
+		expect(ceiling_error == ERR_INVALID_PARAMETER, "a tile above 2048 pixels returns an invalid parameter")
+		expect(not FileAccess.file_exists(ceiling_path), "the refused export writes no file")
+	)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(ceiling_path))
+	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(16)
+	exporter._sync()
+	step("Then the tab refuses the tile that the ceiling refuses", func():
+		expect(exporter._export_button.disabled, "the Export button disables above the 2048 pixel limit")
+		expect(str(exporter._export_status().get("left", "")).contains("2048"), "the status line names the 2048 pixel limit")
+	)
+	exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(8)
+	exporter._sync()
 	exporter._menu_item.get_node("ExportBtn").button_pressed = false
 
 
@@ -682,3 +695,38 @@ func _views_floor() -> void:
 		expect(not views.editable, "the view count disables without the turntable")
 		expect(exporter._view_count() == 1, "a plain sheet uses one view")
 	)
+
+
+func _tile_report() -> void:
+	var path := "user://tile_report_%s.png" % Time.get_ticks_usec()
+	step("Given a long bar in an eight-view isometric sheet", func():
+		exporter = plugin("ExportPlugin")
+		State.document = VoxelDocument.new()
+		for x in 20:
+			State.document.set_cell(0, Vector3i(x, 0, 0), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		exporter._menu_item.get_node("ExportBtn").button_pressed = true
+		exporter._sheet_settings.get_node("ViewRow/View").select(1)
+		exporter._sheet_settings.get_node("SizeRow/Pixels").set_value_no_signal(2)
+		exporter._sheet_settings.get_node("ViewRow/Views").set_value_no_signal(8)
+		exporter._sheet_settings.get_node("ViewRow/Turntable").set_pressed_no_signal(true)
+		exporter._result_message = ""
+		exporter._sync()
+	)
+	await _wait_preview()
+	var settings: Dictionary = exporter.current_export_settings().sprite
+	error = await exporter.export_sprite_sheet_settings(path, settings)
+	step("Then the status line and the guard follow the written tile", func():
+		expect(error == OK, "the sheet exports")
+		var image := Image.load_from_file(path)
+		expect(image != null, "the sheet loads")
+		if image == null:
+			return
+		var tile: Vector2i = exporter._sprite_tile("isometric", 8)
+		expect(tile.x > tile.y, "the bar gives a tile wider than it is tall")
+		expect(exporter.sheet_layout_tiles(8, tile).size == image.get_size(), "the guard layout matches the written sheet")
+		var left := str(exporter._export_status().get("left", ""))
+		expect(left.begins_with("%d × %d pixels" % [image.get_width(), image.get_height()]), "the status carries the written width and height")
+	)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	exporter._menu_item.get_node("ExportBtn").button_pressed = false

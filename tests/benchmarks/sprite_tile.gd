@@ -4,7 +4,7 @@ extends "res://tests/test.gd"
 const SIZE := 96
 const FRAMES := 8
 const VIEWS := 8
-const LEGACY_TILE := 64
+const COARSE_SCALE := 2
 
 
 func _ready() -> void:
@@ -63,11 +63,11 @@ func _run() -> void:
 	await _measure(exporter, derived, "derived shadows off", false)
 	await _measure(exporter, derived, "derived shadows on", true)
 	var fixed := base.duplicate()
-	fixed["tile_size"] = LEGACY_TILE
-	step("Then a legacy sixty-four pixel tile samples the same model", func():
-		expect(true, "the legacy measurement starts")
+	fixed["pixels_per_voxel"] = COARSE_SCALE
+	step("Then two pixels per voxel samples the same model", func():
+		expect(true, "the coarse measurement starts")
 	)
-	await _measure(exporter, fixed, "legacy shadows off", false)
+	await _measure(exporter, fixed, "coarse shadows off", false)
 	exporter.show_editor_tab()
 
 

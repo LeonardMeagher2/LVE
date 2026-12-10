@@ -20,6 +20,11 @@ const REGION_NEIGHBORS := [
 	Vector3i(0, 0, 1), Vector3i(0, 0, -1),
 ]
 const MODEL_SHEET_VIEWS := ["front", "back", "left", "right", "top", "bottom", "isometric"]
+const SPRITE_OPTION_RANGES := {
+	"pixels_per_voxel": Vector2i(1, 16),
+	"ramp_steps": Vector2i(1, 16),
+	"palette_size": Vector2i(2, 256),
+}
 const MCPGuide := preload("res://Globals/MCP/MCPGuide.gd")
 const MCPJson := preload("res://Globals/MCP/MCPJson.gd")
 const PrimitiveField := preload("res://Globals/State/Tools/PrimitiveField.gd")
@@ -1434,12 +1439,20 @@ func _apply_sprite_options(args: Dictionary, settings: Dictionary) -> bool:
 			var number: Variant = args[key]
 			if not (number is int or number is float):
 				return false
-			settings[key] = int(number)
+			if not is_equal_approx(float(number), roundf(float(number))):
+				return false
+			var value := int(number)
+			var allowed: Vector2i = SPRITE_OPTION_RANGES[key]
+			if value < allowed.x or value > allowed.y:
+				return false
+			settings[key] = value
 	if args.has("dither_strength"):
 		var strength: Variant = args["dither_strength"]
 		if not (strength is int or strength is float):
 			return false
-		var amount := clampf(float(strength), 0.0, 1.0)
+		var amount := float(strength)
+		if amount < 0.0 or amount > 1.0:
+			return false
 		settings["dither_strength"] = amount
 		settings["dither"] = amount > 0.0
 	return true
@@ -1713,6 +1726,8 @@ func _sprite_check(args: Dictionary) -> Dictionary:
 	if image.is_compressed():
 		if image.decompress() != OK:
 			return _tool_error("The image could not be read.")
+	if image.get_width() > SPRITE_CHECK.MAX_EDGE or image.get_height() > SPRITE_CHECK.MAX_EDGE:
+		return _tool_error("The image is larger than %d pixels on an edge." % SPRITE_CHECK.MAX_EDGE)
 	if image.get_format() != Image.FORMAT_RGBA8:
 		image.convert(Image.FORMAT_RGBA8)
 	var measured := SPRITE_CHECK.measure(image)
@@ -2356,7 +2371,6 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	var last := _int_arg(args, "last_frame", State.get_frame_count() - 1)
 	var current_value: Variant = plugin.call("current_export_settings")
 	var settings: Dictionary = current_value.get("sprite", {}).duplicate() if current_value is Dictionary else {}
-	settings.erase("tile_size")
 	settings["tag_name"] = ""
 	if tag >= 0:
 		var tag_data := State.document.tags[tag]
@@ -2372,11 +2386,6 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
 		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
-	if args.has("tile_size"):
-		var tile_arg := _int_arg(args, "tile_size", 0)
-		if tile_arg < 1 or tile_arg > 1024:
-			return _tool_error("tile_size must be a whole number between 1 and 1024.")
-		settings["tile_size"] = tile_arg
 	if args.has("view"):
 		var view_arg := str(args["view"])
 		if not EXPORT_PLUGIN_SCRIPT.VIEW_KEYS.has(view_arg):
@@ -2387,7 +2396,6 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		if not (views_arg is int or views_arg is float):
 			return _tool_error("views must be a whole number.")
 		settings["views"] = clampi(int(views_arg), 1, 16)
-	var tile_size := int(settings.get("tile_size", 64))
 	var views := int(settings.get("views", 1))
 	var view := str(settings.get("view", "isometric"))
 	var metadata := bool(settings.get("metadata", true))
@@ -2404,8 +2412,8 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 	var frames := last - first + 1
 	var layout_value: Variant = plugin.call("sprite_layout", settings)
 	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
-	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
-	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
+	var size: Vector2i = layout.get("size", Vector2i.ZERO)
+	var tile: Vector2i = layout.get("tile_size", Vector2i.ZERO)
 	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
@@ -2416,11 +2424,11 @@ func _export_sprite_sheet(args: Dictionary) -> Dictionary:
 		"specular_path": ProjectSettings.globalize_path(EXPORT_PLUGIN_SCRIPT.specular_path(path)) if specular else "",
 		"width": size.x,
 		"height": size.y,
-		"tile_size": maxi(tile.x, tile.y),
+		"tile": [tile.x, tile.y],
 		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
-		"dither": dither_strength > 0.0,
+		"dither": dither_strength > 0.0 and bool(settings.get("pixel_art", true)),
 		"dither_strength": dither_strength,
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),
@@ -2447,7 +2455,6 @@ func _export_gif(args: Dictionary) -> Dictionary:
 	var last := _int_arg(args, "last_frame", State.get_frame_count() - 1)
 	var current_value: Variant = plugin.call("current_export_settings")
 	var settings: Dictionary = current_value.get("sprite", {}).duplicate() if current_value is Dictionary else {}
-	settings.erase("tile_size")
 	settings.erase("normal")
 	settings.erase("specular")
 	settings.erase("specular_intensity")
@@ -2464,11 +2471,6 @@ func _export_gif(args: Dictionary) -> Dictionary:
 			settings[key] = _bool_arg(args, key, false)
 	if not _apply_sprite_options(args, settings):
 		return _tool_error("pixels_per_voxel, ramp_steps, and palette_size must be whole numbers in range. The flags must be booleans, and dither_strength must be a number from zero to one.")
-	if args.has("tile_size"):
-		var tile_arg := _int_arg(args, "tile_size", 0)
-		if tile_arg < 1 or tile_arg > 2048:
-			return _tool_error("tile_size must be a whole number between 1 and 2048.")
-		settings["tile_size"] = tile_arg
 	if args.has("view"):
 		var view_arg := str(args["view"])
 		if not EXPORT_PLUGIN_SCRIPT.VIEW_KEYS.has(view_arg):
@@ -2479,7 +2481,6 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		if not (views_arg is int or views_arg is float):
 			return _tool_error("views must be a whole number.")
 		settings["views"] = clampi(int(views_arg), 1, 16)
-	var tile_size := int(settings.get("tile_size", 64))
 	var views := int(settings.get("views", 1))
 	var view := str(settings.get("view", "isometric"))
 	_ensure_output_folder(path)
@@ -2492,18 +2493,18 @@ func _export_gif(args: Dictionary) -> Dictionary:
 		return _tool_error(_export_error(error))
 	var layout_value: Variant = plugin.call("sprite_layout", settings)
 	var layout: Dictionary = layout_value if layout_value is Dictionary else {}
-	var size: Vector2i = layout.get("size", Vector2i(tile_size, tile_size))
-	var tile: Vector2i = layout.get("tile_size", Vector2i(tile_size, tile_size))
+	var size: Vector2i = layout.get("size", Vector2i.ZERO)
+	var tile: Vector2i = layout.get("tile_size", Vector2i.ZERO)
 	var dither_strength := clampf(float(settings.get("dither_strength", 1.0 if bool(settings.get("dither", false)) else 0.0)), 0.0, 1.0)
 	return _tool_ok({
 		"path": ProjectSettings.globalize_path(path),
 		"width": tile.x,
 		"height": tile.y,
-		"tile_size": maxi(tile.x, tile.y),
+		"tile": [tile.x, tile.y],
 		"pixels_per_voxel": int(settings.get("pixels_per_voxel", 1)),
 		"pixel_art": bool(settings.get("pixel_art", true)),
 		"ramp_steps": int(settings.get("ramp_steps", 4)),
-		"dither": dither_strength > 0.0,
+		"dither": dither_strength > 0.0 and bool(settings.get("pixel_art", true)),
 		"dither_strength": dither_strength,
 		"palette": bool(settings.get("palette", false)),
 		"palette_size": int(settings.get("palette_size", 32)),

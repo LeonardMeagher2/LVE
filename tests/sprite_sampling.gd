@@ -23,6 +23,7 @@ func _ready() -> void:
 	test("two frames with different bounds keep one pixel scale", _constant_scale_run, "constant_scale")
 	test("palette mode limits the color count", _palette_run, "palette_limit")
 	test("the palette snap dithers between two close entries", _snap_dither_run, "snap_dithers")
+	test("two identical frames merge the snap statistics", _snap_merge_run, "snap_merge")
 	test("the sheet layout and JSON use the uniform tile", _layout_run, "sheet_layout")
 	test("two identical exports produce identical bytes", _determinism_run, "sprite_determinism")
 	test("an old outline key loads and does not outline the sprite", _legacy_outline_run, "legacy_outline")
@@ -44,6 +45,7 @@ func _ready() -> void:
 	test("the centre option keeps a turntable in place", _sprite_center_run, "sprite_center")
 	test("the dither strength blends the Bayer threshold", _dither_run, "dither_strength")
 	test("the dither follows the surface, not the tile", _dither_anchor_run, "dither_anchor")
+	test("a turned isometric view keeps the model inside the tile", _iso_turn_run, "iso_turn_padding")
 
 
 func before_test() -> void:
@@ -416,8 +418,9 @@ func _palette_run() -> void:
 		var plain_colors := _colors(plain.image)
 		var limited_colors := _colors(limited.image)
 		expect(plain_colors.size() > 2, "the ramp shades each face before quantisation")
-		expect(limited_colors.size() <= 2, "the palette limits the sheet to two colors")
-		expect(limited_colors.size() > 0, "the palette keeps the drawn colors")
+		expect(limited_colors.size() == 2, "the palette keeps both of its two colors")
+		expect(limited_colors.has(Color.RED.to_rgba32()), "the red entry survives")
+		expect(limited_colors.has(Color.BLUE.to_rgba32()), "the blue entry survives")
 	)
 
 
@@ -446,7 +449,8 @@ func _snap_dither_run() -> void:
 		expect(float(stats.get("mean", 0.0)) > 0.0, "the mean snap distance is above zero")
 		expect(float(stats.get("p95", 0.0)) >= float(stats.get("mean", 0.0)), "the ninety-fifth percentile is not below the mean")
 		expect(float(stats.get("over", 1.0)) >= 0.0 and float(stats.get("over", 1.0)) <= 1.0, "the over share is a ratio")
-		expect(_colors(first.image).size() <= 5, "the palette keeps at most its own color count")
+		expect(int(stats.get("count", 0)) > 0, "the snap counts the sampled pixels")
+		expect(_colors(first.image).size() <= 4, "the palette keeps at most its own color count")
 		expect(first.image.get_data() == second.image.get_data(), "the dithered sheet is reproducible")
 	)
 	step("Then a mid grey spreads over the two nearest entries", func():
@@ -465,6 +469,52 @@ func _snap_dither_run() -> void:
 		expect(not stats.is_empty(), "quantise returns statistics for an opaque tile")
 		expect(float(stats.get("mean", 0.0)) > 0.0, "the mid grey never matches an entry exactly")
 		expect(seen.size() == 2, "the dither uses both close entries")
+	)
+
+
+func _snap_merge_run() -> void:
+	step("Given two identical grey cubes and four grey palette entries", func():
+		var entries: Array[PackedFloat32Array] = []
+		for level in 4:
+			entries.append(VoxelFrame.material(Color8(48 + level * 56, 48 + level * 56, 48 + level * 56)))
+		State.document.palette = entries
+		for x in range(0, 3):
+			for y in range(0, 3):
+				for z in range(0, 3):
+					State.document.set_cell(0, Vector3i(x, y, z), VoxelFrame.material(Color8(128, 128, 128)))
+		State.document.add_frame(0)
+		State.frames_changed.emit()
+	)
+	var settings := {"view": "isometric", "views": 1, "palette": true, "palette_size": 4, "lighting": _lighting(Vector3(1.0, 0.6, 0.3))}
+	var first: Dictionary = await _export("merge_single", settings)
+	var single: Dictionary = exporter._snap_stats.duplicate()
+	var pair_settings := settings.duplicate()
+	pair_settings["last_frame"] = 1
+	var second: Dictionary = await _export("merge_double", pair_settings)
+	var merged: Dictionary = exporter._snap_stats.duplicate()
+	step("Then the merged statistics cover both tiles", func():
+		expect(int(first.error) == OK and int(second.error) == OK, "both palette sheets export")
+		expect(first.image != null and second.image != null, "both palette sheets load")
+		expect(not single.is_empty() and not merged.is_empty(), "both exports report snap statistics")
+		expect(int(single.get("count", 0)) > 0, "the single export counts its sampled pixels")
+		expect(int(merged.get("count", 0)) == 2 * int(single.get("count", 0)), "the merged count sums every colour tile")
+		expect(is_equal_approx(float(merged.get("mean", 0.0)), float(single.get("mean", 0.0))), "two identical tiles keep the mean")
+		expect(is_equal_approx(float(merged.get("over", 0.0)), float(single.get("over", 0.0))), "two identical tiles keep the over share")
+		expect(is_equal_approx(float(merged.get("p95", 0.0)), float(single.get("p95", 0.0))), "two identical tiles keep the ninety-fifth percentile")
+	)
+	step("Then the two-frame sheet holds one counted tile twice", func():
+		var single_image: Image = first.image
+		var merged_image: Image = second.image
+		if single_image == null or merged_image == null:
+			return
+		expect(merged_image.get_height() == single_image.get_height(), "the two-frame sheet keeps the tile height")
+		expect(merged_image.get_width() == single_image.get_width() * 2 + SPRITE_GAP, "the two-frame sheet holds two tiles and their gap")
+		var rects: Array = exporter.sheet_layout_tiles(2, single_image.get_size()).rects
+		var first_tile: Image = merged_image.get_region(rects[0])
+		var second_tile: Image = merged_image.get_region(rects[1])
+		expect(first_tile.get_data() == second_tile.get_data(), "the copied frame writes the same tile twice")
+		expect(_opaque_count(first_tile) == int(single.get("count", 0)), "the first tile holds every counted pixel")
+		expect(_opaque_count(second_tile) == int(single.get("count", 0)), "the second tile holds every counted pixel")
 	)
 
 
@@ -545,6 +595,7 @@ func _legacy_outline_run() -> void:
 		expect(State.document.save_file(path) == OK, "the legacy document saves")
 		var loaded := VoxelDocument.load_file(path)
 		expect(loaded != null, "the legacy document loads")
+		expect(loaded != null and loaded.export_settings.has("outline") and loaded.export_settings.has("outline_color"), "the loaded document keeps the legacy outline keys")
 		if loaded != null:
 			State.document = loaded
 		exporter._restore_export_settings()
@@ -552,11 +603,8 @@ func _legacy_outline_run() -> void:
 		State.frames_changed.emit()
 	)
 	var result: Dictionary = await _export("legacy_outline", {})
-	step("Then the sprite has no outline and the settings hold no outline key", func():
+	step("Then the sprite has no outline and the export ignores the legacy keys", func():
 		expect(int(result.error) == OK and result.image != null, "the legacy document exports")
-		var sprite: Dictionary = exporter.current_export_settings().sprite
-		expect(not sprite.has("outline"), "the export settings no longer hold the outline key")
-		expect(not sprite.has("outline_color"), "the export settings no longer hold the outline color")
 		var image: Image = result.image
 		if image == null:
 			return
@@ -987,6 +1035,50 @@ func _dither_anchor_run() -> void:
 	)
 
 
+func _iso_turn_run() -> void:
+	step("Given a long bar seen from eight isometric views", func():
+		for x in 20:
+			State.document.set_cell(0, Vector3i(x, 0, 0), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+	)
+	var result: Dictionary = await _export("iso_turn", {"view": "isometric", "views": 8, "pixels_per_voxel": 2})
+	step("Then every turned view stays inside its own tile", func():
+		expect(int(result.error) == OK and result.image != null, "the eight-view sheet exports")
+		var image: Image = result.image
+		if image == null:
+			return
+		var tile := Vector2i((image.get_width() - SPRITE_GAP * 2) / 3, (image.get_height() - SPRITE_GAP * 2) / 3)
+		var layout: Dictionary = exporter.sheet_layout_tiles(8, tile)
+		expect(layout.size == image.get_size(), "the sheet holds three by three tiles")
+		var clipped := 0
+		for rect: Rect2i in layout.rects:
+			for y in tile.y:
+				for x in tile.x:
+					if x > 0 and y > 0 and x < tile.x - 1 and y < tile.y - 1:
+						continue
+					if image.get_pixel(rect.position.x + x, rect.position.y + y).a8 > 0:
+						clipped += 1
+		expect(clipped == 0, "no tile draws an opaque pixel on its border")
+	)
+	step("Then the turned box keeps the bar inside the tile", func():
+		var bounds: AABB = State.document.bounds()
+		var poses: Array[Dictionary] = PIXEL_SPRITES.poses("isometric", 8, exporter._export_camera(), bounds.get_center(), bounds)
+		var box: Dictionary = PIXEL_SPRITES.content_box(poses[1], bounds, 2)
+		expect(box.size == Vector2i(58, 4), "the forty-five degree view needs fifty-eight by four pixels")
+	)
+
+
+func _opaque_count(image: Image) -> int:
+	var count := 0
+	if image == null:
+		return count
+	for y in image.get_height():
+		for x in image.get_width():
+			if image.get_pixel(x, y).a8 >= 128:
+				count += 1
+	return count
+
+
 func _black_pixels(image: Image) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if image == null:
@@ -1035,11 +1127,11 @@ func _sprite_center_run() -> void:
 	step("Then every centred view draws on one grid", func():
 		var centred_shifts := {}
 		for box in centred:
-			centred_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(centred, -1))] = true
+			centred_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(centred))] = true
 		expect(centred_shifts.size() == 1, "every centred view uses one shift")
 		var loose_shifts := {}
 		for box in loose_boxes:
-			loose_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(loose_boxes, -1))] = true
+			loose_shifts[PIXEL_SPRITES.content_shift(box, PIXEL_SPRITES.content_tile(loose_boxes))] = true
 		expect(loose_shifts.size() > 1, "the loose views shift on their own")
 	)
 	step("Then both sheets still render the model", func():

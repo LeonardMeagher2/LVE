@@ -14,6 +14,7 @@ const MAX_VIEWS := 64
 const DEFAULT_PIXELS_PER_VOXEL := 2
 const MIN_PIXELS_PER_VOXEL := 1
 const MAX_PIXELS_PER_VOXEL := 16
+const MAX_SPRITE_TILE := 2048
 const SPRITE_OPTION_DEFAULTS := {
 	"pixels_per_voxel": DEFAULT_PIXELS_PER_VOXEL,
 	"pixel_art": true,
@@ -276,11 +277,11 @@ func current_export_settings() -> Dictionary:
 			"view": view_key,
 			"orthographic": _model_camera.is_orthogonal,
 			"center": bool(options.get("center", false)),
-			"tile_size": tile,
+			"tile": [tile.x, tile.y],
 			"pixels_per_voxel": int(options.pixels_per_voxel),
 			"pixel_art": bool(options.pixel_art),
 			"ramp_steps": int(options.ramp_steps),
-			"dither": float(options.dither_strength) > 0.0,
+			"dither": bool(options.pixel_art) and float(options.dither_strength) > 0.0,
 			"dither_strength": float(options.dither_strength),
 			"palette": bool(options.palette),
 			"palette_size": int(options.palette_size),
@@ -668,15 +669,18 @@ func _sync() -> void:
 	var view_key: String = VIEW_KEYS[clampi(_sheet_settings.get_node("ViewRow/View").selected, 0, VIEW_KEYS.size() - 1)]
 	var tile := _sprite_tile(view_key, views)
 	var pixels := int(_sheet_settings.get_node("SizeRow/Pixels").value)
-	_sheet_settings.get_node("SizeRow/Pixels").tooltip_text = "Pixels per voxel: %d. The derived tile is %d × %d pixels." % [pixels, tile, tile]
-	var layout := sheet_layout(count * views, tile)
+	_sheet_settings.get_node("SizeRow/Pixels").tooltip_text = "Pixels per voxel: %d. The derived tile is %d × %d pixels." % [pixels, tile.x, tile.y]
+	var layout := sheet_layout_tiles(count * views, tile)
 	var gif := _gif_enabled()
+	var too_large := tile.x > MAX_SPRITE_TILE or tile.y > MAX_SPRITE_TILE
 	var normal_on := _light_button.button_pressed and not gif
 	_menu_item.get_node("ExportBtn").disabled = busy
 	_model.get_node("ExportRow/Export").disabled = busy
 	_texture_button.disabled = busy
-	_export_button.disabled = busy or (not gif and (layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT))
-	if gif:
+	_export_button.disabled = busy or too_large or (not gif and (layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT))
+	if too_large:
+		_export_button.tooltip_text = "The derived tile is %d × %d pixels. The export limit is %d." % [tile.x, tile.y, MAX_SPRITE_TILE]
+	elif gif:
 		_export_button.tooltip_text = "Export the animation as a GIF"
 	elif normal_on:
 		_export_button.tooltip_text = "Export the sprite sheet, normal map, and specular map as PNG images"
@@ -718,16 +722,21 @@ func _export_status() -> Dictionary:
 	var count := frame_range.y - frame_range.x + 1
 	var views := _view_count()
 	var view_key: String = VIEW_KEYS[clampi(_sheet_settings.get_node("ViewRow/View").selected, 0, VIEW_KEYS.size() - 1)]
-	var tile_size := _sprite_tile(view_key, views)
-	var message := _result_message
-	if message.is_empty():
-		if _gif_enabled():
-			message = "%d × %d pixels · %d GIF frames" % [tile_size, tile_size, count * views]
-		else:
-			var layout := sheet_layout(count * views, tile_size)
-			message = "%d × %d pixels · %d frames × %d views" % [layout.size.x, layout.size.y, count, views]
-			if _light_button.button_pressed:
-				message += " · normal + specular"
+	var tile := _sprite_tile(view_key, views)
+	var too_large := tile.x > MAX_SPRITE_TILE or tile.y > MAX_SPRITE_TILE
+	var message := ""
+	if too_large:
+		message = "Tile %d × %d pixels · above the %d pixel limit" % [tile.x, tile.y, MAX_SPRITE_TILE]
+	else:
+		message = _result_message
+		if message.is_empty():
+			if _gif_enabled():
+				message = "%d × %d pixels · %d GIF frames" % [tile.x, tile.y, count * views]
+			else:
+				var layout := sheet_layout_tiles(count * views, tile)
+				message = "%d × %d pixels · %d frames × %d views" % [layout.size.x, layout.size.y, count, views]
+				if _light_button.button_pressed:
+					message += " · normal + specular"
 	return {
 		"left": "%s   #%d/%d   %d%%" % [
 			message,
@@ -856,7 +865,6 @@ func export_gltf_settings(path: String, settings: Dictionary) -> Error:
 
 func _on_sheet_file_selected(path: String) -> void:
 	var settings: Dictionary = current_export_settings().sprite
-	settings.erase("tile_size")
 	_report_result(await export_sprite_sheet_settings(path, settings), path, bool(settings.get("normal", false)), bool(settings.get("specular", false)))
 
 
@@ -876,19 +884,6 @@ func _report_result(error: Error, path: String, normal := false, specular := fal
 	_refresh_export_status()
 
 
-static func sheet_layout(frame_count: int, tile_size: int) -> Dictionary:
-	var dimensions := Vector2i.ONE * tile_size
-	var actual_columns := maxi(1, ceili(sqrt(float(frame_count))))
-	var rows := ceili(frame_count / float(actual_columns))
-	var size := Vector2i(actual_columns * dimensions.x + (actual_columns - 1) * SPRITE_GAP, rows * dimensions.y + (rows - 1) * SPRITE_GAP)
-	var stride := dimensions + Vector2i.ONE * SPRITE_GAP
-	var rects: Array[Rect2i] = []
-	for index in frame_count:
-		var position := Vector2i(index % actual_columns, floori(index / float(actual_columns))) * stride
-		rects.append(Rect2i(position, dimensions))
-	return {"size": size, "tile_size": dimensions, "rects": rects}
-
-
 static func normal_path(path: String) -> String:
 	return path.get_basename() + "_normal.png"
 
@@ -899,7 +894,7 @@ static func specular_path(path: String) -> String:
 
 static func sheet_layout_tiles(frame_count: int, tile: Vector2i) -> Dictionary:
 	var actual_columns := maxi(1, ceili(sqrt(float(frame_count))))
-	var rows := ceili(frame_count / float(actual_columns))
+	var rows := maxi(1, ceili(frame_count / float(actual_columns)))
 	var size := Vector2i(actual_columns * tile.x + (actual_columns - 1) * SPRITE_GAP, rows * tile.y + (rows - 1) * SPRITE_GAP)
 	var stride := tile + Vector2i.ONE * SPRITE_GAP
 	var rects: Array[Rect2i] = []
@@ -909,41 +904,30 @@ static func sheet_layout_tiles(frame_count: int, tile: Vector2i) -> Dictionary:
 	return {"size": size, "tile_size": tile, "rects": rects}
 
 
-func _sprite_tile(view_key: String, views: int) -> int:
+func _sprite_tile(view_key: String, views: int) -> Vector2i:
 	var settings := _sprite_settings()
 	var bounds := State.document.bounds()
 	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), bounds.get_center(), bounds)
-	var fixed := int(settings.get("tile_size", -1))
-	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
+	var k := _sprite_scale(view_key, settings)
 	var boxes: Array = PIXEL_SPRITES.content_boxes(poses, bounds, k, bool(settings.get("center", false)))
-	var tile := PIXEL_SPRITES.content_tile(boxes, fixed)
-	return maxi(tile.x, tile.y)
+	return PIXEL_SPRITES.content_tile(boxes)
 
 
-func _sprite_scale(view_key: String, poses: Array[Dictionary], bounds: AABB, settings: Dictionary, fixed: int) -> int:
-	if fixed <= 0:
-		return PIXEL_SPRITES.view_k(view_key, int(settings.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)))
-	var units := Vector2.ZERO
-	for value in PIXEL_SPRITES.content_boxes(poses, bounds, 1, bool(settings.get("center", false))):
-		var unit_box: Dictionary = value
-		var span: Vector2 = unit_box.maximum - unit_box.minimum
-		units.x = maxf(units.x, span.x)
-		units.y = maxf(units.y, span.y)
-	var k := PIXEL_SPRITES.legacy_k(fixed, units)
-	if view_key == "isometric" and k % 2 != 0:
-		k = maxi(2, k - 1)
-	return k
+func _sprite_scale(view_key: String, settings: Dictionary) -> int:
+	return PIXEL_SPRITES.view_k(view_key, int(settings.get("pixels_per_voxel", DEFAULT_PIXELS_PER_VOXEL)))
 
 
 func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], settings: Dictionary) -> Dictionary:
 	var bounds := State.document.bounds()
 	var pivot := bounds.get_center()
-	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, _export_camera(), pivot, bounds)
-	var fixed := int(settings.get("tile_size", -1))
-	var k := _sprite_scale(view_key, poses, bounds, settings, fixed)
+	var camera := _export_camera()
+	if settings.get("orthographic") is bool:
+		camera["orthographic"] = bool(settings.get("orthographic"))
+	var poses: Array[Dictionary] = PIXEL_SPRITES.poses(view_key, views, camera, pivot, bounds)
+	var k := _sprite_scale(view_key, settings)
 	var contents: Array = []
 	var boxes: Array = PIXEL_SPRITES.content_boxes(poses, bounds, k, bool(settings.get("center", false)))
-	var tile := PIXEL_SPRITES.content_tile(boxes, fixed)
+	var tile := PIXEL_SPRITES.content_tile(boxes)
 	for box in boxes:
 		var per_frame: Array = []
 		while per_frame.size() < frames.size():
@@ -953,15 +937,10 @@ func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], setti
 		tile = Vector2i(PIXEL_SPRITES.PIXEL_PADDING * 2, PIXEL_SPRITES.PIXEL_PADDING * 2)
 	var start_distance := bounds.size.length() + 2.0
 	var perspective := not poses.is_empty() and str(poses[0].kind) == "perspective"
+	var too_large := tile.x > MAX_SPRITE_TILE or tile.y > MAX_SPRITE_TILE
 	var rays: Array = []
-	for view_index in poses.size():
-		if perspective:
-			var per_frame: Array = []
-			for frame_index in frames.size():
-				var shift: Vector2 = PIXEL_SPRITES.content_shift(contents[view_index][frame_index], tile)
-				per_frame.append(PIXEL_SPRITES.build_rays(poses[view_index], tile, k, start_distance, shift))
-			rays.append(per_frame)
-		else:
+	if not perspective and not too_large:
+		for view_index in poses.size():
 			rays.append(PIXEL_SPRITES.build_rays(poses[view_index], tile, k, start_distance))
 	return {
 		"poses": poses,
@@ -972,6 +951,7 @@ func _sprite_plan(view_key: String, views: int, frames: Array[VoxelFrame], setti
 		"bounds": bounds,
 		"distance": start_distance,
 		"perspective": perspective,
+		"too_large": too_large,
 		"layout": sheet_layout_tiles(poses.size() * frames.size(), tile),
 	}
 
@@ -996,13 +976,28 @@ func _render_current(document: VoxelDocument, revision: int) -> bool:
 	return not _cancel_requested and State.has_operation(_operation_id)
 
 
-func _blank_tile(tile_size: Vector2i) -> Image:
-	var tile := Image.create(tile_size.x, tile_size.y, false, Image.FORMAT_RGBA8)
-	tile.fill(Color(0.0, 0.0, 0.0, 0.0))
-	return tile
+func _blank_tile(tile: Vector2i) -> Image:
+	var image := Image.create(tile.x, tile.y, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	return image
+
+
+func _merge_snap_stats(stats: Dictionary) -> void:
+	var added := int(stats.get("count", 0))
+	if added <= 0:
+		return
+	var previous := int(_snap_stats.get("count", 0))
+	var total := previous + added
+	_snap_stats = {
+		"count": total,
+		"mean": (float(_snap_stats.get("mean", 0.0)) * float(previous) + float(stats.get("mean", 0.0)) * float(added)) / float(total),
+		"over": (float(_snap_stats.get("over", 0.0)) * float(previous) + float(stats.get("over", 0.0)) * float(added)) / float(total),
+		"p95": maxf(float(_snap_stats.get("p95", 0.0)), float(stats.get("p95", 0.0))),
+	}
 
 
 func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictionary, document: VoxelDocument, revision := -1) -> Variant:
+	_snap_stats = {}
 	var outputs: Array = settings.get("outputs", ["color"])
 	var layout: Dictionary = plan.layout
 	var tile: Vector2i = plan.tile
@@ -1023,6 +1018,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 		"ambient_color": ambient_rgb,
 		"ramp_steps": int(settings.get("ramp_steps", 4)) if bool(settings.get("pixel_art", true)) else 0,
 		"pixels_per_voxel": float(settings.get("pixels_per_voxel", 1)),
+		"art_scale": float(plan.k),
 		"dither_strength": float(settings.get("dither_strength", 0.0)) if bool(settings.get("pixel_art", true)) else 0.0,
 		"shade": bool(lighting.get("shaded", true)),
 		"shadows": bool(lighting.get("shadows", false)),
@@ -1030,7 +1026,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 	}
 	var palette: RefCounted = null
 	if bool(settings.get("palette", false)):
-		palette = EXPORT_PALETTE.new(_palette_colors(int(settings.get("palette_size", 32))), int(settings.get("palette_size", 32)))
+		palette = EXPORT_PALETTE.new(_palette_colors(int(settings.get("palette_size", 32))), int(settings.get("palette_size", 32)) + 1)
 	var sheets := {}
 	for output in outputs:
 		var sheet := Image.create(layout.size.x, layout.size.y, false, Image.FORMAT_RGBA8)
@@ -1087,7 +1083,7 @@ func _render_sheet(frames: Array[VoxelFrame], plan: Dictionary, settings: Dictio
 				else:
 					var rgba: PackedByteArray = sampled.rgba
 					if palette != null:
-						_snap_stats = PIXEL_SPRITES.quantise(rgba, palette, tile.x)
+						_merge_snap_stats(PIXEL_SPRITES.quantise(rgba, palette, tile.x))
 					image = PIXEL_SPRITES.to_image(rgba, tile)
 				var sheet: Image = sheets[output]
 				sheet.blit_rect(image, Rect2i(Vector2i.ZERO, tile), rect.position)
@@ -1164,7 +1160,7 @@ func _update_sheet_preview() -> void:
 	var options := _sprite_settings()
 	var plan := _sprite_plan(view_key, views, frames, options)
 	var layout: Dictionary = plan.layout
-	if layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:
+	if plan.get("too_large", false) or layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:
 		_preview_running = false
 		State.finish_operation(_preview_operation_id)
 		_preview_operation_id = 0
@@ -1256,13 +1252,12 @@ func _apply_preview_animation() -> void:
 	preview.set_animation(_preview_layout.get("rects", []), delays)
 
 
-func export_sprite_sheet(path: String, first_frame := 0, last_frame := -1, tile_size := -1, view := 1, include_json := false, views := 1, tag_name := "", normal := false, specular := false) -> Error:
+func export_sprite_sheet(path: String, first_frame := 0, last_frame := -1, view := 1, include_json := false, views := 1, tag_name := "", normal := false, specular := false) -> Error:
 	if view < 0 or view >= VIEW_KEYS.size():
 		return ERR_INVALID_PARAMETER
 	return await export_sprite_sheet_settings(path, {
 		"first_frame": first_frame,
 		"last_frame": last_frame,
-		"tile_size": tile_size,
 		"view": VIEW_KEYS[view],
 		"metadata": include_json,
 		"views": views,
@@ -1283,9 +1278,6 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 	var last_frame := int(settings.get("last_frame", -1))
 	if last_frame < 0:
 		last_frame = frame_count - 1
-	var tile_size := int(settings.get("tile_size", -1))
-	if tile_size < 0:
-		tile_size = tab.tile_size
 	var view := VIEW_KEYS.find(str(settings.get("view", tab.view)))
 	var views := int(settings.get("views", tab.views))
 	var include_json := bool(settings.get("metadata", tab.metadata))
@@ -1298,13 +1290,15 @@ func export_sprite_sheet_settings(path: String, settings: Dictionary) -> Error:
 		return ERR_INVALID_PARAMETER
 	var specular: bool = specular_value
 	var tag_name := str(settings.get("tag_name", ""))
-	if first_frame < 0 or last_frame < first_frame or last_frame >= frame_count or view < 0 or views < 1 or tile_size < 1:
+	if first_frame < 0 or last_frame < first_frame or last_frame >= frame_count or view < 0 or views < 1:
 		return ERR_INVALID_PARAMETER
 	var options := _merged_sprite_options(settings, tab)
 	var frames: Array[VoxelFrame] = []
 	for index in range(first_frame, last_frame + 1):
 		frames.append(State.get_voxel_frame(index).copy_frame())
 	var plan := _sprite_plan(VIEW_KEYS[view], views, frames, options)
+	if plan.get("too_large", false):
+		return ERR_INVALID_PARAMETER
 	var layout: Dictionary = plan.layout
 	if layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:
 		return ERR_INVALID_PARAMETER
@@ -1370,9 +1364,11 @@ func _merged_sprite_options(settings: Dictionary, tab: Dictionary) -> Dictionary
 	elif settings.has("dither"):
 		options.dither_strength = 1.0 if bool(settings.dither) else 0.0
 	options.dither_strength = clampf(float(options.dither_strength), 0.0, 1.0)
-	var requested := int(settings.get("tile_size", -1))
-	if requested >= 1:
-		options["tile_size"] = requested
+	if settings.has("orthographic"):
+		if settings["orthographic"] is bool:
+			options["orthographic"] = settings["orthographic"]
+	elif tab.get("orthographic") is bool:
+		options["orthographic"] = tab.get("orthographic")
 	options.pixels_per_voxel = clampi(int(options.pixels_per_voxel), MIN_PIXELS_PER_VOXEL, MAX_PIXELS_PER_VOXEL)
 	options.ramp_steps = clampi(int(options.ramp_steps), 1, 16)
 	options.palette_size = clampi(int(options.palette_size), 2, EXPORT_PALETTE.MAX_COLORS)
@@ -1398,7 +1394,6 @@ func sprite_layout(settings: Dictionary) -> Dictionary:
 
 func export_gif(path: String) -> Error:
 	var settings: Dictionary = current_export_settings().sprite
-	settings.erase("tile_size")
 	return await export_gif_settings(path, settings)
 
 
@@ -1413,12 +1408,9 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	var last := int(settings.get("last_frame", tab.last_frame))
 	if last < 0:
 		last = frame_count - 1
-	var tile_size := int(settings.get("tile_size", -1))
-	if tile_size < 0:
-		tile_size = tab.tile_size
 	var view := VIEW_KEYS.find(str(settings.get("view", tab.view)))
 	var views := int(settings.get("views", tab.views))
-	if first < 0 or last < first or last >= frame_count or view < 0 or views < 1 or tile_size < 1 or tile_size > 2048:
+	if first < 0 or last < first or last >= frame_count or view < 0 or views < 1:
 		return ERR_INVALID_PARAMETER
 	var frames: Array[VoxelFrame] = []
 	for index in range(first, last + 1):
@@ -1429,6 +1421,8 @@ func export_gif_settings(path: String, settings: Dictionary) -> Error:
 	var options := _merged_sprite_options(settings, tab)
 	var plan := _sprite_plan(VIEW_KEYS[view], views, frames, options)
 	var layout: Dictionary = plan.layout
+	if plan.get("too_large", false):
+		return ERR_INVALID_PARAMETER
 	if layout.size.x > Image.MAX_WIDTH or layout.size.y > Image.MAX_HEIGHT:
 		return ERR_INVALID_PARAMETER
 	if path.get_extension().to_lower() != "gif":

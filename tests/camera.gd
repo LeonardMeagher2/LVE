@@ -14,6 +14,9 @@ var near_helper: AABB
 var pan_rig: EditorCameraRig
 var pan_first := 0.0
 var pan_box := AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8))
+var clamp_camera: EditorCameraRig
+var clamp_distance := 0.0
+var clamp_probe := AABB()
 
 
 func _ready() -> void:
@@ -22,6 +25,7 @@ func _ready() -> void:
 	test("the view reset does not store its pose", _reset_run, "reset_pose")
 	test("panning follows the view span at any field of view", _pan_run, "pan_fov")
 	test("a wide lens centres and zooms outside the model", _wide_lens_run, "wide_lens")
+	test("the perspective clamp measures the framed document", _content_clamp_run, "content_clamp")
 
 
 func _run() -> void:
@@ -195,6 +199,44 @@ func _wide_lens_run() -> void:
 		expect(offset.length() >= near + 0.999, "the zoomed camera clears the model")
 	)
 	pan_rig.set_field_of_view(45.0)
+
+
+func _content_clamp_run() -> void:
+	step("Given a perspective camera framed on a small document", func():
+		State.document.set_cell(0, Vector3i.ZERO, VoxelFrame.material(Color.WHITE))
+		State.document.set_cell(0, Vector3i(1, 1, 1), VoxelFrame.material(Color.WHITE))
+		State.frames_changed.emit()
+		clamp_camera = camera_rig()
+		clamp_camera.is_orthogonal = false
+		clamp_camera.center_on(State.document.bounds())
+		clamp_distance = clamp_camera._dist
+	)
+	step("When a helper box sits forty units in front of the target", func():
+		var direction: Vector3 = clamp_camera._view_direction()
+		clamp_probe = AABB(clamp_camera._target + direction * 40.0 - Vector3.ONE * 4.0, Vector3.ONE * 8.0)
+		clamp_camera.set_helper_far_bounds(&"probe", clamp_probe)
+		clamp_camera.orbit(Vector2.ZERO)
+	)
+	step("Then the helper does not push the perspective camera back", func():
+		var offset: Vector3 = clamp_camera.global_position - clamp_camera._target
+		expect((clamp_probe.get_center() - clamp_camera._target).length() >= clamp_distance + 10.0, "the probe box clears the framed distance")
+		expect(is_equal_approx(offset.length(), clamp_distance), "the helper leaves the perspective distance alone")
+	)
+	step("When the user orbits to a second angle", func():
+		clamp_camera.orbit(Vector2(60.0, -30.0))
+	)
+	step("Then the distance stays the same", func():
+		var offset: Vector3 = clamp_camera.global_position - clamp_camera._target
+		expect(is_equal_approx(offset.length(), clamp_distance), "the distance does not change with the view direction")
+	)
+	step("When the probe helper leaves the camera", func():
+		clamp_camera.clear_helper_far_bounds(&"probe")
+		clamp_camera.is_orthogonal = false
+	)
+	step("Then the camera keeps the perspective projection", func():
+		expect(not clamp_camera._helper_far_bounds.has(&"probe"), "the probe helper leaves the camera")
+		expect(not clamp_camera.is_orthogonal, "the camera stays perspective")
+	)
 
 
 func _pan_tenth() -> float:

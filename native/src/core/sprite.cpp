@@ -627,7 +627,7 @@ void sprite_sample(
 							metallic = material[7] < 0.0f ? 0.0f : (material[7] > 1.0f ? 1.0f : material[7]);
 							const bool fold = steps >= 2 && metallic < 0.5f;
 							if (p_shade) {
-								float ndl = normal[0] * p_light_direction[0] + normal[1] * p_light_direction[1] + normal[2] * p_light_direction[2];
+								float ndl = normal[0] * light_direction[0] + normal[1] * light_direction[1] + normal[2] * light_direction[2];
 								if (ndl < 0.0f) {
 									ndl = 0.0f;
 								} else if (ndl > 1.0f) {

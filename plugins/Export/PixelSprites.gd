@@ -129,7 +129,8 @@ static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 	var delta := point - pivot
 	match pose.kind:
 		"isometric":
-			return Vector2((delta.x + delta.z) * k, (delta.z - delta.x - 2.0 * delta.y) * 0.5 * k)
+			var local: Vector3 = pose.turn.inverse() * delta
+			return Vector2((local.x + local.z) * k, (local.z - local.x - 2.0 * local.y) * 0.5 * k)
 		"perspective":
 			var origin: Vector3 = pose.origin
 			var camera_delta := point - origin
@@ -144,22 +145,15 @@ static func _project(pose: Dictionary, point: Vector3, k: float) -> Vector2:
 			return Vector2(delta.dot(pose.right) * k, -delta.dot(pose.up) * k)
 
 
-static func content_tile(boxes: Array, fixed: int) -> Vector2i:
-	var tile := Vector2i(fixed, fixed) if fixed > 0 else Vector2i.ZERO
+static func content_tile(boxes: Array) -> Vector2i:
+	var tile := Vector2i.ZERO
 	for value in boxes:
 		var box: Dictionary = value
-		if fixed <= 0:
-			tile.x = maxi(tile.x, int(box.size.x) + PIXEL_PADDING * 2)
-			tile.y = maxi(tile.y, int(box.size.y) + PIXEL_PADDING * 2)
+		tile.x = maxi(tile.x, int(box.size.x) + PIXEL_PADDING * 2)
+		tile.y = maxi(tile.y, int(box.size.y) + PIXEL_PADDING * 2)
 	if tile.x <= 0 or tile.y <= 0:
 		tile = Vector2i(PIXEL_PADDING * 2, PIXEL_PADDING * 2)
 	return tile
-
-
-static func legacy_k(tile_size: int, units: Vector2) -> int:
-	if units.x <= 0.0 or units.y <= 0.0:
-		return 1
-	return maxi(1, floori(float(tile_size) / maxf(units.x, units.y)))
 
 
 static func content_shift(content: Dictionary, tile: Vector2i) -> Vector2:
@@ -297,7 +291,7 @@ static func sample(packed: Dictionary, pose: Dictionary, rays: PackedFloat32Arra
 		ambient_color,
 		int(settings.get("ramp_steps", 4)),
 		float(settings.get("dither_strength", 0.0)),
-		maxf(float(settings.get("pixels_per_voxel", 1)), 1.0),
+		maxf(float(settings.get("art_scale", settings.get("pixels_per_voxel", 1.0))), 1.0),
 		bool(settings.get("shade", true)),
 		bool(settings.get("smooth_normals", false)),
 		bool(settings.get("shadows", false))
@@ -351,7 +345,7 @@ static func quantise(rgba: PackedByteArray, palette: RefCounted, width: int) -> 
 		return {}
 	distances.sort()
 	var rank := clampi(ceili(float(count) * 0.95) - 1, 0, count - 1)
-	return {"mean": total / float(count), "p95": distances[rank], "over": float(over) / float(count)}
+	return {"mean": total / float(count), "p95": distances[rank], "over": float(over) / float(count), "count": count}
 
 
 static func to_image(rgba: PackedByteArray, tile: Vector2i) -> Image:

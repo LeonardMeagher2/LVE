@@ -343,7 +343,7 @@ func _update() -> void:
 
 
 func nearest_content(direction: Vector3) -> float:
-	var box := _clip_bounds()
+	var box := _framed_bounds()
 	if not box.has_surface():
 		return 0.0
 	var forward := -direction
