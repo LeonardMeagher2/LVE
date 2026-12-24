@@ -78,6 +78,14 @@ func _click(pos: Vector2, with_shift := false) -> void:
 	viewport.push_input(release)
 
 
+func _settle_fill() -> void:
+	var tool: Node = plugin("PaintPlugin")._fill_tool
+	var deadline := Time.get_ticks_msec() + 5000
+	while not tool.is_settled() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	expect(tool.is_settled(), "the fill finished")
+
+
 func _screen_pos_of(cell: Vector3i) -> Vector2:
 	for dy in range(0, int(viewport.size.y), 10):
 		for dx in range(0, int(viewport.size.x), 10):
@@ -119,6 +127,7 @@ func _slice_fill() -> void:
 		expect(pos != Vector2.INF, "the slice cell is visible")
 		_click(pos)
 	)
+	await _settle_fill()
 	step("Then the fill paints the cut top faces inside the slab", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]
 		expect(f.face_material(seed, _up) == VoxelFrame.material(Color.BLUE), "the top slab face takes the fill material")
@@ -196,6 +205,7 @@ func _fill_all() -> void:
 		expect(_face >= 0, "the aim reports the pressed face")
 		_click(pos)
 	)
+	await _settle_fill()
 
 	step("Then only that face changes", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]
@@ -209,6 +219,7 @@ func _fill_all() -> void:
 		press_option("Connected")
 		_click(_screen_pos_of(r1))
 	)
+	await _settle_fill()
 
 	step("Then every matching face takes the brush material", func():
 		var f: VoxelFrame = State.document.frames[State.current_frame]

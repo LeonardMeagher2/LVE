@@ -1,6 +1,6 @@
 # Test Kit
 
-A small test harness for Godot 4.7. It runs test scenes in one process and
+A small test harness for Godot 4.8. It runs test scenes in one process and
 reports each failure with a source line and a screenshot.
 
 ## Install

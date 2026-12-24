@@ -237,7 +237,7 @@ func _notification(what: int) -> void:
 func _on_tool_toggled(on: bool) -> void:
 	if on and _paste_tool.is_inside_tree():
 		_paste_tool._cancel_edit()
-	_sync_options.call_deferred()
+	_sync_options()
 
 
 func _sync_options() -> void:
@@ -245,11 +245,14 @@ func _sync_options() -> void:
 		return
 	var target: Control
 	var pressed_button := _button_group.get_pressed_button()
-	for plugin_name in ["BrushPlugin", "PaintPlugin", "SelectionPlugin", "TransformPlugin"]:
-		var plugin := get_tree().root.get_node_or_null(plugin_name)
-		if plugin != null and is_instance_valid(plugin._options) and plugin._toolbar == pressed_button:
-			target = plugin._options
-			break
+	if pressed_button != null:
+		for plugin in get_tree().root.get_children():
+			if not plugin is VoxelPlugin:
+				continue
+			var plugin_options: Variant = plugin.get("_options")
+			if plugin.get("_toolbar") == pressed_button and is_instance_valid(plugin_options):
+				target = plugin_options
+				break
 	if target:
 		_safe_add(target, _options)
 	elif _options.get_parent():

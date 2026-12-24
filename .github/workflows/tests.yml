@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: 4.7.2
+  GODOT_VERSION: 4.8
   EXCLUDE: clipboard_lifecycle,cut_and_delete,export_frame_anchor,floor_plane,mcp_server,sprite_normal
   NATIVE_SCENES: surface_rendering planar_geometry terrain_tools spray export_atlas gif_export face_materials export_faces fill_faces sprite_sampling
 
@@ -70,8 +70,10 @@ jobs:
       - name: Install Godot
         run: |
           set -e
+          arch="$(uname -m)"
+          if [ "$arch" = "arm64" ]; then arch="arm64"; else arch="x86_64"; fi
           curl -fsSL -o "$RUNNER_TEMP/godot.zip" \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.${arch}.zip"
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot"
           echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"

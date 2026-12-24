@@ -204,17 +204,18 @@ jobs:
 
           Get-ChildItem (Join-Path $PWD 'bin') | Select-Object Name, Length | Out-String | Write-Output
 
-      - name: Install Godot 4.7.2 and export templates
+      - name: Install Godot 4.8 and export templates
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $godotVersion = '4.7.2'
+          $godotVersion = '4.8'
           $base = "https://github.com/godotengine/godot/releases/download/$godotVersion-stable"
+          $macosArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x86_64' }
           $archives = @{
             Windows = "Godot_v$godotVersion-stable_win64.exe.zip"
             Linux   = "Godot_v$godotVersion-stable_linux.x86_64.zip"
-            macOS   = "Godot_v$godotVersion-stable_macos.universal.zip"
+            macOS   = "Godot_v$godotVersion-stable_macos.$macosArch.zip"
           }
           $archive = $archives[$env:RUNNER_OS]
           if (-not $archive) { throw "No Godot download for $env:RUNNER_OS." }
@@ -290,7 +291,7 @@ jobs:
             "export/android/debug_keystore_user = `"$env:ANDROID_KEYSTORE_ALIAS`""
             "export/android/debug_keystore_pass = `"$env:ANDROID_KEYSTORE_PASSWORD`""
           ) -join "`n"
-          Set-Content -Path (Join-Path $settingsDir 'editor_settings-4.7.tres') -Value $settings
+          Set-Content -Path (Join-Path $settingsDir 'editor_settings-4.8.tres') -Value $settings
 
       - name: Export and package ${{ matrix.asset }}
         shell: pwsh

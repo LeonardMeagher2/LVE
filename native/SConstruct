@@ -4,7 +4,7 @@ import os
 
 libname = "lve_native"
 
-env = SConscript("../godot-cpp/SConstruct", {"api_version": "4.7"})
+env = SConscript("../godot-cpp/SConstruct", {"api_version": "4.8"})
 
 env.Append(CPPPATH=["src/"])
 sources = Glob("src/*.cpp") + Glob("src/core/*.cpp")

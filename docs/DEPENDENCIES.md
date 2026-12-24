@@ -57,7 +57,7 @@ flowchart TD
 
   GC["godot-cpp bindings"]
   STD["C++ standard library"]
-  ENG["Godot 4.7 engine"]
+  ENG["Godot 4.8 engine"]
 
   ST -->|"VoxelFrame Chunk objects"| VF
   FT -->|"Dictionary Vector3i to PackedFloat32Array"| VCS

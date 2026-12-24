@@ -69,9 +69,9 @@ An agent can use the editor through a local MCP server. Click the server icon in
 
 ## Development
 
-LVE uses Godot 4.7.2. Godot is the only toolchain.
+LVE uses Godot 4.8. Godot is the only toolchain.
 
-1. Import `project.godot` in Godot 4.7.2.
+1. Import `project.godot` in Godot 4.8.
 2. Run the main scene.
 
 ### Tests
